@@ -148,8 +148,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.beginOCRSelection = { [weak self] in self?.beginSelection(translate: false, recognizeOnly: true) }
         model.showCaptureOverlay = { [weak self] image, rect in self?.showCaptureOverlay(image: image, rect: rect) }
         model.closeCaptureOverlay = { [weak self] in
-            self?.closeQRCodeResult()
-            self?.overlayWindow?.orderOut(nil)
+            guard let self else { return }
+            self.overlayWindow?.orderOut(nil)
+            if self.model.qrCodePinned, let panel = self.qrCodePanel, panel.isVisible {
+                self.applyQRCodePanelLevel(panel)
+            } else {
+                self.closeQRCodeResult()
+            }
         }
         model.pinImage = { [weak self] image, rect in self?.pin(image, at: rect) }
         model.restartApp = { [weak self] in self?.restart() }
@@ -508,6 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         quickToolWindow?.appearance = appearance
         selectionTranslationPanel?.appearance = appearance
+        qrCodePanel?.appearance = appearance
         overlayWindow?.appearance = appearance
     }
 
@@ -517,6 +523,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.isFloatingPanel = pinned
         panel.level = pinned ? .floating : .normal
         panel.collectionBehavior = pinned ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.moveToActiveSpace]
+    }
+
+    /// While the fullscreen screenshot overlay is visible (`.screenSaver` level),
+    /// float the QR result popover one level above it so it is never hidden behind
+    /// the capture canvas; otherwise respect the user's normal pin preference.
+    private func applyQRCodePanelLevel(_ panel: NSPanel?) {
+        guard let panel else { return }
+        if overlayWindow?.isVisible == true {
+            panel.hidesOnDeactivate = false
+            panel.isFloatingPanel = true
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        } else {
+            applyPanelPinState(panel, pinned: model.qrCodePinned)
+        }
     }
 
     private func applyQuickToolPinState(_ panel: NSPanel?, pinned: Bool) {
@@ -540,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyWindowPinState(quickActionsWindow, pinned: model.quickActionsPinned)
         applyWindowPinState(toolboxWindow, pinned: model.toolboxPinned)
         applyPanelPinState(selectionTranslationPanel, pinned: model.selectionTranslationPinned)
-        applyPanelPinState(qrCodePanel, pinned: model.qrCodePinned)
+        applyQRCodePanelLevel(qrCodePanel)
         applyQuickToolPinState(quickToolWindow, pinned: model.quickToolPinned)
         applyWindowPinState(editorWindow, pinned: model.editorPinned)
         applyWindowPinState(window, pinned: model.settingsPinned)
@@ -692,13 +713,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = true
-        applyPanelPinState(panel, pinned: model.qrCodePinned)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        applyQRCodePanelLevel(panel)
         panel.appearance = model.appearanceMode.nsAppearance
         panel.contentView = NSHostingView(rootView: QRCodeResultView(
             model: model,
             payloads: payloads,
-            onClose: { [weak self] in self?.closeQRCodeResult() }
+            onClose: { [weak self] in self?.closeQRCodeResult() },
+            onOpenLink: { [weak self] link in
+                guard let self else { return }
+                self.closeQRCodeResult()
+                if self.overlayWindow?.isVisible == true {
+                    self.model.discardDraft()
+                }
+                NSWorkspace.shared.open(link)
+            }
         ).environment(\.locale, model.appLanguage.locale))
         panel.onEscape = { [weak self] in self?.closeQRCodeResult() }
 
@@ -706,9 +734,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let preferredY: CGFloat = mouse.y + 12 + size.height <= visible.maxY - 8
+            ? mouse.y + 12
+            : mouse.y - size.height - 12
         let origin = NSPoint(
             x: min(max(mouse.x - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8),
-            y: min(max(mouse.y - size.height - 12, visible.minY + 8), visible.maxY - size.height - 8)
+            y: min(max(preferredY, visible.minY + 8), visible.maxY - size.height - 8)
         )
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
         panel.makeKeyAndOrderFront(nil)
@@ -723,7 +754,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func showQuickToolWindow() {
-        if quickToolWindow?.isVisible == true, NSApp.isActive, quickToolWindow?.isKeyWindow == true {
+        let mouseScreen = LauncherWindowGeometry.screen(
+            containing: NSEvent.mouseLocation,
+            in: NSScreen.screens
+        )
+        if let existing = quickToolWindow, existing.isVisible, NSApp.isActive, existing.isKeyWindow {
+            if let mouseScreen, existing.screen?.frame != mouseScreen.frame {
+                positionQuickToolWindowAtTop(existing, on: mouseScreen)
+                existing.makeKeyAndOrderFront(nil)
+                return
+            }
             closeQuickToolWindow()
             return
         }
@@ -735,12 +775,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         quickToolReturnWindow = focusReturnWindow(frontmost: front)
         if let existing = quickToolWindow, existing.isVisible {
             applyQuickToolPinState(existing, pinned: model.quickToolPinned)
-            existing.makeKeyAndOrderFront(nil)
+            if let mouseScreen, existing.screen?.frame != mouseScreen.frame {
+                positionQuickToolWindowAtTop(existing, on: mouseScreen)
+            }
+            existing.orderFrontRegardless()
             NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
             return
         }
         hideSettingsWindowIfUnpinned()
-        NSApp.activate(ignoringOtherApps: true)
 
         let panel: QuickToolPanel
         if let existing = quickToolWindow as? QuickToolPanel {
@@ -774,12 +817,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel = created
         }
 
+        quickToolPendingHeight = nil
         applyQuickToolPinState(panel, pinned: model.quickToolPinned)
-        panel.setFrame(
-            NSRect(origin: panel.frame.origin,
-                   size: NSSize(width: QuickToolView.panelWidth,
-                                height: QuickToolView.collapsedHeight)),
-            display: false
+        positionQuickToolWindowAtTop(
+            panel,
+            on: mouseScreen,
+            targetSize: NSSize(width: QuickToolView.panelWidth,
+                               height: QuickToolView.collapsedHeight)
         )
         panel.contentView = NSHostingView(rootView: QuickToolView(
             model: model,
@@ -791,9 +835,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             }
         ).environment(\.locale, model.appLanguage.locale))
-        positionQuickToolWindowAtTop(panel)
-        panel.makeKeyAndOrderFront(nil)
+        // Order the panel onto the cursor's display before activating so macOS
+        // with separate Spaces keeps focus on that monitor instead of primary.
+        panel.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
         hideSettingsWindowIfUnpinned()
     }
 
@@ -833,19 +879,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         presentManagedWindow(panel, pinned: model.toolboxPinned)
     }
 
-    private func positionQuickToolWindowAtTop(_ panel: NSPanel) {
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+    private func positionQuickToolWindowAtTop(_ panel: NSPanel,
+                                              on targetScreen: NSScreen? = nil,
+                                              targetSize: NSSize? = nil) {
+        let screen = targetScreen
+            ?? LauncherWindowGeometry.screen(containing: NSEvent.mouseLocation, in: NSScreen.screens)
             ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let allVisible = NSScreen.screens.map(\.visibleFrame)
         let placement = LauncherWindowGeometry.initialFrame(
-            size: panel.frame.size,
+            size: targetSize ?? panel.frame.size,
             defaultVisibleFrame: visible,
             allVisibleFrames: allVisible.isEmpty ? [visible] : allVisible,
             savedAnchor: LauncherWindowGeometry.storedAnchor()
         )
         quickToolTopEdge = placement.topEdge
-        panel.setFrameOrigin(placement.frame.origin)
+        panel.setFrame(placement.frame, display: true)
     }
 
     private func resizeQuickToolWindow(to contentHeight: CGFloat) {
@@ -878,7 +927,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             quickToolTopEdge = panel.frame.maxY
         }
         let top = quickToolTopEdge ?? panel.frame.maxY
-        let screenVisible = (NSScreen.screens.first { $0.frame.contains(CGPoint(x: panel.frame.midX, y: top - 20)) }
+        let screenVisible = (LauncherWindowGeometry.screen(
+            containing: CGPoint(x: panel.frame.midX, y: top - 20),
+            in: NSScreen.screens
+        )
             ?? panel.screen ?? NSScreen.main)?.visibleFrame
         let targetFrame = LauncherWindowGeometry.resizedFrame(
             currentFrame: panel.frame,
@@ -1656,6 +1708,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if wasEditorVisible { self.editorWindow?.makeKeyAndOrderFront(nil) }
             if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
         }
+        var excludedIDs = Set<CGWindowID>()
+        if let editorWindow, editorWindow.isVisible {
+            excludedIDs.insert(CGWindowID(editorWindow.windowNumber))
+        }
+        if let overlayWindow, overlayWindow.isVisible {
+            excludedIDs.insert(CGWindowID(overlayWindow.windowNumber))
+        }
+        if let qrCodePanel, qrCodePanel.isVisible {
+            excludedIDs.insert(CGWindowID(qrCodePanel.windowNumber))
+        }
+        closeQRCodeResult()
         hideEditorWindow()
         overlayWindow?.orderOut(nil)
         let controller = SelectionCaptureController { [weak self] image, rect in
@@ -1687,6 +1750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         controller.targetApplication = targetApp
+        controller.initiallyExcludedWindowIDs = excludedIDs
         captureReturnApplication = controller.targetApplication
         controller.begin()
     }

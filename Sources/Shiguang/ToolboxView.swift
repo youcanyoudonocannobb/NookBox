@@ -53,10 +53,23 @@ struct ToolboxView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case json
         case encoding
+        case qrcode
 
         var id: String { rawValue }
-        var title: String { self == .json ? "JSON 转换" : "编码转换" }
-        var symbol: String { self == .json ? "curlybraces" : "arrow.left.arrow.right" }
+        var title: String {
+            switch self {
+            case .json: return "JSON 转换"
+            case .encoding: return "编码转换"
+            case .qrcode: return "二维码"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .json: return "curlybraces"
+            case .encoding: return "arrow.left.arrow.right"
+            case .qrcode: return "qrcode"
+            }
+        }
     }
 
     @StoredState private var tab: Tab = .json
@@ -77,6 +90,21 @@ struct ToolboxView: View {
     @StoredState private var encodingOutput = ""
     @StoredState private var encodingError: String?
     @StoredState private var encodingStatus: String?
+    @StoredState private var qrInput = ""
+    @StoredState private var qrErrorCorrection: QRCodeGenerator.ErrorCorrection = .medium
+    @StoredState private var qrModuleStyle: QRCodeGenerator.ModuleStyle = .square
+    @StoredState private var qrEyeStyle: QRCodeGenerator.EyeStyle = .square
+    @StoredState private var qrForegroundHex = "111827"
+    @StoredState private var qrBackgroundHex = "FFFFFF"
+    @StoredState private var qrQuietZone: QRCodeGenerator.QuietZone = .standard
+    @StoredState private var qrExportSize: QRCodeGenerator.ExportSize = .medium
+    @StoredState private var qrLogoImage: NSImage?
+    @StoredState private var qrLogoPNGData: Data?
+    @StoredState private var qrCaption = ""
+    @StoredState private var qrPreviewImage: NSImage?
+    @StoredState private var qrScanVerified: Bool?
+    @StoredState private var qrStatus: String?
+    @StoredState private var qrError: String?
     @FocusState private var searchInputFocused: Bool
 
     private var tabOptions: [MSnipSegmentOption<Tab>] {
@@ -89,19 +117,73 @@ struct ToolboxView: View {
         }
     }
 
+    private var qrModuleOptions: [MSnipSegmentOption<QRCodeGenerator.ModuleStyle>] {
+        QRCodeGenerator.ModuleStyle.allCases.map {
+            MSnipSegmentOption(id: $0, title: $0.title)
+        }
+    }
+
+    private var qrEyeOptions: [MSnipSegmentOption<QRCodeGenerator.EyeStyle>] {
+        QRCodeGenerator.EyeStyle.allCases.map {
+            MSnipSegmentOption(id: $0, title: $0.title)
+        }
+    }
+
+    private var qrCorrectionOptions: [MSnipSegmentOption<QRCodeGenerator.ErrorCorrection>] {
+        QRCodeGenerator.ErrorCorrection.allCases.map {
+            MSnipSegmentOption(id: $0, title: $0.label, localized: false)
+        }
+    }
+
+    private var qrQuietZoneOptions: [MSnipSegmentOption<QRCodeGenerator.QuietZone>] {
+        QRCodeGenerator.QuietZone.allCases.map {
+            MSnipSegmentOption(id: $0, title: $0.title)
+        }
+    }
+
+    private var qrSizeOptions: [MSnipSegmentOption<QRCodeGenerator.ExportSize>] {
+        QRCodeGenerator.ExportSize.allCases.map {
+            MSnipSegmentOption(id: $0, title: $0.label, localized: false)
+        }
+    }
+
+    private var qrRenderKey: String {
+        [
+            qrInput,
+            qrErrorCorrection.rawValue,
+            qrModuleStyle.rawValue,
+            qrEyeStyle.rawValue,
+            qrForegroundHex,
+            qrBackgroundHex,
+            String(qrQuietZone.rawValue),
+            String(qrExportSize.rawValue),
+            String(qrLogoPNGData?.count ?? 0),
+            qrCaption
+        ].joined(separator: "\u{1F}")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Palette.line).frame(height: 1)
-            if tab == .json { jsonPane } else { encodingPane }
+            switch tab {
+            case .json: jsonPane
+            case .encoding: encodingPane
+            case .qrcode: qrCodePane
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 640, minHeight: 460)
+        .frame(minWidth: 680, minHeight: 500)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
         .animation(nil, value: tab)
+        .onChange(of: model.requestedToolboxTab, initial: true) { _, requested in
+            guard let requested, let target = Tab(rawValue: requested) else { return }
+            tab = target
+            model.requestedToolboxTab = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .toolboxFindRequested)) { _ in
             openSearch()
         }
@@ -479,7 +561,7 @@ struct ToolboxView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(jsonStatusIsError ? Palette.danger : Palette.muted)
             Spacer()
-            Text("\(jsonText.count) 字符")
+            Text("\(jsonText.count) \(L("字符"))")
                 .font(.system(size: 10)).foregroundStyle(Palette.muted)
         }
         .padding(.horizontal, 16)
@@ -604,6 +686,501 @@ struct ToolboxView: View {
             .padding(.horizontal, 16)
             .frame(height: 44)
             .background(Palette.barBg)
+        }
+    }
+
+    // MARK: - QR Code Generator (CaoLiao-inspired)
+
+    private var qrTrimmedInput: String {
+        qrInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var qrOptions: QRCodeGenerator.Options {
+        QRCodeGenerator.Options(
+            content: qrTrimmedInput,
+            errorCorrection: qrErrorCorrection,
+            moduleStyle: qrModuleStyle,
+            eyeStyle: qrEyeStyle,
+            foregroundHex: qrForegroundHex,
+            backgroundHex: qrBackgroundHex,
+            quietZoneModules: qrQuietZone.rawValue,
+            exportSize: qrExportSize.rawValue,
+            logo: qrLogoImage?.cgImageValue,
+            logoPNGData: qrLogoPNGData,
+            logoScale: 0.21,
+            caption: qrCaption
+        )
+    }
+
+    private var qrCodePane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                qrControlsColumn
+                Rectangle().fill(Palette.line).frame(width: 1)
+                qrPreviewColumn
+            }
+            .frame(maxHeight: .infinity)
+
+            Rectangle().fill(Palette.line).frame(height: 1)
+            qrStatusBar
+        }
+        .task(id: qrRenderKey) {
+            await regenerateQRCode()
+        }
+    }
+
+    private var qrControlsColumn: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                qrContentSection
+                qrStyleSection
+                qrDecorationSection
+            }
+            .padding(16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Palette.background)
+    }
+
+    private var qrContentSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("链接或文本")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                if QRCodeTools.link(for: qrTrimmedInput) != nil {
+                    Text("网址")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.success)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Palette.success.opacity(0.12), in: Capsule())
+                } else if let suggested = QRCodeGenerator.normalizedURLSuggestion(for: qrInput) {
+                    Button {
+                        qrInput = suggested
+                    } label: {
+                        Text("补全 https://")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Palette.accentSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 6)
+                Button {
+                    if let pasted = NSPasteboard.general.string(forType: .string) {
+                        qrInput = pasted
+                        qrStatus = nil
+                        qrError = nil
+                    }
+                } label: {
+                    Label(L("粘贴"), systemImage: "doc.on.clipboard")
+                }
+                .buttonStyle(ToolboxChipStyle())
+                Button {
+                    qrInput = ""
+                    qrPreviewImage = nil
+                    qrScanVerified = nil
+                    qrStatus = nil
+                    qrError = nil
+                } label: {
+                    Label(L("清空"), systemImage: "xmark")
+                }
+                .buttonStyle(ToolboxChipStyle())
+                .disabled(qrInput.isEmpty)
+            }
+
+            PlaceholderTextEditor(
+                text: $qrInput,
+                placeholder: L("输入网址（如 https://...）或任意文本，实时生成二维码"),
+                font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                accessibilityLabel: "二维码内容"
+            )
+            .frame(height: 82)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Palette.line, lineWidth: 1)
+            )
+        }
+    }
+
+    private var qrStyleSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("外观样式")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+
+            VStack(alignment: .leading, spacing: 10) {
+                qrSettingRow("码点样式") {
+                    MSnipSegmentedControl(options: qrModuleOptions, selection: $qrModuleStyle, compact: true)
+                }
+                qrSettingRow("码眼样式") {
+                    MSnipSegmentedControl(options: qrEyeOptions, selection: $qrEyeStyle, compact: true)
+                }
+                qrSettingRow("容错率") {
+                    MSnipSegmentedControl(options: qrCorrectionOptions, selection: $qrErrorCorrection, compact: true)
+                }
+                qrSettingRow("颜色配色") {
+                    HStack(spacing: 6) {
+                        ForEach(QRCodeGenerator.colorPresets) { preset in
+                            let active = qrForegroundHex.caseInsensitiveCompare(preset.foregroundHex) == .orderedSame
+                                && qrBackgroundHex.caseInsensitiveCompare(preset.backgroundHex) == .orderedSame
+                            Button {
+                                qrForegroundHex = preset.foregroundHex
+                                qrBackgroundHex = preset.backgroundHex
+                            } label: {
+                                Circle()
+                                    .fill(Color(nsColor: NSColor(hex: preset.foregroundHex)))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(active ? Palette.accent : Palette.line, lineWidth: active ? 2 : 1)
+                                            .padding(-2.5)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(L(preset.title))
+                        }
+                        Spacer(minLength: 4)
+                        ColorPicker("", selection: qrHexBinding($qrForegroundHex), supportsOpacity: false)
+                            .labelsHidden()
+                            .help(L("前景色"))
+                        ColorPicker("", selection: qrHexBinding($qrBackgroundHex), supportsOpacity: false)
+                            .labelsHidden()
+                            .help(L("背景色"))
+                    }
+                }
+                qrSettingRow("留白边距") {
+                    MSnipSegmentedControl(options: qrQuietZoneOptions, selection: $qrQuietZone, compact: true)
+                }
+                qrSettingRow("导出尺寸") {
+                    MSnipSegmentedControl(options: qrSizeOptions, selection: $qrExportSize, compact: true)
+                }
+            }
+            .padding(12)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(Palette.line, lineWidth: 1)
+            )
+        }
+    }
+
+    private var qrDecorationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Logo 与标注")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+
+            VStack(alignment: .leading, spacing: 10) {
+                qrSettingRow("中心 Logo") {
+                    HStack(spacing: 8) {
+                        if let logo = qrLogoImage {
+                            Image(nsImage: logo)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 24, height: 24)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .stroke(Palette.line, lineWidth: 1)
+                                )
+                        }
+                        Button {
+                            chooseQRLogo()
+                        } label: {
+                            Label(L(qrLogoImage == nil ? "上传 Logo" : "更换 Logo"), systemImage: "photo")
+                        }
+                        .buttonStyle(ToolboxChipStyle())
+                        if qrLogoImage != nil {
+                            Button {
+                                qrLogoImage = nil
+                                qrLogoPNGData = nil
+                            } label: {
+                                Label(L("移除"), systemImage: "trash")
+                            }
+                            .buttonStyle(ToolboxChipStyle())
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                qrSettingRow("底部文字") {
+                    TextField(L("可选，如：扫码查看详情"), text: $qrCaption)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Palette.line, lineWidth: 1)
+                        )
+                }
+            }
+            .padding(12)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(Palette.line, lineWidth: 1)
+            )
+        }
+    }
+
+    private var qrPreviewColumn: some View {
+        let contrast = QRCodeGenerator.contrastRatio(foregroundHex: qrForegroundHex, backgroundHex: qrBackgroundHex)
+        return VStack(spacing: 14) {
+            Spacer(minLength: 8)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Palette.panel)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Palette.line, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
+
+                if let preview = qrPreviewImage {
+                    Image(nsImage: preview)
+                        .resizable()
+                        .interpolation(qrModuleStyle == .square && qrLogoImage == nil ? .none : .high)
+                        .scaledToFit()
+                        .padding(14)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 40, weight: .light))
+                            .foregroundStyle(Palette.muted.opacity(0.55))
+                        Text("输入链接或文本即可生成")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.muted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(20)
+                }
+            }
+            .frame(width: 236, height: qrCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 236 : 262)
+
+            if qrPreviewImage != nil {
+                qrScannabilityBadge(contrast: contrast)
+            }
+
+            VStack(spacing: 8) {
+                Button {
+                    copyQRImage()
+                } label: {
+                    Label(L("复制二维码图片"), systemImage: "doc.on.doc")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AccentButton())
+                .disabled(qrPreviewImage == nil)
+
+                HStack(spacing: 8) {
+                    Button {
+                        saveQRPNG()
+                    } label: {
+                        Label(L("保存 PNG"), systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ToolboxChipStyle())
+                    .disabled(qrPreviewImage == nil)
+
+                    Button {
+                        saveQRSVG()
+                    } label: {
+                        Label(L("导出 SVG"), systemImage: "chevron.left.forwardslash.chevron.right")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ToolboxChipStyle())
+                    .disabled(qrPreviewImage == nil)
+                }
+            }
+            .frame(width: 236)
+
+            Spacer(minLength: 8)
+        }
+        .frame(width: 282)
+        .frame(maxHeight: .infinity)
+        .background(Palette.sage.opacity(0.45))
+    }
+
+    @ViewBuilder
+    private func qrScannabilityBadge(contrast: Double) -> some View {
+        if contrast < 3.0 {
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5))
+                Text("对比度偏低，建议加深前景色")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(Color.orange)
+        } else if qrScanVerified == true {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 10.5))
+                Text("已校验 · 可正常扫码")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(Palette.success)
+        } else if qrScanVerified == false {
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5))
+                Text("建议调高容错率或简化样式")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(Color.orange)
+        }
+    }
+
+    private var qrStatusBar: some View {
+        HStack(spacing: 8) {
+            if let qrError {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(Palette.danger)
+                Text(qrError).font(.system(size: 11)).foregroundStyle(Palette.danger)
+            } else if let qrStatus {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(Palette.success)
+                Text(qrStatus).font(.system(size: 11)).foregroundStyle(Palette.muted)
+            } else {
+                Text("本地生成，支持 PNG 与矢量 SVG 导出")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.muted)
+            }
+            Spacer()
+            Text("\(qrTrimmedInput.count) \(L("字符"))")
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.muted)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 36)
+        .background(Palette.barBg)
+    }
+
+    private func qrSettingRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(L(label))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Palette.secondaryInk)
+                .frame(width: 66, alignment: .leading)
+            content()
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func qrHexBinding(_ hex: Binding<String>) -> Binding<Color> {
+        Binding(
+            get: { Color(nsColor: NSColor(hex: hex.wrappedValue)) },
+            set: { newColor in
+                let ns = NSColor(newColor).usingColorSpace(.sRGB) ?? NSColor(newColor)
+                let r = Int((ns.redComponent * 255).rounded())
+                let g = Int((ns.greenComponent * 255).rounded())
+                let b = Int((ns.blueComponent * 255).rounded())
+                hex.wrappedValue = String(format: "%02X%02X%02X", max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
+            }
+        )
+    }
+
+    private func regenerateQRCode() async {
+        let trimmed = qrTrimmedInput
+        guard !trimmed.isEmpty else {
+            qrPreviewImage = nil
+            qrScanVerified = nil
+            qrError = nil
+            return
+        }
+        let options = qrOptions
+        let result: (image: CGImage?, verified: Bool) = await Task.detached(priority: .userInitiated) {
+            guard let cg = QRCodeGenerator.render(options: options) else { return (nil, false) }
+            let decoded = QRCodeTools.codes(in: cg)
+            return (cg, decoded.contains(trimmed))
+        }.value
+        guard !Task.isCancelled else { return }
+        if let cg = result.image {
+            qrPreviewImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            qrScanVerified = result.verified
+            qrError = nil
+        } else {
+            qrPreviewImage = nil
+            qrScanVerified = nil
+            qrError = L("内容过长或无法生成二维码")
+        }
+    }
+
+    private func chooseQRLogo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .gif, .webP]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url,
+              let image = NSImage(contentsOf: url),
+              let png = image.pngData else { return }
+        qrLogoImage = image
+        qrLogoPNGData = png
+        // Automatically raise error correction so a center logo remains scannable.
+        if qrErrorCorrection != .high {
+            qrErrorCorrection = .high
+        }
+        qrStatus = L("已添加中心 Logo（容错率已调至 H）")
+        qrError = nil
+    }
+
+    private func copyQRImage() {
+        guard let image = QRCodeGenerator.renderNSImage(options: qrOptions) else {
+            qrError = L("生成二维码失败")
+            return
+        }
+        do {
+            try model.publishImage(image)
+            qrStatus = L("已复制二维码图片")
+            qrError = nil
+            onCopySuccess()
+        } catch {
+            qrError = error.localizedDescription
+        }
+    }
+
+    private func saveQRPNG() {
+        guard let image = QRCodeGenerator.renderNSImage(options: qrOptions),
+              let data = image.pngData else {
+            qrError = L("生成二维码失败")
+            return
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "NookBox-QRCode.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+            qrStatus = L("已保存 PNG 二维码")
+            qrError = nil
+        } catch {
+            qrError = error.localizedDescription
+        }
+    }
+
+    private func saveQRSVG() {
+        guard let svg = QRCodeGenerator.svg(options: qrOptions) else {
+            qrError = L("生成 SVG 失败")
+            return
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.svg]
+        panel.nameFieldStringValue = "NookBox-QRCode.svg"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try svg.write(to: url, atomically: true, encoding: .utf8)
+            qrStatus = L("已导出矢量 SVG 二维码")
+            qrError = nil
+        } catch {
+            qrError = error.localizedDescription
         }
     }
 

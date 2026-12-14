@@ -137,6 +137,68 @@ struct GoogleTranslationService {
         return results
     }
 
+    /// Translates segments progressively row-by-row (with small bounded
+    /// concurrency to stay friendly to rate limits) and invokes `onItem`
+    /// immediately as each single row finishes.
+    func translateProgressively(
+        _ items: [(index: Int, text: String)],
+        source: String,
+        target: String,
+        maxConcurrency: Int = 2,
+        onItem: @escaping @Sendable (Int, String) async -> Void
+    ) async throws -> [Int: String] {
+        guard !items.isEmpty else { return [:] }
+        let sourceCode = Self.languageCode(for: source)
+        let targetCode = Self.languageCode(for: target)
+        let limit = max(1, min(maxConcurrency, items.count))
+
+        var results: [Int: String] = [:]
+        var firstError: Error?
+        var nextCursor = 0
+
+        try await withThrowingTaskGroup(of: (Int, Result<String, Error>).self) { group in
+            func enqueueNext() {
+                guard nextCursor < items.count else { return }
+                let item = items[nextCursor]
+                nextCursor += 1
+                group.addTask {
+                    do {
+                        let translated = try await self.translateSingleChunk(
+                            item.text, sourceCode: sourceCode, targetCode: targetCode
+                        )
+                        return (item.index, .success(translated))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        return (item.index, .failure(error))
+                    }
+                }
+            }
+
+            for _ in 0..<limit { enqueueNext() }
+
+            while let (index, outcome) = try await group.next() {
+                try Task.checkCancellation()
+                switch outcome {
+                case .success(let translated):
+                    let normalized = translated.components(separatedBy: .newlines).joined(separator: " ")
+                    results[index] = normalized
+                    await onItem(index, normalized)
+                case .failure(let error):
+                    if firstError == nil { firstError = error }
+                    if case GoogleTranslationError.rateLimited = error {
+                        group.cancelAll()
+                        break
+                    }
+                }
+                enqueueNext()
+            }
+        }
+
+        if results.isEmpty, let firstError { throw firstError }
+        return results
+    }
+
     private func translateSingleChunk(_ text: String, sourceCode: String, targetCode: String) async throws -> String {
         var lastError: Error = GoogleTranslationError.invalidResponse
 

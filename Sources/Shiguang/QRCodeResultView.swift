@@ -10,6 +10,7 @@ struct QRCodeResultView: View {
     @ObservedObject var model: AppModel
     let payloads: [String]
     let onClose: () -> Void
+    var onOpenLink: ((URL) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -42,7 +43,7 @@ struct QRCodeResultView: View {
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(Array(payloads.enumerated()), id: \.offset) { _, payload in
-                        QRCodePayloadRow(payload: payload)
+                        QRCodePayloadRow(payload: payload, onOpenLink: onOpenLink)
                     }
                 }
             }
@@ -60,6 +61,7 @@ struct QRCodeResultView: View {
 
 private struct QRCodePayloadRow: View {
     let payload: String
+    var onOpenLink: ((URL) -> Void)? = nil
     @StoredState private var hovered = false
 
     private var link: URL? { QRCodeTools.link(for: payload) }
@@ -68,7 +70,11 @@ private struct QRCodePayloadRow: View {
         HStack(spacing: 8) {
             if let link {
                 Button {
-                    NSWorkspace.shared.open(link)
+                    if let onOpenLink {
+                        onOpenLink(link)
+                    } else {
+                        NSWorkspace.shared.open(link)
+                    }
                 } label: {
                     row(symbol: "safari", title: payload)
                 }

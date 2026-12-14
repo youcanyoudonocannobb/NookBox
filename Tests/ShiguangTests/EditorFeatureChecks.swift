@@ -10,11 +10,23 @@ private struct FeatureFailure: LocalizedError {
 
 private final class MockAIURLProtocol: URLProtocol {
     static var handler: ((URLRequest) -> (Int, Data))?
+    static var streamHandler: ((URLRequest) -> (Int, String, [Data]))?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        if let streamHandler = Self.streamHandler, let url = request.url {
+            let (status, contentType, chunks) = streamHandler(request)
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": contentType])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            for chunk in chunks {
+                client?.urlProtocol(self, didLoad: chunk)
+            }
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         guard let handler = Self.handler, let url = request.url else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
@@ -1363,6 +1375,7 @@ struct EditorFeatureChecks {
             try await Task.sleep(for: .milliseconds(30))
             return "Hello world"
         })
+        model.translationProvider = .apple
         model.acceptImage(sample(), title: "Fixture")
         model.acceptDraft()
         model.translateImage()
@@ -3208,6 +3221,7 @@ struct EditorFeatureChecks {
             probe.recognizedImages.append(image)
             return probe.blocks
         })
+        model.translationProvider = .apple
         let host = UUID()
 
         // Languages that are not installed go to the toolbar that started the
@@ -3685,6 +3699,501 @@ struct EditorFeatureChecks {
         )
     }
 
+    static func progressiveImageTranslationChecks() async throws {
+        // 1. Streaming line parser must emit completed lines immediately and hold back trailing incomplete lines.
+        let partial = ImageTranslationAI.parseCompletedLines("[[1]] 第一行\n[[2]] 第二")
+        try require(partial == [1: "第一行"],
+                    "Completed line 1 must emit while line 2 is still streaming: \(partial)")
+        let twoLines = ImageTranslationAI.parseCompletedLines("[[1]] 第一行\n[[2]] 第二行\n[[3]] 第")
+        try require(twoLines == [1: "第一行", 2: "第二行"],
+                    "Completed lines 1 and 2 must both emit before line 3 finishes: \(twoLines)")
+
+        // 2. AI SSE streaming must invoke onSegment row-by-row.
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockAIURLProtocol.self]
+        let service = AITranslationService(session: URLSession(configuration: config))
+        defer { MockAIURLProtocol.streamHandler = nil; MockAIURLProtocol.handler = nil }
+        MockAIURLProtocol.streamHandler = { _ in
+            let sse1 = "data: {\"choices\":[{\"delta\":{\"content\":\"[[1]] 第一行\\n\"}}]}\n\n"
+            let sse2 = "data: {\"choices\":[{\"delta\":{\"content\":\"[[2]] 第二行\\n\"}}]}\n\n"
+            let done = "data: [DONE]\n\n"
+            return (200, "text/event-stream", [Data(sse1.utf8), Data(sse2.utf8), Data(done.utf8)])
+        }
+        let items = [
+            ImageTranslationItem(index: 0, text: "First line"),
+            ImageTranslationItem(index: 1, text: "Second line")
+        ]
+        let aiConfig = AITranslationConfiguration(
+            baseURL: "https://api.example.com/v1", model: "test-model", instructions: "", api: .openAIChat
+        )
+        actor OrderRecorder {
+            var entries: [(Int, String)] = []
+            func record(_ index: Int, _ text: String) { entries.append((index, text)) }
+        }
+        let recorder = OrderRecorder()
+        let aiResult = try await ImageTranslationAI.translate(
+            items, source: "en", target: "zh-Hans",
+            configuration: aiConfig, apiKey: "sk-test", service: service
+        ) { index, text in
+            await recorder.record(index, text)
+        }
+        let emitted = await recorder.entries
+        try require(emitted.count == 2 && emitted[0] == (0, "第一行") && emitted[1] == (1, "第二行"),
+                    "AI SSE streaming must emit rows in order: \(emitted)")
+        try require(aiResult.translations == [0: "第一行", 1: "第二行"],
+                    "AI progressive result map must contain both rows: \(aiResult)")
+
+        // 3. Google progressive translation must invoke onItem per row.
+        MockAIURLProtocol.streamHandler = nil
+        MockAIURLProtocol.handler = { request in
+            let url = request.url?.absoluteString ?? ""
+            if url.contains("First") { return (200, Data(#"[[["第一行","First",null,null,10]]]"#.utf8)) }
+            return (200, Data(#"[[["第二行","Second",null,null,10]]]"#.utf8))
+        }
+        let google = GoogleTranslationService(session: URLSession(configuration: config))
+        let googleRecorder = OrderRecorder()
+        let googleMap = try await google.translateProgressively(
+            [(0, "First"), (1, "Second")], source: "en", target: "zh-Hans"
+        ) { index, text in
+            await googleRecorder.record(index, text)
+        }
+        let googleEmitted = await googleRecorder.entries
+        try require(googleEmitted.count == 2 && googleMap == [0: "第一行", 1: "第二行"],
+                    "Google progressive translation must emit each completed row: \(googleMap)")
+
+        // 4. ProgressiveSession must update row 0 pixels before row 1, then update row 1.
+        let twoRowFixture = translationFixture(
+            background: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+            ink: CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        )
+        let imgW = CGFloat(twoRowFixture.image.width)
+        let imgH = CGFloat(twoRowFixture.image.height)
+        let seg0 = ImageTextSegment(
+            text: "Hello",
+            lines: [CGRect(x: imgW * 0.05, y: imgH * 0.55, width: imgW * 0.45, height: imgH * 0.35)],
+            lineTexts: ["Hello"]
+        )
+        let seg1 = ImageTextSegment(
+            text: "World",
+            lines: [CGRect(x: imgW * 0.05, y: imgH * 0.05, width: imgW * 0.45, height: imgH * 0.35)],
+            lineTexts: ["World"]
+        )
+        let baseBytes = rgbaBytes(twoRowFixture.image)
+        let session = try requireValue(
+            ImageTranslationRenderer.ProgressiveSession(
+                image: twoRowFixture.image, segments: [seg0, seg1], language: "zh-Hans"
+            ),
+            "ProgressiveSession must initialize"
+        )
+        let afterRow0 = try requireValue(session.apply(index: 0, translation: "你好"),
+                                         "Applying row 0 must produce an image")
+        let row0Bytes = rgbaBytes(afterRow0)
+        try require(row0Bytes != baseBytes, "Row 0 render must update pixels immediately")
+        let afterRow1 = try requireValue(session.apply(index: 1, translation: "世界"),
+                                         "Applying row 1 must produce an image")
+        let row1Bytes = rgbaBytes(afterRow1)
+        try require(row1Bytes != row0Bytes, "Row 1 render must layer on top of row 0")
+
+        // 5. AppModel.receiveImageTranslationSegment updates image live before batch finishes,
+        // and cancelImageTranslation restores the original image.
+        let suite = "Shiguang.ProgressiveChecks.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        defaults.set(false, forKey: "autoOCR.v2")
+        let blocks = [
+            OCRTextBlock(text: "First row", box: CGRect(x: 0.1, y: 0.65, width: 0.6, height: 0.18)),
+            OCRTextBlock(text: "Second row", box: CGRect(x: 0.1, y: 0.25, width: 0.6, height: 0.18))
+        ]
+        let model = AppModel(historyDirectory: folder, preferences: defaults, recognizeTextBlocks: { _ in blocks })
+        model.translationProvider = .apple
+        model.translateInstalledAppleBatch = { _ in nil }
+        model.acceptImage(sample(), title: "Progressive")
+        let original = try requireValue(model.image, "Original image required")
+        let host = UUID()
+        model.translateImageInPlace(hostID: host)
+        try await waitUntil("Batch must arrive") { model.imageTranslationBatch != nil }
+        let batch = try requireValue(model.imageTranslationBatch, "Batch required")
+        model.receiveImageTranslationSegment(batch.id, index: 0, translation: "第一行")
+        try await waitUntil("First row must render onto draft before batch completes") {
+            model.image !== original && model.isTranslatingImage
+        }
+        model.cancelImageTranslation()
+        let restored = (model.image === original, model.imageTranslation == nil, !model.isTranslatingImage)
+        try require(restored.0 && restored.1 && restored.2,
+                    "Cancelling mid-stream must restore the original image cleanly: \(restored)")
+    }
+
+    static func qrCodeEdgeCaseRecognitionChecks() throws {
+        let url = "https://yyzk.jk366.net:8109/signContract/"
+        // 1. Tight-cropped QR code (zero quiet zone)
+        let tightOptions = QRCodeGenerator.Options(
+            content: url, errorCorrection: .high, moduleStyle: .square, eyeStyle: .square,
+            foregroundHex: "000000", backgroundHex: "FFFFFF", quietZoneModules: 0, exportSize: 320
+        )
+        let tightImage = try requireValue(QRCodeGenerator.render(options: tightOptions),
+                                          "Tight QR code must render")
+        let tightDecoded = QRCodeTools.codes(in: tightImage)
+        try require(tightDecoded.contains(url),
+                    "Tightly cropped QR without quiet zone must decode: \(tightDecoded)")
+
+        // 2. Center logo + colored outer border (matching user's real-world QR code)
+        let logoImg = NSImage(size: NSSize(width: 64, height: 64))
+        logoImg.lockFocus()
+        NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 64, height: 64).fill()
+        NSColor.systemRed.setFill()
+        NSRect(x: 24, y: 10, width: 16, height: 44).fill()
+        NSRect(x: 10, y: 24, width: 44, height: 16).fill()
+        logoImg.unlockFocus()
+        let logoQR = try requireValue(QRCodeGenerator.render(options: QRCodeGenerator.Options(
+            content: url, errorCorrection: .high, moduleStyle: .square, eyeStyle: .square,
+            foregroundHex: "111827", backgroundHex: "FFFFFF", quietZoneModules: 1,
+            exportSize: 336, logo: logoImg.cgImageValue, logoScale: 0.22
+        )), "Logo QR must render")
+        let logoDecoded = QRCodeTools.codes(in: logoQR)
+        try require(logoDecoded.contains(url),
+                    "Center-logo QR with tight margin must decode: \(logoDecoded)")
+
+        // 3. Inverted luminance (white modules on dark background)
+        let invertedQR = try requireValue(QRCodeGenerator.render(options: QRCodeGenerator.Options(
+            content: url, errorCorrection: .medium, moduleStyle: .square, eyeStyle: .square,
+            foregroundHex: "FFFFFF", backgroundHex: "111827", quietZoneModules: 2, exportSize: 320
+        )), "Inverted QR must render")
+        let invertedDecoded = QRCodeTools.codes(in: invertedQR)
+        try require(invertedDecoded.contains(url),
+                    "Inverted-color QR must decode: \(invertedDecoded)")
+
+        // 4. Plain solid image has no QR code
+        let blank = try requireValue(sample().cgImageValue, "Sample CGImage required")
+        try require(QRCodeTools.codes(in: blank).isEmpty, "Plain non-QR image must return empty")
+    }
+
+    static func qrCodeGeneratorChecks() throws {
+        let target = "https://github.com/youcanyoudonocannobb/shiguang-screenshot"
+        let matrix = try requireValue(QRCodeGenerator.matrix(for: target, correctionLevel: .high),
+                                      "QR matrix must be generated")
+        try require(matrix.count >= 21 && matrix.allSatisfy { $0.count == matrix.count },
+                    "QR matrix dimensions must be valid: \(matrix.count)")
+
+        // All module styles & eye styles must render and round-trip scan cleanly.
+        for moduleStyle in QRCodeGenerator.ModuleStyle.allCases {
+            for eyeStyle in QRCodeGenerator.EyeStyle.allCases {
+                let opts = QRCodeGenerator.Options(
+                    content: target, errorCorrection: .high,
+                    moduleStyle: moduleStyle, eyeStyle: eyeStyle,
+                    foregroundHex: "0C6EF3", backgroundHex: "FFFFFF",
+                    quietZoneModules: 3, exportSize: 512
+                )
+                let rendered = try requireValue(QRCodeGenerator.render(options: opts),
+                                                "Style \(moduleStyle)/\(eyeStyle) must render")
+                try require(rendered.width == 512 && rendered.height == 512,
+                            "Rendered PNG must match requested exportSize")
+                let decoded = QRCodeTools.codes(in: rendered)
+                try require(decoded.contains(target),
+                            "Generated \(moduleStyle)/\(eyeStyle) QR must be scannable: \(decoded)")
+            }
+        }
+
+        // Caption + embedded PNG logo + vector SVG export
+        let badgeLogo = NSImage(size: NSSize(width: 48, height: 48))
+        badgeLogo.lockFocus()
+        NSColor.systemBlue.setFill(); NSRect(x: 0, y: 0, width: 48, height: 48).fill()
+        badgeLogo.unlockFocus()
+        let decorated = QRCodeGenerator.Options(
+            content: target, errorCorrection: .high, moduleStyle: .rounded, eyeStyle: .rounded,
+            foregroundHex: "111827", backgroundHex: "FFFFFF", quietZoneModules: 3, exportSize: 512,
+            logo: badgeLogo.cgImageValue, logoPNGData: badgeLogo.pngData, logoScale: 0.2,
+            caption: "扫码查看 <NookBox>"
+        )
+        let withCaption = try requireValue(QRCodeGenerator.render(options: decorated),
+                                           "Caption + logo QR must render")
+        try require(withCaption.width == 512 && withCaption.height > 512,
+                    "Caption must extend output height cleanly")
+        try require(QRCodeTools.codes(in: withCaption).contains(target),
+                    "Logo + caption QR must stay scannable")
+        let svg = try requireValue(QRCodeGenerator.svg(options: decorated),
+                                   "Vector SVG must generate")
+        try require(svg.contains("<svg ") && svg.contains("data:image/png;base64,") &&
+                    svg.contains("扫码查看 &lt;NookBox&gt;") && svg.hasSuffix("</svg>"),
+                    "SVG must include embedded base64 logo and escaped caption")
+
+        // Contrast & URL suggestion helpers
+        let highContrast = QRCodeGenerator.contrastRatio(foregroundHex: "000000", backgroundHex: "FFFFFF")
+        let lowContrast = QRCodeGenerator.contrastRatio(foregroundHex: "DDDDDD", backgroundHex: "FFFFFF")
+        try require(highContrast > 20.0 && lowContrast < 2.0,
+                    "Contrast helper must separate dark vs washed-out combos: \(highContrast), \(lowContrast)")
+        try require(QRCodeGenerator.normalizedURLSuggestion(for: "cli.im/url") == "https://cli.im/url" &&
+                    QRCodeGenerator.normalizedURLSuggestion(for: "https://cli.im") == nil &&
+                    QRCodeGenerator.normalizedURLSuggestion(for: "plain text words") == nil,
+                    "URL suggestion must only prompt for scheme-less domains")
+    }
+
+    static func launcherLocalFileSearchChecks() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ShiguangFileSearch.\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        let docsDir = tempRoot.appendingPathComponent("设计素材", isDirectory: true)
+        let nodeModules = tempRoot.appendingPathComponent("node_modules", isDirectory: true)
+        let gitDir = tempRoot.appendingPathComponent(".git", isDirectory: true)
+        try fm.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: nodeModules, withIntermediateDirectories: true)
+        try fm.createDirectory(at: gitDir, withIntermediateDirectories: true)
+        try Data("pdf".utf8).write(to: tempRoot.appendingPathComponent("ProjectReport_2026.pdf"))
+        try Data("xlsx".utf8).write(to: docsDir.appendingPathComponent("项目预算表.xlsx"))
+        try Data("junk".utf8).write(to: nodeModules.appendingPathComponent("ProjectReport_junk.js"))
+        try Data("junk".utf8).write(to: gitDir.appendingPathComponent("ProjectReport_git"))
+
+        // English substring + exclusion of node_modules / .git
+        let englishHits = await LauncherIndex.searchFiles("ProjectReport", limit: 10, scopes: [tempRoot])
+        try require(englishHits.map(\.title) == ["ProjectReport_2026.pdf"],
+                    "Must find matching file and skip node_modules/.git: \(englishHits.map(\.title))")
+
+        // Multi-token query
+        let multiToken = await LauncherIndex.searchFiles("project 2026", limit: 10, scopes: [tempRoot])
+        try require(multiToken.first?.title == "ProjectReport_2026.pdf",
+                    "Multi-token filename search must match: \(multiToken.map(\.title))")
+
+        // Single-character Chinese query
+        try require(LauncherIndex.shouldSearchFiles(for: "预") && !LauncherIndex.shouldSearchFiles(for: "a") &&
+                    LauncherIndex.shouldSearchFiles(for: "a", allowSingleCharacter: true),
+                    "Single CJK character and file-mode 1-char query must trigger file search")
+        let cjkHits = await LauncherIndex.searchFiles("预", limit: 10, scopes: [tempRoot])
+        try require(cjkHits.first?.title == "项目预算表.xlsx",
+                    "Single Chinese character must find Chinese filename: \(cjkHits.map(\.title))")
+
+        // Pinyin and initials query for Chinese filename
+        let pinyinHits = await LauncherIndex.searchFiles("yusuan", limit: 10, scopes: [tempRoot])
+        try require(pinyinHits.first?.title == "项目预算表.xlsx",
+                    "Pinyin query must find Chinese filename: \(pinyinHits.map(\.title))")
+        let initialHits = await LauncherIndex.searchFiles("xmysb", limit: 10, scopes: [tempRoot])
+        try require(initialHits.first?.title == "项目预算表.xlsx",
+                    "Pinyin initials query must find Chinese filename: \(initialHits.map(\.title))")
+
+        // Folder search
+        let folderHits = await LauncherIndex.searchFiles("设计", limit: 10, scopes: [tempRoot])
+        try require(folderHits.first?.title == "设计素材" && folderHits.first?.kind == .folder,
+                    "Local search must also return matching folders: \(folderHits)")
+
+        // Spotlight predicate escaping, exclusion filter & path abbreviation
+        let pred = LauncherIndex.spotlightPredicate(for: "a'b*c report")
+        try require(pred == "kMDItemFSName == '*a\\'b\\*c*'cd && kMDItemFSName == '*report*'cd",
+                    "Spotlight predicate must escape metacharacters and join tokens: \(String(describing: pred))")
+        try require(LauncherIndex.isExcludedFilePath("/Users/demo/Library/Caches/a", homePath: "/Users/demo") &&
+                    LauncherIndex.isExcludedFilePath("/System/Library/CoreServices/x", homePath: "/Users/demo") &&
+                    LauncherIndex.isExcludedFilePath("/Users/demo/app/node_modules/x.js", homePath: "/Users/demo") &&
+                    !LauncherIndex.isExcludedFilePath("/Users/demo/Documents/a.pdf", homePath: "/Users/demo"),
+                    "Exclusion filter must reject system/Library/node_modules and keep user docs")
+        try require(LauncherIndex.abbreviatedPath("/Users/demo/Desktop/Work", homePath: "/Users/demo") == "~/Desktop/Work" &&
+                    LauncherIndex.abbreviatedPath("/Users/demo", homePath: "/Users/demo") == "~",
+                    "Path abbreviation must shorten home directory to ~")
+    }
+
+    static func rightClickSelectionCaptureChecks() throws {
+        let popupLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let menuBounds = CGRect(x: 300, y: 200, width: 190, height: 240)
+        try require(
+            CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: popupLayer, alpha: 1, ownerPID: 99, ownPID: 42,
+                ownerName: "Finder", windowNumber: 20, excludedWindowIDs: [], bounds: menuBounds
+            ),
+            "External app right-click popup menus must be selectable as window candidates"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: popupLayer, alpha: 1, ownerPID: 42, ownPID: 42,
+                ownerName: "NookBox", windowNumber: 21, excludedWindowIDs: [], bounds: menuBounds
+            ),
+            "NookBox's own popup menu must stay excluded from window candidates"
+        )
+        try require(
+            CaptureSelectionGeometry.shouldFreezeScreenForSelection(hasRegionCallback: false) &&
+            !CaptureSelectionGeometry.shouldFreezeScreenForSelection(hasRegionCallback: true),
+            "Screenshot/OCR/translate must freeze displays while recording/scroll stays live"
+        )
+        try require(
+            CaptureSelectionGeometry.shouldActivateAppForSelection(
+                hasFrozenSnapshots: true, targetApplicationIsNil: false, hasExternalPopupMenu: false
+            ) &&
+            CaptureSelectionGeometry.shouldActivateAppForSelection(
+                hasFrozenSnapshots: false, targetApplicationIsNil: false, hasExternalPopupMenu: true
+            ) &&
+            CaptureSelectionGeometry.shouldActivateAppForSelection(
+                hasFrozenSnapshots: false, targetApplicationIsNil: true, hasExternalPopupMenu: false
+            ) &&
+            !CaptureSelectionGeometry.shouldActivateAppForSelection(
+                hasFrozenSnapshots: false, targetApplicationIsNil: false, hasExternalPopupMenu: false
+            ),
+            "App activation policy must break modal menu grabs when frozen or popup menu is open"
+        )
+    }
+
+    static func launcherMultiMonitorPlacementChecks() throws {
+        let primaryFrame = CGRect(x: 0, y: 0, width: 1680, height: 1050)
+        let primaryVisible = CGRect(x: 0, y: 40, width: 1680, height: 985)
+        let rightFrame = CGRect(x: 1680, y: 0, width: 2560, height: 1440)
+        let rightVisible = CGRect(x: 1680, y: 0, width: 2560, height: 1415)
+        let leftFrame = CGRect(x: -1920, y: -120, width: 1920, height: 1080)
+        let leftVisible = CGRect(x: -1920, y: -120, width: 1920, height: 1055)
+        let allFrames = [primaryFrame, rightFrame, leftFrame]
+        let allVisible = [primaryVisible, rightVisible, leftVisible]
+        let size = CGSize(width: 640, height: 66)
+
+        // Screen lookup: interior, negative display, inclusive right/top edges, and nearest fallback.
+        try require(
+            LauncherWindowGeometry.screenFrame(containing: CGPoint(x: 2400, y: 700), in: allFrames) == rightFrame,
+            "Cursor on right monitor must resolve to right display"
+        )
+        try require(
+            LauncherWindowGeometry.screenFrame(containing: CGPoint(x: -500, y: 200), in: allFrames) == leftFrame,
+            "Cursor on negative-coordinate left monitor must resolve to left display"
+        )
+        try require(
+            LauncherWindowGeometry.screenFrame(containing: CGPoint(x: rightFrame.maxX, y: rightFrame.maxY), in: allFrames) == rightFrame,
+            "Cursor on inclusive top-right boundary must still resolve to right display"
+        )
+        try require(
+            LauncherWindowGeometry.screenFrame(containing: CGPoint(x: 4250, y: 700), in: allFrames) == rightFrame,
+            "Slightly out-of-bounds cursor must fall back to nearest display instead of primary"
+        )
+
+        // Dragged anchor on primary screen must NOT pull the launcher away when cursor is on right/left monitor.
+        let primaryAnchor = LauncherWindowGeometry.Anchor(midX: 540, topY: 676)
+        let onRight = LauncherWindowGeometry.initialFrame(
+            size: size,
+            defaultVisibleFrame: rightVisible,
+            allVisibleFrames: allVisible,
+            savedAnchor: primaryAnchor
+        )
+        try require(
+            abs(onRight.frame.midX - rightVisible.midX) < 0.5 &&
+            abs(onRight.topEdge - (rightVisible.maxY - 24)) < 0.5,
+            "Launcher must open on cursor's secondary monitor instead of primary's saved anchor: \(onRight)"
+        )
+
+        // Even when primary's saved anchor is within 120px of the seam with the right monitor,
+        // opening on the right monitor must not leak across the seam.
+        let nearSeamAnchor = LauncherWindowGeometry.Anchor(midX: 1620, topY: 676)
+        let onRightNearSeam = LauncherWindowGeometry.initialFrame(
+            size: size,
+            defaultVisibleFrame: rightVisible,
+            allVisibleFrames: allVisible,
+            savedAnchor: nearSeamAnchor
+        )
+        try require(
+            abs(onRightNearSeam.frame.midX - rightVisible.midX) < 0.5,
+            "Saved anchor near primary's right edge must not bleed onto adjacent monitor: \(onRightNearSeam)"
+        )
+
+        // Returning to primary screen still restores primary's saved drag anchor.
+        let backOnPrimary = LauncherWindowGeometry.initialFrame(
+            size: size,
+            defaultVisibleFrame: primaryVisible,
+            allVisibleFrames: allVisible,
+            savedAnchor: primaryAnchor
+        )
+        try require(
+            abs(backOnPrimary.frame.midX - primaryAnchor.midX) < 0.5 &&
+            abs(backOnPrimary.topEdge - primaryAnchor.topY) < 0.5,
+            "Opening back on primary monitor should still restore its saved anchor: \(backOnPrimary)"
+        )
+
+        // Opening on negative-coordinate monitor centers on that monitor.
+        let onLeft = LauncherWindowGeometry.initialFrame(
+            size: size,
+            defaultVisibleFrame: leftVisible,
+            allVisibleFrames: allVisible,
+            savedAnchor: primaryAnchor
+        )
+        try require(
+            abs(onLeft.frame.midX - leftVisible.midX) < 0.5 &&
+            abs(onLeft.topEdge - (leftVisible.maxY - 24)) < 0.5,
+            "Launcher must open on negative-coordinate monitor under cursor: \(onLeft)"
+        )
+    }
+
+    static func launcherSystemPowerActionChecks() throws {
+        let expectedTop: [(String, SystemPowerAction)] = [
+            ("睡眠", .sleep),
+            ("休眠", .sleep),
+            ("sleep", .sleep),
+            ("sm", .sleep),
+            ("睡", .sleep),
+            ("关机", .shutDown),
+            ("shutdown", .shutDown),
+            ("shut down", .shutDown),
+            ("gj", .shutDown),
+            ("关", .shutDown),
+            ("重启", .restart),
+            ("restart", .restart),
+            ("reboot", .restart),
+            ("cq", .restart),
+            ("锁屏", .lockScreen),
+            ("lock", .lockScreen),
+            ("lock screen", .lockScreen),
+            ("sp", .lockScreen),
+            ("息屏", .sleepDisplay),
+            ("熄屏", .sleepDisplay),
+            ("xp", .sleepDisplay),
+            ("注销", .logOut),
+            ("退出登录", .logOut),
+            ("logout", .logOut),
+            ("log out", .logOut),
+            ("zx", .logOut),
+            ("屏保", .screenSaver),
+            ("screensaver", .screenSaver),
+            ("pb", .screenSaver),
+            ("废纸篓", .emptyTrash),
+            ("清空废纸篓", .emptyTrash),
+            ("trash", .emptyTrash),
+            ("empty trash", .emptyTrash),
+            ("fzl", .emptyTrash)
+        ]
+        for (query, expected) in expectedTop {
+            let matches = SystemPowerAction.matches(for: query)
+            try require(
+                matches.first?.action == expected && matches.first?.isHighPriority == true,
+                "Query '\(query)' must match \(expected) with high priority, got \(matches)"
+            )
+        }
+
+        // Power group query surfaces sleep, shutDown, and restart together.
+        let powerGroup = Set(SystemPowerAction.matching("电源"))
+        try require(
+            powerGroup.isSuperset(of: [.sleep, .shutDown, .restart]),
+            "Query '电源' must surface sleep, shutDown, and restart: \(powerGroup)"
+        )
+
+        // Single ASCII letters must stay free for normal app search (Safari, Chrome, etc.),
+        // and `xm` must stay free for RandomDataType.name (`姓名`).
+        for ignored in ["", " ", "s", "g", "l", "r", "xm"] {
+            try require(
+                SystemPowerAction.matching(ignored).isEmpty,
+                "Query '\(ignored)' must not trigger system power commands"
+            )
+        }
+
+        // Two-letter ASCII prefix matches exist but stay below apps (not high priority).
+        let slMatches = SystemPowerAction.matches(for: "sl")
+        try require(
+            slMatches.first?.action == .sleep && slMatches.first?.isHighPriority == false,
+            "Prefix 'sl' should match sleep at low priority so apps like Slack stay first: \(slMatches)"
+        )
+
+        // Destructive commands require confirmation; reversible ones execute immediately.
+        let safeActions: [SystemPowerAction] = [.sleep, .lockScreen, .sleepDisplay, .screenSaver]
+        let destructiveActions: [SystemPowerAction] = [.shutDown, .restart, .logOut, .emptyTrash]
+        for action in safeActions {
+            try require(!action.requiresConfirmation && !action.isDestructive,
+                        "\(action) should not require confirmation")
+        }
+        for action in destructiveActions {
+            try require(action.requiresConfirmation && action.isDestructive,
+                        "\(action) must require confirmation")
+        }
+    }
+
     static func main() async {
         var checks: [(String, () async throws -> Void)] = [
             ("legacy_history_and_text_roundtrip", legacyMarks),
@@ -3747,7 +4256,14 @@ struct EditorFeatureChecks {
             ("launcher_window_drag_anchor_and_resize_geometry", launcherWindowDragGeometryChecks),
             ("launcher_application_open_checks", launcherApplicationOpenChecks),
             ("google_translation_service_and_fallback", googleTranslationServiceChecks),
-            ("own_window_capture_candidate_checks", ownWindowCaptureCandidateChecks)
+            ("own_window_capture_candidate_checks", ownWindowCaptureCandidateChecks),
+            ("progressive_image_translation_checks", progressiveImageTranslationChecks),
+            ("qr_code_edge_case_recognition_checks", qrCodeEdgeCaseRecognitionChecks),
+            ("qr_code_generator_checks", qrCodeGeneratorChecks),
+            ("launcher_local_file_search_checks", launcherLocalFileSearchChecks),
+            ("right_click_selection_capture_checks", rightClickSelectionCaptureChecks),
+            ("launcher_multi_monitor_placement_checks", launcherMultiMonitorPlacementChecks),
+            ("launcher_system_power_action_checks", launcherSystemPowerActionChecks)
         ]
         if !ProcessInfo.processInfo.arguments.contains("--skip-video") { checks.append(("playable_mp4_and_animated_gif_export", movieAndGIF)) }
         var failures = 0

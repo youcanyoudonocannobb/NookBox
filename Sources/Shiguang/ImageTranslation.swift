@@ -305,6 +305,10 @@ enum ImageTranslationFailure: LocalizedError {
 }
 
 enum AppleImageTranslation {
+    /// Optional per-segment callback bound by `AppModel` so installed-language
+    /// runs can stream translated rows live without breaking the closure API.
+    @TaskLocal static var onSegmentTranslated: (@Sendable (Int, String) async -> Void)?
+
     /// Translates straight away when both languages are installed (macOS 26
     /// and later). Returns nil when the system first has to offer a language
     /// download, which needs a view to present it.
@@ -316,36 +320,39 @@ enum AppleImageTranslation {
         let source = Locale.Language(identifier: batch.source)
         let target = Locale.Language(identifier: batch.target)
         guard await LanguageAvailability().status(from: source, to: target) == .installed else { return nil }
-        return try await translate(batch.items, with: TranslationSession(installedSource: source, target: target))
+        return try await translate(
+            batch.items,
+            with: TranslationSession(installedSource: source, target: target),
+            onSegment: onSegmentTranslated
+        )
         #else
         return nil
         #endif
     }
 
-    /// Results are keyed by segment index.
+    /// Translates segments one by one in reading order so each completed line
+    /// can be painted onto the screenshot immediately. Results are keyed by
+    /// segment index.
     static func translate(_ items: [ImageTranslationItem],
-                          with session: TranslationSession) async throws -> [Int: String] {
+                          with session: TranslationSession,
+                          onSegment: (@Sendable (Int, String) async -> Void)? = nil) async throws -> [Int: String] {
         var results: [Int: String] = [:]
-        do {
-            let requests = items.map {
-                TranslationSession.Request(sourceText: $0.text, clientIdentifier: String($0.index))
-            }
-            for response in try await session.translations(from: requests) {
-                if let index = response.clientIdentifier.flatMap(Int.init) { results[index] = response.targetText }
-            }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // One segment the system can't handle fails the whole batch, so
-            // translate the rest one at a time.
-            for item in items where results[item.index] == nil {
-                try Task.checkCancellation()
-                if let response = try? await session.translate(item.text) {
-                    results[item.index] = response.targetText
+        var firstError: Error?
+        for item in items {
+            try Task.checkCancellation()
+            do {
+                let response = try await session.translate(item.text)
+                results[item.index] = response.targetText
+                if let onSegment {
+                    await onSegment(item.index, response.targetText)
                 }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if firstError == nil { firstError = error }
             }
-            if results.isEmpty { throw error }
         }
+        if results.isEmpty, let firstError { throw firstError }
         return results
     }
 }
@@ -391,6 +398,13 @@ enum ImageTranslationAI {
         return result
     }
 
+    /// Parses only completed `"[[n]] text"` lines from an in-flight stream
+    /// (any line terminated by a newline), avoiding half-streamed fragments.
+    static func parseCompletedLines(_ output: String) -> [Int: String] {
+        guard let lastNewline = output.lastIndex(of: "\n") else { return [:] }
+        return parse(String(output[..<lastNewline]))
+    }
+
     static func chunks(_ items: [ImageTranslationItem]) -> [[ImageTranslationItem]] {
         var chunks: [[ImageTranslationItem]] = []
         var current: [ImageTranslationItem] = []
@@ -411,7 +425,8 @@ enum ImageTranslationAI {
 
     static func translate(_ items: [ImageTranslationItem], source: String, target: String,
                           configuration: AITranslationConfiguration, apiKey: String,
-                          service: AITranslationService) async throws
+                          service: AITranslationService,
+                          onSegment: (@Sendable (Int, String) async -> Void)? = nil) async throws
         -> (translations: [Int: String], api: AITranslationAPI) {
         var configuration = configuration
         var results: [Int: String] = [:]
@@ -423,13 +438,41 @@ enum ImageTranslationAI {
                 var batch = configuration
                 batch.instructions = [configuration.instructions.trimmingCharacters(in: .whitespacesAndNewlines),
                                       instructions].filter { !$0.isEmpty }.joined(separator: "\n")
-                let output = try await service.translateWithProtocolFallback(
-                    text: prompt(missing), source: source, target: target,
-                    configuration: batch, apiKey: apiKey)
-                configuration.api = output.api
-                let parsed = parse(output.text)
-                for (offset, item) in missing.enumerated() {
-                    if let text = parsed[offset + 1], !text.isEmpty { results[item.index] = text }
+                let currentBatch = missing
+                let output: AITranslationResult
+                if let onSegment {
+                    let tracker = StreamingSegmentTracker()
+                    output = try await service.translateStreamingWithProtocolFallback(
+                        text: prompt(currentBatch), source: source, target: target,
+                        configuration: batch, apiKey: apiKey
+                    ) { partial in
+                        let completed = parseCompletedLines(partial)
+                        for (offset, item) in currentBatch.enumerated() {
+                            guard let text = completed[offset + 1]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !text.isEmpty,
+                                  await tracker.markIfNew(item.index, text: text) else { continue }
+                            await onSegment(item.index, text)
+                        }
+                    }
+                    configuration.api = output.api
+                    let parsed = parse(output.text)
+                    for (offset, item) in currentBatch.enumerated() {
+                        if let text = parsed[offset + 1]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                            results[item.index] = text
+                            if await tracker.markIfNew(item.index, text: text) {
+                                await onSegment(item.index, text)
+                            }
+                        }
+                    }
+                } else {
+                    output = try await service.translateWithProtocolFallback(
+                        text: prompt(currentBatch), source: source, target: target,
+                        configuration: batch, apiKey: apiKey)
+                    configuration.api = output.api
+                    let parsed = parse(output.text)
+                    for (offset, item) in currentBatch.enumerated() {
+                        if let text = parsed[offset + 1], !text.isEmpty { results[item.index] = text }
+                    }
                 }
                 missing = missing.filter { results[$0.index] == nil }
             }
@@ -439,10 +482,24 @@ enum ImageTranslationAI {
                     text: item.text, source: source, target: target,
                     configuration: configuration, apiKey: apiKey)
                 configuration.api = output.api
-                results[item.index] = output.text.components(separatedBy: .newlines).joined(separator: " ")
+                let normalized = output.text.components(separatedBy: .newlines).joined(separator: " ")
+                results[item.index] = normalized
+                if let onSegment, !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    await onSegment(item.index, normalized)
+                }
             }
         }
         return (results, configuration.api)
+    }
+
+    private actor StreamingSegmentTracker {
+        private var emitted: [Int: String] = [:]
+
+        func markIfNew(_ index: Int, text: String) -> Bool {
+            guard emitted[index] != text else { return false }
+            emitted[index] = text
+            return true
+        }
     }
 }
 
@@ -589,6 +646,93 @@ enum ImageTranslationRenderer {
             context.restoreGState()
         }
         return context.makeImage()
+    }
+
+    /// Reusable progressive renderer: measures every segment once against the
+    /// original pixels (so neighbouring rows share harmonized typography from
+    /// the very first line) and composites each translated line in ~2 ms as it
+    /// arrives.
+    final class ProgressiveSession: @unchecked Sendable {
+        private let segments: [ImageTextSegment]
+        private let language: String
+        private let context: CGContext
+        private let colorSpace: CGColorSpace
+        private let pixels: PixelBuffer
+        private let imageBounds: CGRect
+        private let measured: [Measurement?]
+        private var layoutsByIndex: [Int: Layout] = [:]
+
+        init?(image: CGImage, segments: [ImageTextSegment], language: String) {
+            guard let (context, pixels) = ImageTranslationRenderer.bitmap(of: image),
+                  let colorSpace = context.colorSpace else { return nil }
+            self.segments = segments
+            self.language = language
+            self.context = context
+            self.colorSpace = colorSpace
+            self.pixels = pixels
+            self.imageBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            self.measured = ImageTranslationRenderer.measurements(
+                of: segments, pixels: pixels, imageBounds: self.imageBounds
+            )
+        }
+
+        var patchCount: Int { layoutsByIndex.count }
+
+        /// Adds or updates a single segment's translation and returns the
+        /// freshly composited full image, or nil when the text adds no change.
+        func apply(index: Int, translation: String) -> CGImage? {
+            guard segments.indices.contains(index) else { return nil }
+            let cleaned = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, cleaned != segments[index].text,
+                  let measurement = measured[index] else { return nil }
+            let patch = ImageTranslationPatch(segment: segments[index], translation: cleaned)
+            guard let laid = ImageTranslationRenderer.layout(
+                patch, measurement: measurement, pixels: pixels,
+                imageBounds: imageBounds, language: language, colorSpace: colorSpace
+            ) else { return nil }
+            layoutsByIndex[index] = laid
+            return composite()
+        }
+
+        /// Ensures any translations that did not pass through incremental
+        /// `apply` calls are included and returns the final composited image.
+        func finish(translations: [Int: String]) -> CGImage? {
+            for index in translations.keys.sorted() where layoutsByIndex[index] == nil {
+                if let text = translations[index] {
+                    _ = apply(index: index, translation: text)
+                }
+            }
+            guard !layoutsByIndex.isEmpty else { return nil }
+            return composite()
+        }
+
+        private func composite() -> CGImage? {
+            guard let data = context.data else { return nil }
+            let byteCount = pixels.bytes.count
+            pixels.bytes.withUnsafeBytes { raw in
+                if let base = raw.baseAddress {
+                    memcpy(data, base, byteCount)
+                }
+            }
+            let ordered = layoutsByIndex.keys.sorted().compactMap { layoutsByIndex[$0] }
+            for layout in ordered {
+                context.saveGState()
+                context.setBlendMode(.copy)
+                context.setFillColor(ImageTranslationRenderer.cgColor(layout.background, in: colorSpace))
+                context.fill(layout.fills)
+                context.restoreGState()
+            }
+            for layout in ordered {
+                context.saveGState()
+                context.textMatrix = .identity
+                let framesetter = CTFramesetterCreateWithAttributedString(layout.text)
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0),
+                                                     CGPath(rect: layout.frame, transform: nil), nil)
+                CTFrameDraw(frame, context)
+                context.restoreGState()
+            }
+            return context.makeImage()
+        }
     }
 
     /// Background and text colours inside a pixel rect (Core Graphics coordinates).

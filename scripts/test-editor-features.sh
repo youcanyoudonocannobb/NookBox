@@ -15,6 +15,7 @@ swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0"
     "$PROJECT_DIR/Sources/Shiguang/LocalNetworkInfo.swift" \
     "$PROJECT_DIR/Sources/Shiguang/ToolboxCodec.swift" \
     "$PROJECT_DIR/Sources/Shiguang/LauncherIndex.swift" \
+    "$PROJECT_DIR/Sources/Shiguang/SystemPowerActions.swift" \
     "$PROJECT_DIR/Sources/Shiguang/ScreenCaptureSupport.swift" \
     "$PROJECT_DIR/Sources/Shiguang/SelectedTextReader.swift" \
     "$PROJECT_DIR/Sources/Shiguang/AppRelauncher.swift" \

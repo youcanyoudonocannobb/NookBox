@@ -11,10 +11,16 @@ final class SelectionCaptureController: NSObject {
     var onRegionSelected: ((NSScreen, NSRect, NSRect) -> Void)?
     var onScreenSelected: ((NSImage, NSScreen, NSRect) -> Void)?
     var targetApplication: NSRunningApplication?
+    /// Recently hidden NookBox windows (such as an existing editor/overlay)
+    /// excluded from the frozen snapshot so they never ghost into a new capture.
+    var initiallyExcludedWindowIDs: Set<CGWindowID> = []
     /// Optional instruction badge. Empty by default: like CleanShot X and
     /// Snipaste, the overlay shows only the selection and its size.
     var prompt = ""
     private var windows: [NSWindow] = []
+    private var frozenSnapshots: [CGRect: NSImage] = [:]
+    private var activatedAppForSelection = false
+    private var cursorPushed = false
     private var startPoint: NSPoint?
     private var currentPoint: NSPoint?
     private var activeScreen: NSScreen?
@@ -37,39 +43,110 @@ final class SelectionCaptureController: NSObject {
 
     func begin() {
         cancel()
-        if let targetApplication, !targetApplication.isTerminated,
-           targetApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            preparationTask = Task {
-                do { try await settleFocus(on: targetApplication) } catch { return }
+        let keyID = EventHotKeyID(signature: OSType(0x53484747), id: 7)
+        RegisterEventHotKey(53, 0, keyID, GetApplicationEventTarget(), 0, &escapeHotKey)
+
+        let shouldFreeze = CaptureSelectionGeometry.shouldFreezeScreenForSelection(
+            hasRegionCallback: onRegionSelected != nil
+        )
+        let externalTarget: NSRunningApplication? = {
+            guard let targetApplication, !targetApplication.isTerminated,
+                  targetApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                return nil
+            }
+            return targetApplication
+        }()
+        let needsFocusSettle = externalTarget.map { !$0.isActive } ?? false
+
+        if shouldFreeze || needsFocusSettle {
+            preparationTask = Task { @MainActor in
+                if let externalTarget, needsFocusSettle {
+                    do { try await settleFocus(on: externalTarget) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
+                let screens = NSScreen.screens
+                guard !screens.isEmpty else {
+                    cancel()
+                    onError(CaptureFailure.displayUnavailable)
+                    return
+                }
+                cacheWindowCandidates()
+                let externalPopupOpen = hasExternalPopupMenu()
+                var snapshots: [CGRect: NSImage] = [:]
+                if shouldFreeze {
+                    let excluded = initiallyExcludedWindowIDs.union(ownSystemChromeWindowIDs())
+                    do {
+                        snapshots = try await ScreenCaptureService.captureDisplays(
+                            screens, excludingWindowIDs: excluded
+                        )
+                    } catch is CancellationError {
+                        return
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        if ScreenCaptureService.isPermissionError(error) {
+                            cancel()
+                            onError(error)
+                            return
+                        }
+                    }
+                }
+                guard !Task.isCancelled else { return }
                 preparationTask = nil
-                presentSelection()
+                presentSelection(
+                    frozenSnapshots: snapshots,
+                    hasExternalPopupMenu: externalPopupOpen,
+                    windowCandidatesPreloaded: true
+                )
             }
         } else {
-            presentSelection()
+            presentSelection(
+                frozenSnapshots: [:],
+                hasExternalPopupMenu: hasExternalPopupMenu(),
+                windowCandidatesPreloaded: false
+            )
         }
     }
 
-    private func presentSelection() {
+    private func presentSelection(
+        frozenSnapshots: [CGRect: NSImage],
+        hasExternalPopupMenu: Bool,
+        windowCandidatesPreloaded: Bool
+    ) {
         startPoint = nil
         currentPoint = nil
         activeScreen = nil
         hoveredRect = nil
         hoveredScreen = .zero
-        cacheWindowCandidates()
+        self.frozenSnapshots = frozenSnapshots
+        if !windowCandidatesPreloaded {
+            cacheWindowCandidates()
+        }
         guard !NSScreen.screens.isEmpty else {
+            cancel()
             onError(CaptureFailure.displayUnavailable)
             return
         }
+        let shouldActivate = CaptureSelectionGeometry.shouldActivateAppForSelection(
+            hasFrozenSnapshots: !frozenSnapshots.isEmpty,
+            targetApplicationIsNil: targetApplication == nil,
+            hasExternalPopupMenu: hasExternalPopupMenu
+        )
+        let styleMask: NSWindow.StyleMask = shouldActivate
+            ? [.borderless]
+            : [.borderless, .nonactivatingPanel]
+
         for screen in NSScreen.screens {
+            let frozen = frozenSnapshots[screen.frame]
             let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
             view.controller = self
             view.screenFrame = screen.frame
             view.backingScale = screen.backingScaleFactor
+            view.frozenSnapshot = frozen
             let window = SelectionWindow(contentRect: screen.frame,
-                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                                         styleMask: styleMask, backing: .buffered, defer: false)
             window.contentView = view
-            window.backgroundColor = .clear
-            window.isOpaque = false
+            window.backgroundColor = frozen != nil ? .black : .clear
+            window.isOpaque = frozen != nil
             window.level = .screenSaver
             window.ignoresMouseEvents = false
             window.acceptsMouseMovedEvents = true
@@ -78,21 +155,45 @@ final class SelectionCaptureController: NSObject {
             window.animationBehavior = .none
             window.hasShadow = false
             window.isMovable = false
-            window.makeKeyAndOrderFront(nil)
+            // Order the frozen screenSaver-level overlay front before activating
+            // so background NookBox windows (e.g. Settings) never flash on top.
             window.orderFrontRegardless()
             window.makeFirstResponder(view)
             windows.append(window)
         }
-        // Keep the frontmost external app active so background NookBox windows
-        // (such as an unclosed Settings window) never jump over it while still
-        // staying capturable wherever they are visible on screen.
-        if targetApplication == nil {
+        let mouse = NSEvent.mouseLocation
+        let keyWindow = windows.first { $0.frame.contains(mouse) } ?? windows.first
+        if shouldActivate {
+            activatedAppForSelection = true
             NSApp.activate(ignoringOtherApps: true)
         }
-        windows.first?.makeKey()
-        let keyID = EventHotKeyID(signature: OSType(0x53484747), id: 7)
-        RegisterEventHotKey(53, 0, keyID, GetApplicationEventTarget(), 0, &escapeHotKey)
-        NSCursor.crosshair.push()
+        if let keyWindow {
+            keyWindow.makeKeyAndOrderFront(nil)
+            keyWindow.orderFrontRegardless()
+            if let view = keyWindow.contentView as? SelectionView {
+                keyWindow.makeFirstResponder(view)
+                let localMouse = NSPoint(x: mouse.x - view.screenFrame.minX,
+                                         y: mouse.y - view.screenFrame.minY)
+                hover(at: localMouse, screenFrame: view.screenFrame)
+            }
+            if shouldActivate {
+                // An external app tearing down a modal NSMenu loop can delay
+                // key-window transfer by one runloop turn; re-assert cleanly.
+                DispatchQueue.main.async { [weak self, weak keyWindow] in
+                    guard let self, let keyWindow,
+                          self.windows.contains(where: { $0 === keyWindow }),
+                          !keyWindow.isKeyWindow else { return }
+                    NSApp.activate(ignoringOtherApps: true)
+                    keyWindow.makeKeyAndOrderFront(nil)
+                    NSCursor.crosshair.set()
+                }
+            }
+        }
+        if !cursorPushed {
+            NSCursor.crosshair.push()
+            cursorPushed = true
+        }
+        NSCursor.crosshair.set()
     }
 
     func cancel() {
@@ -106,8 +207,16 @@ final class SelectionCaptureController: NSObject {
         prefetchTask = nil
         if let escapeHotKey { UnregisterEventHotKey(escapeHotKey) }
         escapeHotKey = nil
-        guard !windows.isEmpty else { return }
-        NSCursor.pop()
+        frozenSnapshots.removeAll(keepingCapacity: false)
+        activatedAppForSelection = false
+        if cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+        guard !windows.isEmpty else {
+            windowCandidates.removeAll(keepingCapacity: false)
+            return
+        }
         for window in windows { window.orderOut(nil) }
         windows.removeAll()
         startPoint = nil
@@ -119,7 +228,14 @@ final class SelectionCaptureController: NSObject {
     }
 
     func cancelByUser() {
+        let shouldRestoreTarget = activatedAppForSelection
         cancel()
+        if shouldRestoreTarget,
+           let targetApplication, !targetApplication.isTerminated,
+           targetApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            NSApp.yieldActivation(to: targetApplication)
+            targetApplication.activate(options: [])
+        }
         onCancel()
     }
 
@@ -140,24 +256,38 @@ final class SelectionCaptureController: NSObject {
 
     fileprivate func mouseUp() {
         guard let start = startPoint, let current = currentPoint, let screen = activeScreen else {
-            cancel(); onCancel(); return
+            cancelByUser(); return
         }
         var local = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
                            width: abs(current.x - start.x), height: abs(current.y - start.y))
             .intersection(NSRect(origin: .zero, size: screen.frame.size))
         if local.width <= 4, local.height <= 4, hoveredScreen == screen.frame, let hoveredRect { local = hoveredRect }
-        let excluded = Set(windows.map { CGWindowID($0.windowNumber) })
+        let excluded = Set(windows.map { CGWindowID($0.windowNumber) }).union(initiallyExcludedWindowIDs)
         guard !local.isNull, local.width > 4, local.height > 4 else {
+            cancelByUser()
+            return
+        }
+        let global = NSRect(x: screen.frame.minX + local.minX,
+                            y: screen.frame.minY + local.minY,
+                            width: local.width, height: local.height)
+        if let frozenSnapshot = frozenSnapshots[screen.frame] {
             cancel()
-            onCancel()
+            if let onScreenSelected {
+                onScreenSelected(frozenSnapshot, screen, global)
+                return
+            }
+            if let image = CaptureSelectionGeometry.crop(
+                frozenSnapshot, rect: local, displaySize: screen.frame.size
+            ) {
+                onComplete(image, global)
+            } else {
+                onError(CaptureFailure.invalidSelection)
+            }
             return
         }
         let prefetched = prefetchTask
         prefetchTask = nil
         cancel()
-        let global = NSRect(x: screen.frame.minX + local.minX,
-                            y: screen.frame.minY + local.minY,
-                            width: local.width, height: local.height)
         let captureRequest = CaptureRequest(screen: screen, local: local, global: global, excluded: excluded)
         captureWatchdog = Task { @MainActor in
             do { try await Task.sleep(for: .seconds(20)) } catch { return }
@@ -222,7 +352,8 @@ final class SelectionCaptureController: NSObject {
     }
 
     private func startSnapshotPrefetch(for screen: NSScreen?) {
-        guard onRegionSelected == nil, prefetchTask == nil, let screen else { return }
+        guard onRegionSelected == nil, prefetchTask == nil, let screen,
+              frozenSnapshots[screen.frame] == nil else { return }
         let screenFrame = screen.frame
         let excluded = Set(windows.map { CGWindowID($0.windowNumber) })
         prefetchTask = Task { @MainActor in
@@ -284,7 +415,7 @@ final class SelectionCaptureController: NSObject {
         ) as? [[String: Any]] else { return }
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let excluded = Set(self.windows.map { CGWindowID($0.windowNumber) })
+        let excluded = Set(self.windows.map { CGWindowID($0.windowNumber) }).union(initiallyExcludedWindowIDs)
         windowCandidates = windows.compactMap { item in
             guard let layer = item[kCGWindowLayer as String] as? Int,
                   let pid = item[kCGWindowOwnerPID as String] as? Int32,
@@ -309,6 +440,41 @@ final class SelectionCaptureController: NSObject {
         }
     }
 
+    /// Excludes NookBox's own status bar / pop-up menu chrome (layer >= 25)
+    /// from frozen snapshots while keeping its normal Settings/Toolbox windows
+    /// and external apps' right-click menus visible.
+    private func ownSystemChromeWindowIDs() -> Set<CGWindowID> {
+        guard let items = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly], kCGNullWindowID
+        ) as? [[String: Any]] else { return [] }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
+        var ids = Set<CGWindowID>()
+        for item in items {
+            guard let pid = item[kCGWindowOwnerPID as String] as? Int32, pid == ownPID,
+                  let layer = item[kCGWindowLayer as String] as? Int, layer >= statusLayer,
+                  let number = item[kCGWindowNumber as String] as? UInt32 else { continue }
+            ids.insert(number)
+        }
+        return ids
+    }
+
+    private func hasExternalPopupMenu() -> Bool {
+        guard let items = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+        ) as? [[String: Any]] else { return false }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let popupLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return items.contains { item in
+            guard let pid = item[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
+                  let layer = item[kCGWindowLayer as String] as? Int, layer == popupLayer else {
+                return false
+            }
+            let alpha = item[kCGWindowAlpha as String] as? Double ?? 1
+            return alpha > 0.01
+        }
+    }
+
     fileprivate func selection(in view: SelectionView) -> NSRect? {
         if startPoint == nil, view.screenFrame == hoveredScreen { return hoveredRect }
         guard let start = startPoint, let current = currentPoint,
@@ -328,6 +494,7 @@ private struct CaptureRequest {
 
 final class SelectionWindow: NSPanel {
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { !styleMask.contains(.nonactivatingPanel) }
 
     override func cancelOperation(_ sender: Any?) {
         guard let view = contentView as? SelectionView else { return }
@@ -339,6 +506,7 @@ final class SelectionView: NSView {
     var controller: SelectionCaptureController?
     var screenFrame = CGRect.zero
     var backingScale: CGFloat = 1
+    var frozenSnapshot: NSImage?
 
     override var acceptsFirstResponder: Bool { true }
     // The overlay is a nonactivating panel: without this the first click is swallowed
@@ -369,6 +537,9 @@ final class SelectionView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if let frozenSnapshot {
+            frozenSnapshot.draw(in: bounds)
+        }
         let mask = NSBezierPath(rect: bounds)
         if let rect = controller?.selection(in: self) {
             mask.appendRect(rect)

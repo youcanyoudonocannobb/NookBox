@@ -1668,6 +1668,13 @@ private struct SettingsDetailView: View {
                     detail: "输入 #HEX 或 rgb() 即时互转色值，粘贴时间戳转换日期，输入截图、OCR、剪贴板直达功能。",
                     example: "#0C6EF3 → rgb(12, 110, 243) / hsl(215, 91%, 50%)"
                 )
+                SettingsSeparator()
+                QuickInputGuideRow(
+                    symbol: "power",
+                    title: "系统电源与控制",
+                    detail: "输入睡眠、锁屏、息屏、关机、重启、退出登录、屏保或清空废纸篓，关机/重启等会先弹窗确认。",
+                    example: "睡眠 / sleep / 锁屏 / 关机 / 重启 / 息屏"
+                )
             }
         }
     }

@@ -1,16 +1,19 @@
 import AppKit
+import CoreServices
 import Foundation
 
 struct LauncherEntry: Identifiable, Hashable {
     enum Kind: String, Hashable {
         case application
         case file
+        case folder
         case path
 
         var title: String {
             switch self {
             case .application: return "应用"
             case .file: return "文件"
+            case .folder: return "文件夹"
             case .path: return "地址"
             }
         }
@@ -21,6 +24,7 @@ struct LauncherEntry: Identifiable, Hashable {
     let subtitle: String
     let url: URL
     var searchTerms: [String] = []
+    var modifiedAt: Date? = nil
 
     var id: String { url.path }
 }
@@ -30,7 +34,10 @@ final class LauncherIndex: ObservableObject {
     static let shared = LauncherIndex()
 
     @Published private(set) var applications: [LauncherEntry] = []
+    @Published private(set) var localFiles: [LauncherEntry] = []
     private var isLoading = false
+    private var isLoadingFiles = false
+    private var lastLocalFilesScan: Date?
 
     private nonisolated static let roots = [
         URL(fileURLWithPath: "/Applications", isDirectory: true),
@@ -43,14 +50,53 @@ final class LauncherIndex: ObservableObject {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
     ]
 
+    private nonisolated static let skippedDirectoryNames: Set<String> = [
+        ".git", ".svn", ".hg", "node_modules", ".build", "DerivedData", "Pods",
+        "Carthage", "target", ".venv", "venv", "__pycache__", ".cache", ".npm",
+        ".pnpm-store", ".Trash", "Library", ".codex", ".cargo", ".rustup",
+        ".gradle", ".m2", ".next", ".nuxt", "vendor"
+    ]
+
+    private nonisolated static let excludedPathFragments: [String] = [
+        "/.Trash/", "/node_modules/", "/.git/", "/.build/", "/DerivedData/",
+        "/Pods/", "/__pycache__/", "/.venv/", "/.cache/", "/.npm/",
+        "/.pnpm-store/", "/.cargo/", "/.rustup/", "/.gradle/", "/.m2/"
+    ]
+
+    private nonisolated static func primaryUserFolders(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [URL] {
+        ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music"].map {
+            home.appendingPathComponent($0, isDirectory: true)
+        }
+    }
+
     func loadIfNeeded() {
-        guard !isLoading, applications.isEmpty else { return }
-        isLoading = true
+        if !isLoading, applications.isEmpty {
+            isLoading = true
+            Task.detached(priority: .utility) {
+                let entries = Self.scanApplications()
+                await MainActor.run {
+                    self.applications = entries
+                    self.isLoading = false
+                }
+            }
+        }
+        refreshLocalFilesIfNeeded()
+    }
+
+    func refreshLocalFilesIfNeeded(maxAge: TimeInterval = 45) {
+        guard !isLoadingFiles else { return }
+        if let lastLocalFilesScan, Date().timeIntervalSince(lastLocalFilesScan) < maxAge, !localFiles.isEmpty {
+            return
+        }
+        isLoadingFiles = true
         Task.detached(priority: .utility) {
-            let entries = Self.scanApplications()
+            let entries = Self.scanPrimaryUserFiles()
             await MainActor.run {
-                self.applications = entries
-                self.isLoading = false
+                self.localFiles = entries
+                self.lastLocalFilesScan = Date()
+                self.isLoadingFiles = false
             }
         }
     }
@@ -169,42 +215,374 @@ final class LauncherIndex: ObservableObject {
         Array(applications.prefix(limit))
     }
 
-    nonisolated static func searchFiles(_ query: String, limit: Int) async -> [LauncherEntry] {
+    func recentLocalFiles(limit: Int) -> [LauncherEntry] {
+        Array(localFiles.prefix(limit))
+    }
+
+    func matchingLocalFiles(_ query: String, limit: Int, allowSingleCharacter: Bool = false) -> [LauncherEntry] {
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.count >= 2 else { return [] }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
-        process.arguments = ["-name", value]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
+        guard Self.shouldSearchFiles(for: value, allowSingleCharacter: allowSingleCharacter) else { return [] }
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+        return Self.rankFileEntries(localFiles, query: value, homePath: homePath, limit: limit)
+    }
+
+    nonisolated static func shouldSearchFiles(for query: String, allowSingleCharacter: Bool = false) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if allowSingleCharacter { return true }
+        if trimmed.count >= 2 { return true }
+        return containsCJK(trimmed)
+    }
+
+    nonisolated static func searchFiles(
+        _ query: String,
+        limit: Int,
+        scopes: [URL]? = nil,
+        allowSingleCharacter: Bool = false
+    ) async -> [LauncherEntry] {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard limit > 0, shouldSearchFiles(for: value, allowSingleCharacter: allowSingleCharacter) else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return [] }
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let homePath = home.path
+            let explicitScopes = scopes?.map { $0.standardizedFileURL }
+            let searchScopes = explicitScopes ?? [home]
+
+            var byPath: [String: LauncherEntry] = [:]
+
+            // 1. Native Spotlight MDQuery scoped to user home (or explicit scopes).
+            let spotlightHits = querySpotlight(value, scopes: searchScopes, homePath: homePath,
+                                               allowSystemLibraryPaths: explicitScopes != nil,
+                                               maxCount: max(80, limit * 24))
+            for entry in spotlightHits {
+                byPath[entry.url.path] = entry
+            }
+            guard !Task.isCancelled else { return [] }
+
+            // 2. Supplement with direct local folder scan so newly created,
+            // non-Spotlight-indexed, or Pinyin-matched files are always found.
+            let directRoots = explicitScopes ?? primaryUserFolders(home: home)
+            let directHits = scanDirectories(
+                roots: directRoots,
+                topLevelHome: explicitScopes == nil ? home : nil,
+                query: value,
+                homePath: homePath,
+                maxDepth: explicitScopes == nil ? 3 : 5,
+                maxVisited: 4500
+            )
+            for entry in directHits where byPath[entry.url.path] == nil {
+                byPath[entry.url.path] = entry
+            }
+            guard !Task.isCancelled else { return [] }
+
+            return rankFileEntries(Array(byPath.values), query: value, homePath: homePath, limit: limit)
+        }.value
+    }
+
+    nonisolated static func spotlightPredicate(for query: String) -> String? {
+        let tokens = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .map { escapeSpotlightToken(String($0)) }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return nil }
+        return tokens.map { "kMDItemFSName == '*\($0)*'cd" }.joined(separator: " && ")
+    }
+
+    private nonisolated static func escapeSpotlightToken(_ token: String) -> String {
+        var escaped = ""
+        escaped.reserveCapacity(token.count)
+        for character in token {
+            switch character {
+            case "\\", "'", "\"", "*", "?":
+                escaped.append("\\")
+                escaped.append(character)
+            default:
+                escaped.append(character)
+            }
+        }
+        return escaped
+    }
+
+    private nonisolated static func querySpotlight(
+        _ query: String,
+        scopes: [URL],
+        homePath: String,
+        allowSystemLibraryPaths: Bool,
+        maxCount: Int
+    ) -> [LauncherEntry] {
+        guard let predicate = spotlightPredicate(for: query),
+              let mdQuery = MDQueryCreate(kCFAllocatorDefault, predicate as CFString, nil, nil) else {
             return []
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard let output = String(data: data, encoding: .utf8) else { return [] }
+        let scopePaths = scopes.map(\.path) as CFArray
+        MDQuerySetSearchScope(mdQuery, scopePaths, 0)
+        MDQuerySetMaxCount(mdQuery, maxCount)
+        guard MDQueryExecute(mdQuery, CFOptionFlags(kMDQuerySynchronous.rawValue)) else {
+            return []
+        }
+
+        let total = MDQueryGetResultCount(mdQuery)
         var seen = Set<String>()
         var results: [LauncherEntry] = []
-        for line in output.split(separator: "\n") {
-            let path = String(line)
-            guard !path.isEmpty, path.hasPrefix("/"), !path.contains("/.Trash/") else { continue }
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { continue }
-            guard !isDirectory.boolValue else { continue }
-            let url = URL(fileURLWithPath: path)
+        results.reserveCapacity(min(total, maxCount))
+
+        for index in 0..<total {
+            if Task.isCancelled { break }
+            guard let raw = MDQueryGetResultAtIndex(mdQuery, index) else { continue }
+            let item = Unmanaged<MDItem>.fromOpaque(raw).takeUnretainedValue()
+            guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String,
+                  !path.isEmpty, path.hasPrefix("/") else { continue }
+            if !allowSystemLibraryPaths && isExcludedFilePath(path, homePath: homePath) {
+                continue
+            }
             guard !seen.contains(path) else { continue }
             seen.insert(path)
-            let name = url.lastPathComponent
-            results.append(LauncherEntry(kind: url.pathExtension.lowercased() == "app" ? .application : .file,
-                                         title: name,
-                                         subtitle: url.deletingLastPathComponent().path,
-                                         url: url))
-            if results.count >= limit { break }
+            let url = URL(fileURLWithPath: path)
+            guard url.pathExtension.lowercased() != "app" else { continue }
+            guard let entry = makeFileEntry(for: url, homePath: homePath) else { continue }
+            results.append(entry)
         }
         return results
+    }
+
+    private nonisolated static func scanPrimaryUserFiles() -> [LauncherEntry] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let entries = scanDirectories(
+            roots: primaryUserFolders(home: home),
+            topLevelHome: home,
+            query: nil,
+            homePath: home.path,
+            maxDepth: 3,
+            maxVisited: 4000
+        )
+        return entries.sorted { lhs, rhs in
+            let leftDate = lhs.modifiedAt ?? .distantPast
+            let rightDate = rhs.modifiedAt ?? .distantPast
+            if leftDate != rightDate { return leftDate > rightDate }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    private nonisolated static func scanDirectories(
+        roots: [URL],
+        topLevelHome: URL?,
+        query: String?,
+        homePath: String,
+        maxDepth: Int,
+        maxVisited: Int
+    ) -> [LauncherEntry] {
+        let fileManager = FileManager.default
+        let lowerQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let tokens = lowerQuery?.split(whereSeparator: \.isWhitespace).map(String.init) ?? []
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .contentModificationDateKey]
+        var seen = Set<String>()
+        var visited = 0
+        var results: [LauncherEntry] = []
+
+        func consider(_ url: URL, values: URLResourceValues?) {
+            let name = url.lastPathComponent
+            guard !name.isEmpty, !name.hasPrefix(".") else { return }
+            let ext = url.pathExtension.lowercased()
+            guard ext != "app" else { return }
+            let standardized = url.standardizedFileURL
+            let path = standardized.path
+            guard seen.insert(path).inserted else { return }
+            let isDirectory = values?.isDirectory == true && values?.isPackage != true
+            let terms = fileSearchTerms(for: name)
+            if let lowerQuery, !lowerQuery.isEmpty {
+                guard matchesFileTerms(terms, query: lowerQuery, tokens: tokens) else { return }
+            }
+            let parentPath = abbreviatedPath(standardized.deletingLastPathComponent().path, homePath: homePath)
+            results.append(LauncherEntry(
+                kind: isDirectory ? .folder : .file,
+                title: name,
+                subtitle: parentPath,
+                url: standardized,
+                searchTerms: terms,
+                modifiedAt: values?.contentModificationDate
+            ))
+        }
+
+        if let topLevelHome,
+           let children = try? fileManager.contentsOfDirectory(
+               at: topLevelHome,
+               includingPropertiesForKeys: keys,
+               options: [.skipsHiddenFiles]
+           ) {
+            for child in children {
+                if Task.isCancelled || visited >= maxVisited { break }
+                let name = child.lastPathComponent
+                if skippedDirectoryNames.contains(name) { continue }
+                visited += 1
+                consider(child, values: try? child.resourceValues(forKeys: Set(keys)))
+            }
+        }
+
+        for root in roots {
+            if Task.isCancelled || visited >= maxVisited { break }
+            let rootComponents = root.standardizedFileURL.pathComponents.count
+            guard let enumerator = fileManager.enumerator(
+                at: root,
+                includingPropertiesForKeys: keys,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                errorHandler: { _, _ in true }
+            ) else { continue }
+
+            for case let url as URL in enumerator {
+                if Task.isCancelled || visited >= maxVisited { break }
+                let name = url.lastPathComponent
+                let values = try? url.resourceValues(forKeys: Set(keys))
+                let isDirectory = values?.isDirectory == true && values?.isPackage != true
+                if isDirectory && skippedDirectoryNames.contains(name) {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                let depth = url.standardizedFileURL.pathComponents.count - rootComponents
+                if isDirectory && depth >= maxDepth {
+                    enumerator.skipDescendants()
+                }
+                visited += 1
+                consider(url, values: values)
+            }
+        }
+        return results
+    }
+
+    private nonisolated static func makeFileEntry(for url: URL, homePath: String) -> LauncherEntry? {
+        let standardized = url.standardizedFileURL
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .contentModificationDateKey]
+        guard FileManager.default.fileExists(atPath: standardized.path),
+              let values = try? standardized.resourceValues(forKeys: keys) else { return nil }
+        let name = standardized.lastPathComponent
+        guard !name.isEmpty, !name.hasPrefix(".") else { return nil }
+        let isDirectory = values.isDirectory == true && values.isPackage != true
+        let parentPath = abbreviatedPath(standardized.deletingLastPathComponent().path, homePath: homePath)
+        return LauncherEntry(
+            kind: isDirectory ? .folder : .file,
+            title: name,
+            subtitle: parentPath,
+            url: standardized,
+            searchTerms: fileSearchTerms(for: name),
+            modifiedAt: values.contentModificationDate
+        )
+    }
+
+    private nonisolated static func fileSearchTerms(for fileName: String) -> [String] {
+        let lower = fileName.lowercased()
+        let stem = (fileName as NSString).deletingPathExtension.lowercased()
+        var terms: [String] = [lower]
+        if !stem.isEmpty && stem != lower { terms.append(stem) }
+        if containsCJK(fileName) {
+            let pinyin = fileName.applyingTransform(.mandarinToLatin, reverse: false)?
+                .applyingTransform(.stripDiacritics, reverse: false) ?? ""
+            let compact = pinyin.replacingOccurrences(of: " ", with: "").lowercased()
+            let initials = pinyin.split(whereSeparator: \.isWhitespace)
+                .compactMap { $0.first.map(String.init) }
+                .joined()
+                .lowercased()
+            if !compact.isEmpty { terms.append(compact) }
+            if !initials.isEmpty { terms.append(initials) }
+        }
+        return terms
+    }
+
+    private nonisolated static func matchesFileTerms(_ terms: [String], query: String, tokens: [String]) -> Bool {
+        if terms.contains(where: { $0.contains(query) }) { return true }
+        if tokens.count > 1, tokens.allSatisfy({ token in terms.contains(where: { $0.contains(token) }) }) {
+            return true
+        }
+        return false
+    }
+
+    private nonisolated static func rankFileEntries(
+        _ entries: [LauncherEntry],
+        query: String,
+        homePath: String,
+        limit: Int
+    ) -> [LauncherEntry] {
+        let lower = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let tokens = lower.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !lower.isEmpty else { return [] }
+
+        struct Scored {
+            let entry: LauncherEntry
+            let matchRank: Int
+            let locationRank: Int
+            let depth: Int
+            let modified: TimeInterval
+        }
+
+        let scored: [Scored] = entries.compactMap { entry in
+            let terms = entry.searchTerms.isEmpty ? fileSearchTerms(for: entry.title) : entry.searchTerms
+            let nameLower = entry.title.lowercased()
+            let stemLower = (entry.title as NSString).deletingPathExtension.lowercased()
+            let matchRank: Int
+            if nameLower == lower || stemLower == lower {
+                matchRank = 0
+            } else if nameLower.hasPrefix(lower) || stemLower.hasPrefix(lower) {
+                matchRank = 1
+            } else if terms.contains(where: { $0 == lower || $0.hasPrefix(lower) }) {
+                matchRank = 2
+            } else if tokens.count > 1, tokens.allSatisfy({ token in terms.contains(where: { $0.contains(token) }) }) {
+                matchRank = 3
+            } else if terms.contains(where: { $0.contains(lower) }) {
+                matchRank = 4
+            } else {
+                return nil
+            }
+            let path = entry.url.path
+            let locationRank = fileLocationPriority(path, homePath: homePath)
+            let depth = entry.url.pathComponents.count
+            let modified = entry.modifiedAt?.timeIntervalSince1970 ?? 0
+            return Scored(entry: entry, matchRank: matchRank, locationRank: locationRank,
+                          depth: depth, modified: modified)
+        }
+
+        return scored.sorted { lhs, rhs in
+            if lhs.matchRank != rhs.matchRank { return lhs.matchRank < rhs.matchRank }
+            if lhs.locationRank != rhs.locationRank { return lhs.locationRank < rhs.locationRank }
+            if lhs.depth != rhs.depth { return lhs.depth < rhs.depth }
+            if abs(lhs.modified - rhs.modified) > 60 { return lhs.modified > rhs.modified }
+            return lhs.entry.title.localizedStandardCompare(rhs.entry.title) == .orderedAscending
+        }
+        .prefix(limit)
+        .map(\.entry)
+    }
+
+    private nonisolated static func fileLocationPriority(_ path: String, homePath: String) -> Int {
+        let preferred = ["\(homePath)/Desktop/", "\(homePath)/Downloads/", "\(homePath)/Documents/"]
+        if preferred.contains(where: { path.hasPrefix($0) }) { return 0 }
+        let secondary = ["\(homePath)/Pictures/", "\(homePath)/Movies/", "\(homePath)/Music/"]
+        if secondary.contains(where: { path.hasPrefix($0) }) { return 1 }
+        if path.hasPrefix("\(homePath)/") { return 2 }
+        return 3
+    }
+
+    nonisolated static func isExcludedFilePath(_ path: String, homePath: String) -> Bool {
+        if path.hasPrefix("\(homePath)/Library/") || path == "\(homePath)/Library" { return true }
+        if path.hasPrefix("/System/") || path.hasPrefix("/usr/") || path.hasPrefix("/Library/") { return true }
+        for fragment in excludedPathFragments where path.contains(fragment) {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func abbreviatedPath(_ path: String, homePath: String) -> String {
+        if path == homePath { return "~" }
+        let prefix = homePath.hasSuffix("/") ? homePath : homePath + "/"
+        if path.hasPrefix(prefix) {
+            return "~/" + path.dropFirst(prefix.count)
+        }
+        return path
+    }
+
+    private nonisolated static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            (0x3400...0x9FFF).contains(scalar.value)
+                || (0x3040...0x30FF).contains(scalar.value)
+                || (0xAC00...0xD7AF).contains(scalar.value)
+        }
     }
 }
 
@@ -249,7 +627,21 @@ enum LauncherAction {
             return openApplication(entry.url, title: entry.title)
         case .file:
             return openFile(entry.url, title: entry.title)
+        case .folder:
+            guard FileManager.default.fileExists(atPath: entry.url.path) else {
+                return "无法打开 \(entry.title)"
+            }
+            return openInFinder(entry.url)
         }
+    }
+
+    static func revealInFinder(_ entry: LauncherEntry) -> String? {
+        guard FileManager.default.fileExists(atPath: entry.url.path) else {
+            return "找不到路径：\(entry.url.path)"
+        }
+        yieldActivationToFinder()
+        NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+        return nil
     }
 
     private static func openApplication(_ url: URL, title: String) -> String? {
@@ -277,8 +669,12 @@ enum LauncherAction {
     }
 
     private static func openFile(_ url: URL, title: String) -> String? {
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             return "无法打开 \(title)"
+        }
+        if isDirectory.boolValue && url.pathExtension.lowercased() != "app" {
+            return openInFinder(url)
         }
         if let handlerURL = NSWorkspace.shared.urlForApplication(toOpen: url),
            let running = runningApplication(for: handlerURL) {

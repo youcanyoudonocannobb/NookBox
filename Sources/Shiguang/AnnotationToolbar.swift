@@ -143,6 +143,7 @@ struct AnnotationToolbar: View {
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
         .animation(.easeOut(duration: 0.12), value: hoveredTitle)
         .animation(.easeOut(duration: 0.12), value: model.imageTranslationFeedback)
+        .animation(.easeOut(duration: 0.12), value: model.qrCodeFeedback)
         .onChange(of: model.tool) { _, tool in
             if Self.primaryMarkTools.contains(tool), tool != .picker, !model.isBusy {
                 styleTool = tool
@@ -154,7 +155,11 @@ struct AnnotationToolbar: View {
         .translationTask(imageTranslationConfiguration) { session in
             guard let batch = model.imageTranslationBatch, batch.hostID == translationHostID else { return }
             do {
-                let translations = try await AppleImageTranslation.translate(batch.items, with: session)
+                let translations = try await AppleImageTranslation.translate(batch.items, with: session) { index, text in
+                    await MainActor.run {
+                        model.receiveImageTranslationSegment(batch.id, index: index, translation: text)
+                    }
+                }
                 model.completeImageTranslationBatch(batch.id, translations: translations)
             } catch {
                 model.failImageTranslationBatch(batch.id, error: error)
@@ -505,6 +510,16 @@ struct AnnotationToolbar: View {
     @ViewBuilder private var hoverChip: some View {
         if let message = model.imageTranslationFeedback,
            let frame = hoverFrames["翻译"] ?? hoverFrames["取消翻译"] {
+            GeometryReader { proxy in
+                chip(message)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { feedbackWidth = $0 }
+                    .position(x: min(max(feedbackWidth / 2 + 4, frame.midX), proxy.size.width - feedbackWidth / 2 - 4),
+                              y: frame.minY - 18)
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+            }
+        } else if let message = model.qrCodeFeedback,
+                  let frame = hoverFrames["识别二维码"] {
             GeometryReader { proxy in
                 chip(message)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { feedbackWidth = $0 }

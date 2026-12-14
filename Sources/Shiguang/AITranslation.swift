@@ -301,6 +301,229 @@ struct AITranslationService {
         return content
     }
 
+    /// Streams translation output token-by-token over SSE when the provider
+    /// supports it, falling back seamlessly to a standard JSON response when
+    /// the server replies with `application/json`.
+    func translateStreaming(text: String, source: String, target: String,
+                            configuration: AITranslationConfiguration,
+                            apiKey: String,
+                            onPartial: @escaping @Sendable (String) async -> Void) async throws -> String {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty || configuration.allowsEmptyAPIKey else {
+            throw AITranslationError.aiMissingAPIKey
+        }
+        guard let endpoint = Self.streamingEndpoint(for: configuration) else {
+            throw AITranslationError.aiInvalidEndpoint
+        }
+        let sourceName = Self.languageName(source)
+        let targetName = Self.languageName(target)
+        let custom = configuration.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let system = """
+        You are a professional translation engine. Translate the user's text from \(sourceName) to \(targetName). \
+        Preserve paragraphs, Markdown, code, numbers, names, punctuation, and line breaks. \
+        Return only the translation, without commentary, labels, or quotation marks.
+        """ + (custom.isEmpty ? "" : "\nAdditional user instructions: \(custom)")
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
+        let model = configuration.model.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        Self.authenticate(&request, api: configuration.api, key: key)
+        switch configuration.api {
+        case .openAIChat:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "messages": [
+                    ["role": "system", "content": system],
+                    ["role": "user", "content": text]
+                ],
+                "temperature": 0.2,
+                "stream": true
+            ])
+        case .openAIResponses:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "instructions": system,
+                "input": text,
+                "stream": true
+            ])
+        case .anthropicMessages, .anthropicBearer:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "max_tokens": 4096,
+                "temperature": 0.2,
+                "system": system,
+                "messages": [["role": "user", "content": text]],
+                "stream": true
+            ])
+        case .gemini:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "systemInstruction": ["parts": [["text": system]]],
+                "contents": [["role": "user", "parts": [["text": text]]]],
+                "generationConfig": ["temperature": 0.2]
+            ])
+        }
+
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw AITranslationError.aiInvalidResponse
+        }
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        guard (200..<300).contains(http.statusCode) else {
+            var errorData = Data()
+            for try await byte in bytes { errorData.append(byte) }
+            throw AITranslationError.aiServer(http.statusCode, Self.errorMessage(from: errorData))
+        }
+
+        if contentType.contains("event-stream") {
+            var accumulated = ""
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.hasPrefix("data:") else { continue }
+                let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if payload.isEmpty || payload == "[DONE]" { continue }
+                guard let payloadData = payload.data(using: .utf8),
+                      let delta = Self.streamDelta(from: payloadData, api: configuration.api),
+                      !delta.isEmpty else { continue }
+                accumulated += delta
+                await onPartial(accumulated)
+            }
+            let final = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !final.isEmpty else { throw AITranslationError.aiEmptyResponse }
+            return final
+        }
+
+        // Non-streaming JSON response (or proxy omitting SSE content type).
+        var bodyData = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            bodyData.append(byte)
+        }
+        if let content = Self.content(from: bodyData, api: configuration.api)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
+            await onPartial(content)
+            return content
+        }
+        if let rawText = String(data: bodyData, encoding: .utf8), rawText.contains("data:") {
+            var accumulated = ""
+            for line in rawText.components(separatedBy: .newlines) {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.hasPrefix("data:") else { continue }
+                let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard !payload.isEmpty, payload != "[DONE]",
+                      let payloadData = payload.data(using: .utf8),
+                      let delta = Self.streamDelta(from: payloadData, api: configuration.api),
+                      !delta.isEmpty else { continue }
+                accumulated += delta
+            }
+            let final = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !final.isEmpty {
+                await onPartial(final)
+                return final
+            }
+        }
+        throw AITranslationError.aiEmptyResponse
+    }
+
+    func translateStreamingWithProtocolFallback(
+        text: String, source: String, target: String,
+        configuration: AITranslationConfiguration,
+        apiKey: String,
+        onPartial: @escaping @Sendable (String) async -> Void
+    ) async throws -> AITranslationResult {
+        do {
+            let translated = try await translateStreaming(
+                text: text,
+                source: source,
+                target: target,
+                configuration: configuration,
+                apiKey: apiKey,
+                onPartial: onPartial
+            )
+            return AITranslationResult(text: translated, api: configuration.api, usedFallback: false)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if let fallback = Self.fallbackAPI(for: configuration.api, after: error) {
+                var fallbackConfiguration = configuration
+                fallbackConfiguration.api = fallback
+                let translated = try await translateStreaming(
+                    text: text,
+                    source: source,
+                    target: target,
+                    configuration: fallbackConfiguration,
+                    apiKey: apiKey,
+                    onPartial: onPartial
+                )
+                return AITranslationResult(text: translated, api: fallback, usedFallback: true)
+            }
+            // If a provider rejects streaming requests with HTTP 400/422, retry non-streaming once.
+            if case AITranslationError.aiServer(let status, _) = error, status == 400 || status == 422 {
+                let output = try await translateWithProtocolFallback(
+                    text: text,
+                    source: source,
+                    target: target,
+                    configuration: configuration,
+                    apiKey: apiKey
+                )
+                await onPartial(output.text)
+                return output
+            }
+            throw error
+        }
+    }
+
+    static func streamingEndpoint(for configuration: AITranslationConfiguration) -> URL? {
+        guard let url = endpoint(for: configuration) else { return nil }
+        guard configuration.api == .gemini else { return url }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        if components.path.contains(":generateContent") {
+            components.path = components.path.replacingOccurrences(of: ":generateContent", with: ":streamGenerateContent")
+        }
+        var items = components.queryItems ?? []
+        if !items.contains(where: { $0.name == "alt" }) {
+            items.append(URLQueryItem(name: "alt", value: "sse"))
+        }
+        components.queryItems = items
+        return components.url ?? url
+    }
+
+    static func streamDelta(from data: Data, api: AITranslationAPI) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        switch api {
+        case .openAIChat:
+            guard let choices = json["choices"] as? [[String: Any]],
+                  let delta = choices.first?["delta"] as? [String: Any] else { return nil }
+            if let content = delta["content"] as? String { return content }
+            if let parts = delta["content"] as? [[String: Any]] {
+                return parts.compactMap { $0["text"] as? String }.joined()
+            }
+            return nil
+        case .openAIResponses:
+            if let type = json["type"] as? String, type == "response.output_text.delta",
+               let delta = json["delta"] as? String {
+                return delta
+            }
+            return nil
+        case .anthropicMessages, .anthropicBearer:
+            if let type = json["type"] as? String, type == "content_block_delta",
+               let delta = json["delta"] as? [String: Any],
+               let text = delta["text"] as? String {
+                return text
+            }
+            return nil
+        case .gemini:
+            guard let candidates = json["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]] else { return nil }
+            return parts.compactMap { $0["text"] as? String }.joined()
+        }
+    }
+
     func translateWithProtocolFallback(text: String, source: String, target: String,
                                        configuration: AITranslationConfiguration,
                                        apiKey: String) async throws -> AITranslationResult {

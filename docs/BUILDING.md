@@ -28,6 +28,7 @@ bash scripts/test-clipboard.sh
 bash scripts/test-finder-actions.sh
 bash scripts/test-configuration-export.sh
 bash scripts/test-configuration-import.sh
+bash scripts/test-updater.sh
 python3 Tests/ShiguangTests/SigningChecks.py
 ```
 

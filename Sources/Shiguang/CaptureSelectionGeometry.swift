@@ -300,6 +300,8 @@ enum CaptureSelectionGeometry {
     /// Filters on-screen windows eligible for hover window-snap during region
     /// selection. NookBox's own normal windows (such as Settings and Toolbox)
     /// remain selectable, while its floating/overlay panels stay excluded.
+    /// External apps' open right-click context menus (pop-up menu layer) stay
+    /// eligible so users can snap-select a frozen menu cleanly.
     static func shouldIncludeWindowCandidate(
         layer: Int,
         alpha: Double,
@@ -310,11 +312,16 @@ enum CaptureSelectionGeometry {
         excludedWindowIDs: Set<CGWindowID>,
         bounds: CGRect
     ) -> Bool {
-        guard (0...3).contains(layer),
+        let popupLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let isExternalPopupMenu = ownerPID != ownPID && layer == popupLayer
+        let allowedLayer = (0...3).contains(layer) || isExternalPopupMenu
+        let minWidth: CGFloat = isExternalPopupMenu ? 40 : 60
+        let minHeight: CGFloat = isExternalPopupMenu ? 24 : 40
+        guard allowedLayer,
               alpha > 0.01,
               !excludedWindowIDs.contains(windowNumber),
-              bounds.width > 60,
-              bounds.height > 40 else { return false }
+              bounds.width > minWidth,
+              bounds.height > minHeight else { return false }
         let ignored: Set<String> = [
             "Dock", "Window Server", "WindowManager", "Control Center", "Notification Center"
         ]
@@ -323,6 +330,25 @@ enum CaptureSelectionGeometry {
             return layer == 0
         }
         return true
+    }
+
+    /// Screenshot, OCR, and translate flows freeze displays before presenting
+    /// the selection overlay so transient UI such as right-click context menus
+    /// stays visible; live flows (recording, scrolling capture) do not freeze.
+    static func shouldFreezeScreenForSelection(hasRegionCallback: Bool) -> Bool {
+        !hasRegionCallback
+    }
+
+    /// Activating NookBox ends any external app's modal NSMenu tracking loop
+    /// so mouse drags are never swallowed after right-clicking. Safe whenever
+    /// displays are frozen, when capturing a NookBox window, or when an
+    /// external right-click popup menu is blocking live region selection.
+    static func shouldActivateAppForSelection(
+        hasFrozenSnapshots: Bool,
+        targetApplicationIsNil: Bool,
+        hasExternalPopupMenu: Bool
+    ) -> Bool {
+        hasFrozenSnapshots || targetApplicationIsNil || hasExternalPopupMenu
     }
 }
 
@@ -391,17 +417,57 @@ enum LauncherWindowGeometry {
         )
     }
 
+    /// Resolves which display frame contains `point`, handling inclusive top/right
+    /// screen edges and falling back to the nearest display on rounding seams.
+    static func screenIndex(containing point: CGPoint, in frames: [CGRect]) -> Int? {
+        guard !frames.isEmpty else { return nil }
+        if let strict = frames.firstIndex(where: { $0.contains(point) }) {
+            return strict
+        }
+        if let inclusive = frames.firstIndex(where: {
+            point.x >= $0.minX && point.x <= $0.maxX &&
+            point.y >= $0.minY && point.y <= $0.maxY
+        }) {
+            return inclusive
+        }
+        return frames.enumerated().min { lhs, rhs in
+            squaredDistance(from: point, to: lhs.element) < squaredDistance(from: point, to: rhs.element)
+        }?.offset
+    }
+
+    static func screenFrame(containing point: CGPoint, in frames: [CGRect]) -> CGRect? {
+        guard let index = screenIndex(containing: point, in: frames) else { return nil }
+        return frames[index]
+    }
+
+    static func screen(containing point: CGPoint, in screens: [NSScreen]) -> NSScreen? {
+        guard let index = screenIndex(containing: point, in: screens.map(\.frame)) else { return nil }
+        return screens[index]
+    }
+
+    private static func squaredDistance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+        let clampedX = min(max(point.x, rect.minX), rect.maxX)
+        let clampedY = min(max(point.y, rect.minY), rect.maxY)
+        let dx = point.x - clampedX
+        let dy = point.y - clampedY
+        return dx * dx + dy * dy
+    }
+
     static func initialFrame(size: CGSize,
                              defaultVisibleFrame: CGRect,
                              allVisibleFrames: [CGRect],
                              savedAnchor: Anchor?) -> (frame: CGRect, topEdge: CGFloat) {
         if let saved = savedAnchor {
             let probePoint = CGPoint(x: saved.midX, y: saved.topY - min(size.height / 2, 33))
-            if let matchedScreen = allVisibleFrames.first(where: { $0.insetBy(dx: -120, dy: -40).contains(probePoint) }) {
+            let strictlyOnTarget = defaultVisibleFrame.contains(probePoint)
+            let strictlyOnAnother = !strictlyOnTarget && allVisibleFrames.contains { frame in
+                frame != defaultVisibleFrame && frame.contains(probePoint)
+            }
+            if strictlyOnTarget || (!strictlyOnAnother && defaultVisibleFrame.insetBy(dx: -120, dy: -40).contains(probePoint)) {
                 let keep: CGFloat = 40
                 let rawOrigin = CGPoint(x: saved.midX - size.width / 2, y: saved.topY - size.height)
-                let x = min(max(rawOrigin.x, matchedScreen.minX - size.width + keep), matchedScreen.maxX - keep)
-                let y = min(max(rawOrigin.y, matchedScreen.minY), matchedScreen.maxY - size.height)
+                let x = min(max(rawOrigin.x, defaultVisibleFrame.minX - size.width + keep), defaultVisibleFrame.maxX - keep)
+                let y = min(max(rawOrigin.y, defaultVisibleFrame.minY), defaultVisibleFrame.maxY - size.height)
                 let frame = CGRect(x: x, y: y, width: size.width, height: size.height)
                 return (frame, frame.maxY)
             }
@@ -409,9 +475,10 @@ enum LauncherWindowGeometry {
         let topEdge = defaultVisibleFrame.maxY - 24
         let origin = CGPoint(
             x: defaultVisibleFrame.midX - size.width / 2,
-            y: topEdge - size.height
+            y: max(defaultVisibleFrame.minY, topEdge - size.height)
         )
-        return (CGRect(origin: origin, size: size), topEdge)
+        let frame = CGRect(origin: origin, size: size)
+        return (frame, frame.maxY)
     }
 
     static func resizedFrame(currentFrame: CGRect,

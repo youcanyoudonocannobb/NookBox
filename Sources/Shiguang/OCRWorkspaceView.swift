@@ -156,7 +156,7 @@ struct OCRWorkspaceView: View {
     private var resultPanel: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(mode.title).font(.system(size: 12, weight: .semibold))
+                Text(L(mode.title)).font(.system(size: 12, weight: .semibold))
                 Spacer()
                 if mode == .text {
                     Button {

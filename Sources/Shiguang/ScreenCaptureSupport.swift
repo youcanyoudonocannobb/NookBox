@@ -127,4 +127,63 @@ enum ScreenCaptureService {
         try Task.checkCancellation()
         return NSImage(cgImage: image, size: region.sourceRect.size)
     }
+
+    /// Captures all requested displays in one shareable-content query so region
+    /// selection can freeze transient UI (such as right-click context menus)
+    /// across multi-monitor setups before activating NookBox.
+    static func captureDisplays(_ screens: [NSScreen],
+                                excludingWindowIDs: Set<CGWindowID>) async throws -> [CGRect: NSImage] {
+        let targets: [(frame: CGRect, displayID: UInt32)] = screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return nil
+            }
+            return (screen.frame, number.uint32Value)
+        }
+        guard !targets.isEmpty else { throw CaptureFailure.displayUnavailable }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        try Task.checkCancellation()
+        let excluded = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
+
+        struct CapturedDisplay: @unchecked Sendable {
+            let frame: CGRect
+            let cgImage: CGImage
+            let size: CGSize
+        }
+
+        var results: [CGRect: NSImage] = [:]
+        try await withThrowingTaskGroup(of: CapturedDisplay?.self) { group in
+            for target in targets {
+                guard let display = content.displays.first(where: { $0.displayID == target.displayID }) else {
+                    continue
+                }
+                let filter = SCContentFilter(display: display, excludingWindows: excluded)
+                guard let region = CaptureRegion(selection: CGRect(origin: .zero, size: target.frame.size),
+                                                 displaySize: target.frame.size,
+                                                 scale: CGFloat(filter.pointPixelScale)) else {
+                    continue
+                }
+                let configuration = SCStreamConfiguration()
+                configuration.sourceRect = region.sourceRect
+                configuration.width = region.pixelWidth
+                configuration.height = region.pixelHeight
+                configuration.showsCursor = false
+                configuration.capturesAudio = false
+                let frame = target.frame
+                let size = region.sourceRect.size
+                group.addTask {
+                    let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                                             configuration: configuration)
+                    try Task.checkCancellation()
+                    return CapturedDisplay(frame: frame, cgImage: cgImage, size: size)
+                }
+            }
+            for try await item in group {
+                if let item {
+                    results[item.frame] = NSImage(cgImage: item.cgImage, size: item.size)
+                }
+            }
+        }
+        guard !results.isEmpty else { throw CaptureFailure.displayUnavailable }
+        return results
+    }
 }

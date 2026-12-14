@@ -406,13 +406,86 @@ enum SelectionTranslationLayout {
     static let height: CGFloat = 252
 }
 
+/// Borderless floating panel for selection translation. Like `QuickToolPanel`,
+/// drags smoothly via `ManualWindowDrag` anywhere outside native pop-up menus
+/// and the selectable translation scroll box, while keeping clicks responsive.
 final class SelectionTranslationPanel: NSPanel {
     var onEscape: (() -> Void)?
+    var onUserDragged: ((CGRect) -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard event.type == .leftMouseDown,
+              event.clickCount == 1,
+              flags.intersection([.command, .control, .option]).isEmpty,
+              !shouldPassThroughMouseDown(at: event.locationInWindow) else {
+            super.sendEvent(event)
+            return
+        }
+
+        let startGlobal = ManualWindowDrag.globalLocation(of: event)
+        var drag = ManualWindowDrag()
+        var didStartDrag = false
+        defer {
+            if didStartDrag {
+                drag.end()
+                NSCursor.pop()
+            }
+        }
+
+        while let next = nextEvent(
+            matching: [.leftMouseDragged, .leftMouseUp],
+            until: .distantFuture,
+            inMode: .eventTracking,
+            dequeue: true
+        ) {
+            switch next.type {
+            case .leftMouseDragged:
+                let currentGlobal = ManualWindowDrag.globalLocation(of: next)
+                let distance = hypot(currentGlobal.x - startGlobal.x, currentGlobal.y - startGlobal.y)
+                if !didStartDrag && distance >= 3.5 {
+                    didStartDrag = true
+                    drag.begin(event, window: self)
+                    NSCursor.closedHand.push()
+                }
+                if didStartDrag {
+                    drag.drag(next, window: self, useVisibleFrame: true)
+                    onUserDragged?(frame)
+                }
+            case .leftMouseUp:
+                if didStartDrag {
+                    onUserDragged?(frame)
+                } else {
+                    NSApp.postEvent(next, atStart: true)
+                    super.sendEvent(event)
+                }
+                return
+            default:
+                break
+            }
+        }
+    }
+
+    /// Let native pop-up menus and the selectable translation scroll view
+    /// handle their own mouse-down tracking; everything else drags the panel.
+    func shouldPassThroughMouseDown(at pointInWindow: NSPoint) -> Bool {
+        guard let content = contentView else { return false }
+        let pointInContent = content.convert(pointInWindow, from: nil)
+        var current: NSView? = content.hitTest(pointInContent)
+        while let view = current {
+            if view is NSPopUpButton || view is NSScroller || view is NSTextView || view is NSScrollView {
+                return true
+            }
+            if view === content { break }
+            current = view.superview
+        }
+        return false
     }
 }

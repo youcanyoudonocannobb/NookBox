@@ -173,6 +173,7 @@ enum LauncherActiveMode: Equatable, Hashable {
 
 enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     case toolbox
+    case qrGenerator
     case regionCapture
     case ocrCapture
     case captureTranslate
@@ -189,6 +190,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .toolbox: return L("工具箱")
+        case .qrGenerator: return L("二维码生成")
         case .regionCapture: return L("区域截图")
         case .ocrCapture: return L("截图识别文字")
         case .captureTranslate: return L("截图并翻译")
@@ -205,6 +207,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .toolbox: return L("JSON、Base64、URL 与编码转换")
+        case .qrGenerator: return L("输入链接或文本，自定义样式生成二维码")
         case .regionCapture: return L("框选屏幕区域进行标注、OCR 或原图翻译")
         case .ocrCapture: return L("框选屏幕区域直接识别提取文字")
         case .captureTranslate: return L("框选屏幕文字并直接翻译")
@@ -221,6 +224,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .toolbox: return "wrench.and.screwdriver"
+        case .qrGenerator: return "qrcode"
         case .regionCapture: return "viewfinder"
         case .ocrCapture: return "text.viewfinder"
         case .captureTranslate: return "character.bubble"
@@ -238,6 +242,8 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox:
             return ["json", "工具箱", "编码", "解码", "toolbox", "gjx"]
+        case .qrGenerator:
+            return ["qr", "qrcode", "二维码", "生成二维码", "链接转二维码", "ewm", "草料"]
         case .regionCapture:
             return ["截图", "区域截图", "screenshot", "capture", "ss", "jt"]
         case .ocrCapture:
@@ -312,6 +318,7 @@ struct QuickToolView: View {
     @StoredState private var translationConfiguration: TranslationSession.Configuration?
     @StoredState private var translationTimeoutTask: Task<Void, Never>?
     @StoredState private var fileEntries: [LauncherEntry] = []
+    @StoredState private var fileEntriesQuery = ""
     @StoredState private var fileSearchTask: Task<Void, Never>?
     @StoredState private var codecPreview: (request: LauncherCodecRequest, encoded: String, decoded: Result<String, Error>)?
     @StoredState private var reportedHeight: CGFloat = QuickToolView.collapsedHeight
@@ -334,6 +341,7 @@ struct QuickToolView: View {
         case modeEntry(LauncherActiveMode)
         case entry(LauncherEntry)
         case builtin(LauncherBuiltinAction)
+        case system(SystemPowerAction)
         case codec(decoding: Bool)
         case color(LauncherColorPreview, LauncherColorPreview.Item)
         case timestamp(title: String, detail: String, value: String)
@@ -346,6 +354,7 @@ struct QuickToolView: View {
             case .modeEntry(let mode): return mode.id
             case .entry(let entry): return entry.id
             case .builtin(let action): return "builtin.\(action.id)"
+            case .system(let action): return "system.\(action.id)"
             case .codec(let decoding): return decoding ? "codec.decode" : "codec.encode"
             case .color(_, let item): return "color.\(item.id)"
             case .timestamp(let title, _, _): return "ts.\(title)"
@@ -454,7 +463,10 @@ struct QuickToolView: View {
                     .timestamp(title: L("Unix 时间戳（毫秒）"), detail: L("13 位时间戳"), value: ts.unixMilliseconds)
                 ]
             case .files:
-                return fileEntries.map(Row.entry)
+                if trimmedQuery.isEmpty {
+                    return index.recentLocalFiles(limit: maxVisibleRows).map(Row.entry)
+                }
+                return mergedLocalFiles(limit: maxVisibleRows, allowSingleCharacter: true, excludeApps: false).map(Row.entry)
             }
         }
 
@@ -483,8 +495,8 @@ struct QuickToolView: View {
             ]
         }
 
-        // 5. File system path navigation (`/Users/...`)
-        if trimmedQuery.hasPrefix("/") {
+        // 5. File system path navigation (`/Users/...`, `~/...`)
+        if trimmedQuery.hasPrefix("/") || trimmedQuery.hasPrefix("~/") || trimmedQuery == "~" {
             let path = (trimmedQuery as NSString).expandingTildeInPath
             let url = URL(fileURLWithPath: path)
             var isDirectory: ObjCBool = false
@@ -535,14 +547,29 @@ struct QuickToolView: View {
             return [.builtin(.toolbox)]
         }
 
+        let builtins = LauncherBuiltinAction.matching(trimmedQuery)
+        let exactQR = builtins.first == .qrGenerator && LauncherBuiltinAction.qrGenerator.keywords.contains(lower)
+        let systemMatches = SystemPowerAction.matches(for: trimmedQuery)
+        let highPrioritySystem = systemMatches.filter(\.isHighPriority)
+        let otherSystem = systemMatches.filter { !$0.isHighPriority }
+
         var result: [Row] = []
+        if exactQR {
+            result.append(.builtin(.qrGenerator))
+        }
         result += matchingCustomActions.map(Row.custom)
+        result += highPrioritySystem.prefix(4).map { .system($0.action) }
         let entryModes = LauncherActiveMode.matchingEntryModes(trimmedQuery)
         result += entryModes.prefix(2).map(Row.modeEntry)
-        result += index.matchingApplications(trimmedQuery, limit: maximumEntries).map(Row.entry)
-        let builtins = LauncherBuiltinAction.matching(trimmedQuery)
-        result += builtins.prefix(2).map(Row.builtin)
-        result += fileEntries.map(Row.entry)
+        let appMatches = index.matchingApplications(trimmedQuery, limit: maximumEntries)
+        result += appMatches.map(Row.entry)
+        result += otherSystem.prefix(2).map { .system($0.action) }
+        let remainingBuiltins = exactQR ? builtins.filter { $0 != .qrGenerator } : builtins
+        result += remainingBuiltins.prefix(2).map(Row.builtin)
+        let appPaths = Set(appMatches.map(\.url.path))
+        let localFileMatches = mergedLocalFiles(limit: maximumEntries, allowSingleCharacter: false, excludeApps: true)
+            .filter { !appPaths.contains($0.url.path) }
+        result += localFileMatches.map(Row.entry)
         result += matchingCommands.prefix(maximumCommandResults).map(Row.command)
         return result
     }
@@ -550,6 +577,28 @@ struct QuickToolView: View {
     private var selectedRow: Row? {
         guard !rows.isEmpty else { return nil }
         return rows[min(max(selectedIndex, 0), rows.count - 1)]
+    }
+
+    /// Combines instant matches from the cached user-folder index with async
+    /// Spotlight + directory search results, avoiding stale-query flicker.
+    private func mergedLocalFiles(limit: Int, allowSingleCharacter: Bool, excludeApps: Bool) -> [LauncherEntry] {
+        let query = trimmedQuery
+        let instant = index.matchingLocalFiles(query, limit: limit, allowSingleCharacter: allowSingleCharacter)
+        let asyncHits = fileEntriesQuery == query ? fileEntries : []
+        let appPaths = excludeApps ? Set(index.applications.map(\.url.path)) : []
+        var seen = Set<String>()
+        var merged: [LauncherEntry] = []
+        merged.reserveCapacity(limit)
+        let ordered = asyncHits.isEmpty ? instant : (asyncHits + instant)
+        for entry in ordered {
+            let path = entry.url.path
+            if excludeApps && appPaths.contains(path) { continue }
+            if seen.insert(path).inserted {
+                merged.append(entry)
+                if merged.count >= limit { break }
+            }
+        }
+        return merged
     }
 
     private func output(for command: QuickLauncherCommand) -> String {
@@ -642,6 +691,7 @@ struct QuickToolView: View {
         .onAppear {
             seedGeneratedValues()
             index.loadIfNeeded()
+            index.refreshLocalFilesIfNeeded()
             installKeyMonitor()
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(120))
@@ -709,6 +759,9 @@ struct QuickToolView: View {
         if case .randomAll = mode {
             seedGeneratedValues()
         }
+        if case .files = mode {
+            index.refreshLocalFilesIfNeeded()
+        }
         inputFocused = true
     }
 
@@ -770,6 +823,18 @@ struct QuickToolView: View {
                 selectedIndex = (selectedDisplayIndex + 1) % rows.count
                 return true
             }
+        }
+
+        // ⌘↩ reveals the selected local file, folder, or app in Finder.
+        if (event.keyCode == 36 || event.keyCode == 76), flags == .command,
+           case .entry(let entry)? = selectedRow,
+           entry.kind == .file || entry.kind == .folder || entry.kind == .application {
+            if let error = LauncherAction.revealInFinder(entry) {
+                errorMessage = error
+            } else {
+                onClose(false)
+            }
+            return true
         }
 
         // ⌘1 .. ⌘9 quick-selects and triggers row 1..9 just like uTools.
@@ -1084,6 +1149,17 @@ struct QuickToolView: View {
                 trailingText: nil,
                 actionLabel: L("打开")
             )
+        case .system(let action):
+            actionCardRow(
+                index: rowIndex,
+                symbol: action.symbol,
+                title: action.title,
+                badge: action.badge,
+                detail: action.detail,
+                trailingText: nil,
+                actionLabel: action.requiresConfirmation ? L("确认执行") : L("执行"),
+                isDestructive: action.isDestructive
+            )
         case .codec(let decoding):
             if let request = effectiveCodecRequest {
                 if request.input.isEmpty {
@@ -1233,8 +1309,11 @@ struct QuickToolView: View {
                                badge: String?,
                                detail: String,
                                trailingText: String?,
-                               actionLabel: String) -> some View {
+                               actionLabel: String,
+                               isDestructive: Bool = false) -> some View {
         let selected = rowIndex == selectedDisplayIndex
+        let iconTint = isDestructive ? Palette.danger : Palette.accent
+        let iconSoftBackground = isDestructive ? Palette.danger.opacity(0.14) : Palette.accentSoft
         return Button {
             selectedIndex = rowIndex
             activateSelection()
@@ -1242,9 +1321,9 @@ struct QuickToolView: View {
             HStack(spacing: 11) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(selected ? .white : Palette.accent)
+                    .foregroundStyle(selected ? .white : iconTint)
                     .frame(width: 28, height: 28)
-                    .background(selected ? Palette.accent : Palette.accentSoft,
+                    .background(selected ? iconTint : iconSoftBackground,
                                 in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -1289,6 +1368,7 @@ struct QuickToolView: View {
 
     private func entryRow(_ entry: LauncherEntry, index rowIndex: Int) -> some View {
         let selected = rowIndex == selectedDisplayIndex
+        let highlightNeedle = (activeMode == nil || activeMode == .files) ? trimmedQuery : ""
         return Button {
             selectedIndex = rowIndex
             activateSelection()
@@ -1298,7 +1378,7 @@ struct QuickToolView: View {
                     .resizable().scaledToFit()
                     .frame(width: 26, height: 26)
                 VStack(alignment: .leading, spacing: 2) {
-                    highlightedText(entry.title, matching: activeMode == nil ? trimmedQuery : "")
+                    highlightedText(entry.title, matching: highlightNeedle)
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
                     Text(entry.subtitle)
@@ -1307,6 +1387,25 @@ struct QuickToolView: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
+                if entry.kind == .file || entry.kind == .folder {
+                    Button {
+                        if let error = LauncherAction.revealInFinder(entry) {
+                            errorMessage = error
+                        } else {
+                            onClose(false)
+                        }
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 22, height: 22)
+                            .background(Palette.background.opacity(0.85),
+                                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("在访达中显示 (⌘↩)"))
+                    .accessibilityLabel(L("在访达中显示 (⌘↩)"))
+                }
                 Text(L(entry.kind.title))
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(Palette.muted)
@@ -1499,6 +1598,8 @@ struct QuickToolView: View {
             enterMode(mode)
         case .builtin(let action):
             runBuiltin(action)
+        case .system(let action):
+            runSystemAction(action)
         case .codec(let decoding):
             guard let request = effectiveCodecRequest else { return }
             if request.input.isEmpty {
@@ -1518,6 +1619,10 @@ struct QuickToolView: View {
     private func runBuiltin(_ action: LauncherBuiltinAction) {
         switch action {
         case .toolbox:
+            model.showToolbox?()
+            onClose(false)
+        case .qrGenerator:
+            model.requestedToolboxTab = "qrcode"
             model.showToolbox?()
             onClose(false)
         case .clipboard:
@@ -1571,6 +1676,14 @@ struct QuickToolView: View {
         }
     }
 
+    private func runSystemAction(_ action: SystemPowerAction) {
+        onClose(false)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(70))
+            SystemPowerExecutor.perform(action)
+        }
+    }
+
     private func copyCommand(_ command: QuickLauncherCommand) {
         let value = output(for: command)
         guard !value.isEmpty else { return }
@@ -1609,11 +1722,11 @@ struct QuickToolView: View {
         let value = trimmedQuery
         let lower = value.lowercased()
         let isFileMode = activeMode == .files
-        let searchLimit = isFileMode ? 8 : 4
+        let searchLimit = isFileMode ? 10 : 5
         // Keep the previous file results until the debounced search returns so
         // the panel does not collapse and re-expand on every keystroke.
         guard (activeMode == nil || isFileMode),
-              value.count >= 2,
+              LauncherIndex.shouldSearchFiles(for: value, allowSingleCharacter: isFileMode),
               isFileMode || (
                 effectiveCodecRequest == nil &&
                 LauncherColorPreview.parse(value) == nil &&
@@ -1621,16 +1734,20 @@ struct QuickToolView: View {
                 !LocalNetworkInfo.matchesQuery(value) &&
                 !QuickLauncherCommand.isAllRandomKeyword(value) &&
                 invocation == nil &&
-                !value.hasPrefix("/") && lower != "json" && lower != "工具箱"
+                !value.hasPrefix("/") && !value.hasPrefix("~/") && value != "~" &&
+                lower != "json" && lower != "工具箱"
               ) else {
             fileEntries = []
+            fileEntriesQuery = ""
             return
         }
         fileSearchTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(isFileMode ? 120 : 180))
             guard !Task.isCancelled else { return }
-            let found = await LauncherIndex.searchFiles(value, limit: searchLimit)
+            let found = await LauncherIndex.searchFiles(value, limit: searchLimit,
+                                                        allowSingleCharacter: isFileMode)
             guard !Task.isCancelled, trimmedQuery == value else { return }
+            fileEntriesQuery = value
             fileEntries = isFileMode ? found : found.filter { entry in
                 !index.applications.contains(where: { $0.url.path == entry.url.path })
             }
