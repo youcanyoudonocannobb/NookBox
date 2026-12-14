@@ -2,8 +2,8 @@ import Foundation
 import CryptoKit
 
 enum TranslationProvider: String, Codable, CaseIterable, Identifiable {
-    case apple
     case google
+    case apple
     case ai
 
     var id: String { rawValue }

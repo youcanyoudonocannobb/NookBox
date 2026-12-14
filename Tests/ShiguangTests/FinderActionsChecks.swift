@@ -495,6 +495,51 @@ struct FinderActionsChecks {
         }
     }
 
+    static func extendedFormatsAndPermanentDelete() async throws {
+        try await withFixture { root in
+            let grant = try FinderFiles.grant(for: root)
+            let dest = try FinderFiles.destination(at: .root, in: grant)
+            // Verify all 17 formats round-trip routes and create valid files (including OOXML zip headers).
+            for format in FinderFileFormat.allCases {
+                let req = try grant.scope.request(.create(format), for: [root]).unwrap()
+                try check(try FinderActionRequest(url: req.url.unwrap()) == req, "Format \(format.rawValue) must round-trip")
+                let created = try FinderFiles.create(named: "sample-\(format.rawValue)", format: format, at: dest, in: grant)
+                try check(FileManager.default.fileExists(atPath: created.path), "Created \(format.rawValue)")
+                if format == .docx || format == .xlsx || format == .pptx {
+                    let data = try Data(contentsOf: created)
+                    try check(data.count > 100 && data.starts(with: [0x50, 0x4B, 0x03, 0x04]),
+                              "Office format \(format.rawValue) must be a valid ZIP/OOXML container")
+                }
+            }
+
+            // Permanent delete route roundtrip & root protection
+            try check(grant.scope.request(.permanentDelete, for: [root]) == nil, "Reject permanently deleting scope root")
+            let victimFile = root.appendingPathComponent("delete-me.txt")
+            let victimDir = root.appendingPathComponent("delete-dir", isDirectory: true)
+            try Data("bye".utf8).write(to: victimFile)
+            try FileManager.default.createDirectory(at: victimDir, withIntermediateDirectories: true)
+            try Data("nested".utf8).write(to: victimDir.appendingPathComponent("inside.txt"))
+
+            let deleteReq = try grant.scope.request(.permanentDelete, for: [victimFile, victimDir]).unwrap()
+            try check(try FinderActionRequest(url: deleteReq.url.unwrap()) == deleteReq, "Permanent delete route must round-trip")
+            let selected = try deleteReq.paths.map { try FinderFiles.item(at: $0, in: grant) }
+            try FinderFiles.permanentlyDelete(items: selected, in: grant)
+            try check(!FileManager.default.fileExists(atPath: victimFile.path), "File permanently deleted")
+            try check(!FileManager.default.fileExists(atPath: victimDir.path), "Directory permanently deleted")
+
+            // TOCTOU protection: replaced file must be rejected
+            let replaced = root.appendingPathComponent("swap.txt")
+            try Data("v1".utf8).write(to: replaced)
+            let stale = try FinderFiles.item(at: grant.scope.relativePath(to: replaced).unwrap(), in: grant)
+            try FileManager.default.removeItem(at: replaced)
+            try Data("v2".utf8).write(to: replaced)
+            try expect(.changedSelection) {
+                try FinderFiles.permanentlyDelete(items: [stale], in: grant)
+            }
+            try check(FileManager.default.fileExists(atPath: replaced.path), "Replaced file must not be deleted")
+        }
+    }
+
     static func main() async {
         let cases: [(String, () async throws -> Void)] = [
             ("finder_request_roundtrip_and_scope", route),
@@ -509,6 +554,7 @@ struct FinderActionsChecks {
             ("transfer_rejects_replaced_sources_and_descendants", transferWithChangedPaths),
             ("zip_roundtrip_quarantine_and_name_conflicts", zipRoundTrip),
             ("tar_7z_and_failed_extraction", archiveFormatsAndFailedExtraction),
+            ("extended_file_formats_and_permanent_delete", extendedFormatsAndPermanentDelete),
         ]
         var passed = 0
         for (name, run) in cases {

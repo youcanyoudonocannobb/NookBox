@@ -16,7 +16,6 @@ final class PawShotFinderSync: FIFinderSync {
     private var nextMenuTag = 1
     private var titles: [String: String] = [:]
     private var icons: [String: NSImage] = [:]
-    private var iconAppearance: NSAppearance?
 
     override init() {
         super.init()
@@ -58,7 +57,7 @@ final class PawShotFinderSync: FIFinderSync {
         let menuIDs = Set(favorites.map(\.id) + apps.map(\.id))
         menuTags = menuTags.filter { menuIDs.contains($0.key) }
         let keys = ["新建文件", "复制路径", "复制文件名", "在终端中打开", "复制到", "复制到…", "移动到", "移动到…",
-                    "选择文件夹…", "常用目录", "打开「%@」", "压缩为", "解压到此处", "用应用打开", "用「%@」打开"] +
+                    "选择文件夹…", "常用目录", "打开「%@」", "压缩为", "解压到此处", "用应用打开", "用「%@」打开", "彻底删除"] +
             FinderFileFormat.allCases.flatMap { [$0.menuTitle, $0.windowTitle] } +
             FinderArchiveFormat.allCases.flatMap { [$0.menuTitle, $0.flatTitle] }
         let bundle = Bundle(for: PawShotFinderSync.self)
@@ -87,11 +86,6 @@ final class PawShotFinderSync: FIFinderSync {
         let interval = signposter.beginInterval("BuildFinderMenu")
         defer { signposter.endInterval("BuildFinderMenu", interval) }
         guard let scope else { return nil }
-        let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .aqua)
-        if iconAppearance?.name != appearance?.name {
-            iconAppearance = appearance
-            icons.removeAll()
-        }
         let actions = NSMenu()
         switch menuKind {
         case .contextualMenuForContainer:
@@ -121,6 +115,8 @@ final class PawShotFinderSync: FIFinderSync {
             if canTransfer {
                 addTransfer(.copy, to: actions)
                 addTransfer(.move, to: actions)
+                actions.addItem(.separator())
+                add("彻底删除", icon: "trash.fill", #selector(permanentDelete(_:)), to: actions)
             }
         default:
             return nil
@@ -129,16 +125,20 @@ final class PawShotFinderSync: FIFinderSync {
         return actions
     }
 
+    private static let fileFormatTagBase = 10_000
+
     private func addNewFiles(to menu: NSMenu) {
         let formats = actionGroup("新建文件", icon: "doc.badge.plus", in: menu)
-        let entries: [(FinderFileFormat, String, Selector)] = [
-            (.text, "doc.text", #selector(newText(_:))),
-            (.markdown, "doc.richtext", #selector(newMarkdown(_:))),
-            (.json, "curlybraces", #selector(newJSON(_:))),
-            (.csv, "tablecells", #selector(newCSV(_:))),
-        ]
-        for (format, icon, action) in entries {
-            add(depth == .one ? format.windowTitle : format.menuTitle, icon: icon, action, to: formats)
+        var lastGroup: Int?
+        for (index, format) in FinderFileFormat.allCases.enumerated() {
+            if depth == .two, let prev = lastGroup, prev != format.group {
+                formats.addItem(.separator())
+            }
+            lastGroup = format.group
+            let title = label(depth == .one ? format.windowTitle : format.menuTitle)
+            let item = formats.addItem(withTitle: title, action: #selector(createNewFile(_:)), keyEquivalent: "")
+            item.tag = Self.fileFormatTagBase + index
+            setImage(format.iconKey, on: item)
         }
     }
 
@@ -147,9 +147,9 @@ final class PawShotFinderSync: FIFinderSync {
         let entries: [(FinderArchiveFormat, String, Selector)] = [
             (.zip, "doc.zipper", #selector(compressZip(_:))),
             (.tarGz, "shippingbox", #selector(compressTarGz(_:))),
-            (.sevenZ, "archivebox", #selector(compress7z(_:))),
+            (.sevenZ, "square.stack.3d.up", #selector(compress7z(_:))),
             (.tarXz, "cube.box", #selector(compressTarXz(_:))),
-            (.tarBz2, "shippingbox", #selector(compressTarBz2(_:))),
+            (.tarBz2, "archive.bz2", #selector(compressTarBz2(_:))),
             (.tar, "tray.full", #selector(compressTar(_:))),
         ]
         for (format, icon, action) in entries {
@@ -244,47 +244,147 @@ final class PawShotFinderSync: FIFinderSync {
         }
     }
 
+    private struct BadgeStyle {
+        let symbol: String
+        let top: NSColor
+        let bottom: NSColor
+
+        init(_ symbol: String, top: (CGFloat, CGFloat, CGFloat), bottom: (CGFloat, CGFloat, CGFloat)) {
+            self.symbol = symbol
+            self.top = NSColor(srgbRed: top.0, green: top.1, blue: top.2, alpha: 1)
+            self.bottom = NSColor(srgbRed: bottom.0, green: bottom.1, blue: bottom.2, alpha: 1)
+        }
+    }
+
+    private func badgeStyle(for key: String) -> BadgeStyle {
+        switch key {
+        case "doc.badge.plus":
+            return BadgeStyle("doc.fill.badge.plus", top: (0.37, 0.44, 0.96), bottom: (0.25, 0.31, 0.85))
+        case "doc.text":
+            return BadgeStyle("doc.text.fill", top: (0.24, 0.62, 0.99), bottom: (0.08, 0.46, 0.92))
+        case "doc.richtext":
+            return BadgeStyle("doc.richtext.fill", top: (0.65, 0.40, 0.99), bottom: (0.49, 0.24, 0.88))
+        case "text.document":
+            return BadgeStyle("doc.plaintext.fill", top: (0.46, 0.44, 0.96), bottom: (0.33, 0.31, 0.86))
+        case "file.docx":
+            return BadgeStyle("doc.text.fill", top: (0.16, 0.49, 0.96), bottom: (0.08, 0.34, 0.82))
+        case "file.xlsx":
+            return BadgeStyle("tablecells", top: (0.16, 0.74, 0.43), bottom: (0.08, 0.58, 0.30))
+        case "file.pptx":
+            return BadgeStyle("rectangle.on.rectangle.angled", top: (0.97, 0.43, 0.22), bottom: (0.84, 0.27, 0.11))
+        case "curlybraces":
+            return BadgeStyle("curlybraces", top: (1.00, 0.64, 0.16), bottom: (0.91, 0.47, 0.04))
+        case "file.yaml":
+            return BadgeStyle("list.bullet.indent", top: (0.76, 0.38, 0.96), bottom: (0.60, 0.23, 0.84))
+        case "file.xml":
+            return BadgeStyle("chevron.left.forwardslash.chevron.right", top: (0.12, 0.72, 0.82), bottom: (0.05, 0.55, 0.67))
+        case "tablecells":
+            return BadgeStyle("tablecells", top: (0.20, 0.80, 0.46), bottom: (0.10, 0.65, 0.34))
+        case "file.sql":
+            return BadgeStyle("cylinder.fill", top: (0.37, 0.44, 0.96), bottom: (0.24, 0.30, 0.85))
+        case "file.html":
+            return BadgeStyle("globe", top: (0.98, 0.45, 0.20), bottom: (0.86, 0.29, 0.09))
+        case "file.css":
+            return BadgeStyle("paintbrush.fill", top: (0.18, 0.64, 0.98), bottom: (0.07, 0.47, 0.89))
+        case "file.js":
+            return BadgeStyle("bolt.fill", top: (0.98, 0.74, 0.12), bottom: (0.88, 0.56, 0.02))
+        case "file.ts":
+            return BadgeStyle("chevron.left.forwardslash.chevron.right", top: (0.17, 0.52, 0.96), bottom: (0.09, 0.38, 0.84))
+        case "file.py":
+            return BadgeStyle("chevron.left.forwardslash.chevron.right", top: (0.16, 0.68, 0.76), bottom: (0.08, 0.51, 0.64))
+        case "file.sh":
+            return BadgeStyle("terminal", top: (0.28, 0.32, 0.38), bottom: (0.16, 0.19, 0.24))
+        case "trash.fill":
+            return BadgeStyle("trash.fill", top: (0.98, 0.29, 0.28), bottom: (0.83, 0.14, 0.17))
+        case "archivebox":
+            return BadgeStyle("archivebox.fill", top: (1.00, 0.61, 0.15), bottom: (0.90, 0.44, 0.03))
+        case "doc.zipper":
+            return BadgeStyle("doc.zipper", top: (1.00, 0.63, 0.16), bottom: (0.90, 0.46, 0.04))
+        case "shippingbox":
+            return BadgeStyle("shippingbox.fill", top: (0.16, 0.75, 0.80), bottom: (0.07, 0.59, 0.67))
+        case "square.stack.3d.up":
+            return BadgeStyle("square.stack.3d.up.fill", top: (0.41, 0.44, 0.96), bottom: (0.28, 0.31, 0.86))
+        case "cube.box":
+            return BadgeStyle("cube.box.fill", top: (0.64, 0.39, 0.99), bottom: (0.49, 0.24, 0.88))
+        case "archive.bz2":
+            return BadgeStyle("shippingbox.fill", top: (0.99, 0.45, 0.33), bottom: (0.87, 0.29, 0.19))
+        case "tray.full":
+            return BadgeStyle("tray.full.fill", top: (0.50, 0.55, 0.63), bottom: (0.37, 0.42, 0.50))
+        case "tray.and.arrow.up":
+            return BadgeStyle("tray.and.arrow.up.fill", top: (0.20, 0.80, 0.46), bottom: (0.10, 0.65, 0.34))
+        case "link":
+            return BadgeStyle("link", top: (0.15, 0.73, 0.82), bottom: (0.06, 0.57, 0.68))
+        case "textformat":
+            return BadgeStyle("textformat", top: (0.67, 0.40, 0.99), bottom: (0.52, 0.24, 0.89))
+        case "terminal":
+            return BadgeStyle("terminal", top: (0.27, 0.30, 0.36), bottom: (0.15, 0.17, 0.22))
+        case "doc.on.doc":
+            return BadgeStyle("doc.on.doc.fill", top: (0.22, 0.60, 0.99), bottom: (0.07, 0.44, 0.91))
+        case "arrow.right.to.line":
+            return BadgeStyle("arrow.right.to.line", top: (0.52, 0.42, 0.99), bottom: (0.38, 0.27, 0.89))
+        case "star":
+            return BadgeStyle("star.fill", top: (1.00, 0.72, 0.14), bottom: (0.93, 0.55, 0.03))
+        case "desktopcomputer":
+            return BadgeStyle("desktopcomputer", top: (0.37, 0.45, 0.95), bottom: (0.25, 0.33, 0.84))
+        case "folder":
+            return BadgeStyle("folder.fill", top: (0.25, 0.64, 0.99), bottom: (0.11, 0.49, 0.91))
+        case "arrow.down.circle":
+            return BadgeStyle("arrow.down", top: (0.21, 0.80, 0.46), bottom: (0.10, 0.65, 0.34))
+        case "arrow.up.forward.app":
+            return BadgeStyle("arrow.up.forward", top: (0.99, 0.34, 0.50), bottom: (0.87, 0.19, 0.36))
+        case "app.dashed":
+            return BadgeStyle("app.dashed", top: (0.56, 0.60, 0.68), bottom: (0.42, 0.46, 0.54))
+        default:
+            return BadgeStyle(key, top: (0.25, 0.64, 0.99), bottom: (0.11, 0.49, 0.91))
+        }
+    }
+
     private func makeIcon(_ symbol: String) -> NSImage? {
+        let style = badgeStyle(for: symbol)
         let size = NSSize(width: 16, height: 16)
-        guard let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium)),
+        let config = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+            .applying(.init(paletteColors: [.white]))
+        guard let glyph = NSImage(systemSymbolName: style.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config),
               let pixels = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                             isPlanar: false, colorSpaceName: .deviceRGB,
                                             bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        // Set the point size before creating the context so CoreGraphics uses 2x backing scale.
         pixels.size = size
-        let scale = min(1, size.width / glyph.size.width, size.height / glyph.size.height)
+        guard let context = NSGraphicsContext(bitmapImageRep: pixels) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+
+        let tileRect = NSRect(x: 0.5, y: 0.5, width: 15, height: 15)
+        let tilePath = NSBezierPath(roundedRect: tileRect, xRadius: 3.8, yRadius: 3.8)
+        NSGradient(starting: style.top, ending: style.bottom)?.draw(in: tilePath, angle: -90)
+
+        // Subtle luminous inner rim keeps every tile crisp over Finder's accent selection highlight.
+        NSColor.white.withAlphaComponent(0.38).setStroke()
+        let innerRim = NSBezierPath(roundedRect: tileRect.insetBy(dx: 0.35, dy: 0.35), xRadius: 3.45, yRadius: 3.45)
+        innerRim.lineWidth = 0.7
+        innerRim.stroke()
+
+        // Hairline outer edge keeps lighter badges sharp on light menus.
+        NSColor.black.withAlphaComponent(0.08).setStroke()
+        tilePath.lineWidth = 0.5
+        tilePath.stroke()
+
+        let maxSide: CGFloat = 9.4
+        let scale = min(maxSide / max(glyph.size.width, 1), maxSide / max(glyph.size.height, 1))
         let width = glyph.size.width * scale
         let height = glyph.size.height * scale
-        let rect = NSRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: pixels)
-        glyph.draw(in: rect)
-        let color = iconColor(for: symbol)
-        let dark = iconAppearance?.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        var tint = color
-        iconAppearance?.performAsCurrentDrawingAppearance {
-            let resolved = color.usingColorSpace(.sRGB) ?? color
-            tint = resolved.blended(withFraction: dark ? 0.40 : 0.26, of: dark ? .white : .black) ?? resolved
-        }
-        tint.setFill()
-        NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
-        NSGraphicsContext.restoreGraphicsState()
-        let image = NSImage(size: size)
-        image.addRepresentation(pixels)
-        return image
-    }
+        let glyphRect = NSRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+        glyph.draw(in: glyphRect)
 
-    private func iconColor(for symbol: String) -> NSColor {
-        switch symbol {
-        case "archivebox", "doc.zipper", "shippingbox", "cube.box", "tray.full", "star", "curlybraces": return .systemOrange
-        case "tray.and.arrow.up", "tablecells", "arrow.down.circle": return .systemGreen
-        case "doc.badge.plus", "doc.richtext", "textformat", "arrow.right.to.line": return .systemPurple
-        case "terminal", "desktopcomputer": return .systemIndigo
-        case "link": return .systemTeal
-        case "arrow.up.forward.app": return .systemPink
-        default: return NSColor(srgbRed: 0.07, green: 0.25, blue: 0.68, alpha: 1)
-        }
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = pixels.representation(using: .png, properties: [:]),
+              let image = NSImage(data: png) else { return nil }
+        image.size = size
+        return image
     }
 
     private func selection() -> [URL] {
@@ -294,10 +394,14 @@ final class PawShotFinderSync: FIFinderSync {
 
     private func targetedFolder() -> [URL] { controller.targetedURL().map { [$0] } ?? [] }
 
-    @objc func newText(_ sender: Any?) { send(.create(.text), for: targetedFolder()) }
-    @objc func newMarkdown(_ sender: Any?) { send(.create(.markdown), for: targetedFolder()) }
-    @objc func newJSON(_ sender: Any?) { send(.create(.json), for: targetedFolder()) }
-    @objc func newCSV(_ sender: Any?) { send(.create(.csv), for: targetedFolder()) }
+    @objc func createNewFile(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem else { return }
+        let index = item.tag - Self.fileFormatTagBase
+        let all = FinderFileFormat.allCases
+        guard all.indices.contains(index) else { return }
+        send(.create(all[index]), for: targetedFolder())
+    }
+    @objc func permanentDelete(_ sender: Any?) { send(.permanentDelete, for: selection()) }
     @objc func copyFolderPath(_ sender: Any?) { send(.copyPaths, for: targetedFolder()) }
     @objc func copySelectedPaths(_ sender: Any?) { send(.copyPaths, for: selection()) }
     @objc func copySelectedNames(_ sender: Any?) { send(.copyNames, for: selection()) }

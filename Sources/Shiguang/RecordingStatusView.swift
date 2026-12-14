@@ -74,25 +74,14 @@ struct RecordingStatusView: View {
                 }
                 .buttonStyle(RecordingControlStyle())
                     .help("取消录制").accessibilityLabel("取消录制")
+                let canConfirm = [.recording, .paused, .review].contains(session.phase)
                 Button(action: onConfirm) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 28)
-                    .background(
-                        LinearGradient(colors: [Palette.accentTop, Palette.accentDeep],
-                                       startPoint: .top, endPoint: .bottom),
-                        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                        .stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13.5, weight: .bold))
                 }
-                .buttonStyle(.plain)
-                .opacity([.recording, .paused, .review].contains(session.phase) ? 1 : 0.4)
-                    .disabled(![.recording, .paused, .review].contains(session.phase))
-                    .help("复制到剪贴板").accessibilityLabel("复制到剪贴板")
+                .buttonStyle(RecordingConfirmStyle(active: canConfirm))
+                .disabled(!canConfirm)
+                .help("复制到剪贴板").accessibilityLabel("复制到剪贴板")
             }
             .font(.system(size: 13, weight: .medium))
             .padding(.horizontal, 10).frame(height: 42)
@@ -201,6 +190,26 @@ private struct RecordingControlStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .opacity(enabled ? 1 : 0.35)
+            .onHover { hovered = $0 }
+    }
+}
+
+private struct RecordingConfirmStyle: ButtonStyle {
+    let active: Bool
+    @StoredState private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let foreground = active ? Palette.success : Palette.secondaryInk
+        let background = active
+            ? (configuration.isPressed ? Palette.success.opacity(0.24) : (hovered ? Palette.success.opacity(0.18) : Palette.emeraldSoft))
+            : Palette.sidebar
+        let border = active ? Palette.success.opacity(0.38) : Palette.borderStrong
+        return configuration.label
+            .foregroundStyle(foreground)
+            .frame(width: 28, height: 28)
+            .background(background, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).stroke(border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
             .onHover { hovered = $0 }
     }
 }

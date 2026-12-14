@@ -9,7 +9,7 @@ extension Notification.Name {
     static let toolboxEscapeRequested = Notification.Name("NookBox.ToolboxEscapeRequested")
 }
 
-final class ToolboxPanel: NSPanel {
+final class ToolboxPanel: NSWindow {
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let accepted = super.makeFirstResponder(responder)
         if accepted, let editor = firstResponder as? NSTextView {
@@ -96,7 +96,7 @@ struct ToolboxView: View {
             if tab == .json { jsonPane } else { encodingPane }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 820, minHeight: 520)
+        .frame(minWidth: 640, minHeight: 460)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
@@ -123,7 +123,18 @@ struct ToolboxView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        ViewThatFits(in: .horizontal) {
+            headerRow(showsButtonLabels: true)
+            headerRow(showsButtonLabels: false)
+        }
+        .padding(.trailing, 18)
+        .frame(height: 50)
+        .background(Palette.barBg)
+        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
+    }
+
+    private func headerRow(showsButtonLabels: Bool) -> some View {
+        HStack(spacing: showsButtonLabels ? 10 : 8) {
             HStack(spacing: 8) {
                 Image(systemName: "wrench.and.screwdriver")
                     .font(.system(size: 12, weight: .semibold))
@@ -132,19 +143,24 @@ struct ToolboxView: View {
                     .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 Text("工具箱")
                     .font(.system(size: 14.5, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .padding(.leading, 86)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: showsButtonLabels ? 14 : 8)
 
             MSnipSegmentedControl(options: tabOptions, selection: $tab, compact: true)
 
-            MSnipThemeToggleButton(model: model)
+            PanelPinToggleButton(
+                isPinned: $model.toolboxPinned,
+                height: 30,
+                cornerRadius: 7.5,
+                showsLabel: showsButtonLabels
+            )
+
+            MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
-        .padding(.trailing, 18)
-        .frame(height: 50)
-        .background(Palette.barBg)
-        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
     }
 
     // MARK: - JSON
@@ -473,58 +489,86 @@ struct ToolboxView: View {
 
     // MARK: - Encoding
 
+    private func encodingToolbarRow(showsLabels: Bool) -> some View {
+        HStack(spacing: showsLabels ? 8 : 6) {
+            MSnipSegmentedControl(
+                options: encodingOptions,
+                selection: Binding(
+                    get: { encodingMode },
+                    set: { mode in
+                        guard encodingMode != mode else { return }
+                        encodingMode = mode
+                        encodingOutput = ""
+                        encodingError = nil
+                        encodingStatus = nil
+                    }
+                ),
+                compact: true
+            )
+
+            Spacer(minLength: 8)
+            Button {
+                runEncoding(decoding: false)
+            } label: {
+                if showsLabels {
+                    Label(L("编码"), systemImage: "arrow.right")
+                } else {
+                    Image(systemName: "arrow.right")
+                }
+            }
+            .buttonStyle(ToolboxAccentStyle())
+            .disabled(encodingInput.isEmpty)
+            .help(L("编码"))
+
+            Button {
+                runEncoding(decoding: true)
+            } label: {
+                if showsLabels {
+                    Label(L("解码"), systemImage: "arrow.left")
+                } else {
+                    Image(systemName: "arrow.left")
+                }
+            }
+            .buttonStyle(ToolboxSecondaryAccentStyle())
+            .disabled(encodingInput.isEmpty)
+            .help(L("解码"))
+
+            Button {
+                swapEncoding()
+            } label: {
+                if showsLabels {
+                    Label(L("交换"), systemImage: "arrow.left.arrow.right")
+                } else {
+                    Image(systemName: "arrow.left.arrow.right")
+                }
+            }
+            .buttonStyle(ToolboxChipStyle())
+            .disabled(encodingOutput.isEmpty)
+            .help(L("交换"))
+
+            Button {
+                clearEncoding()
+            } label: {
+                if showsLabels {
+                    Label(L("清空"), systemImage: "xmark")
+                } else {
+                    Image(systemName: "xmark")
+                }
+            }
+            .buttonStyle(ToolboxChipStyle())
+            .disabled(encodingInput.isEmpty && encodingOutput.isEmpty)
+            .help(L("清空"))
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 48)
+    }
+
     private var encodingPane: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                MSnipSegmentedControl(
-                    options: encodingOptions,
-                    selection: Binding(
-                        get: { encodingMode },
-                        set: { mode in
-                            guard encodingMode != mode else { return }
-                            encodingMode = mode
-                            encodingOutput = ""
-                            encodingError = nil
-                            encodingStatus = nil
-                        }
-                    ),
-                    compact: true
-                )
-
-                Spacer(minLength: 12)
-                Button {
-                    runEncoding(decoding: false)
-                } label: {
-                    Label(L("编码"), systemImage: "arrow.right")
-                }
-                .buttonStyle(ToolboxAccentStyle())
-                .disabled(encodingInput.isEmpty)
-
-                Button {
-                    runEncoding(decoding: true)
-                } label: {
-                    Label(L("解码"), systemImage: "arrow.left")
-                }
-                .buttonStyle(ToolboxSecondaryAccentStyle())
-                .disabled(encodingInput.isEmpty)
-
-                Button {
-                    swapEncoding()
-                } label: {
-                    Label(L("交换"), systemImage: "arrow.left.arrow.right")
-                }
-                .buttonStyle(ToolboxChipStyle())
-                .disabled(encodingOutput.isEmpty)
-
-                Button {
-                    clearEncoding()
-                } label: {
-                    Label(L("清空"), systemImage: "xmark")
-                }
-                .buttonStyle(ToolboxChipStyle())
-                .disabled(encodingInput.isEmpty && encodingOutput.isEmpty)
+            ViewThatFits(in: .horizontal) {
+                encodingToolbarRow(showsLabels: true)
+                encodingToolbarRow(showsLabels: false)
             }
-            .padding(.horizontal, 16)
             .frame(height: 48)
             .background(Palette.barBg)
 

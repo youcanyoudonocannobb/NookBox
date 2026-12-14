@@ -84,10 +84,29 @@ final class LauncherIndex: ObservableObject {
                     .lowercased()
                 var terms = [localizedName, bundleName, url.deletingPathExtension().lastPathComponent,
                              compactPinyin, initials]
-                if let identifier = bundle?.bundleIdentifier { terms.append(identifier) }
+                if let lastBundleComponent = bundle?.bundleIdentifier?.split(separator: ".").last.map(String.init),
+                   lastBundleComponent.count >= 2 {
+                    terms.append(lastBundleComponent)
+                }
                 switch bundle?.bundleIdentifier?.lowercased() {
                 case "com.tencent.xinwechat", "com.tencent.wechat":
                     terms += ["微信", "wechat", "weixin", "wx"]
+                case "com.microsoft.vscode":
+                    terms += ["vscode", "code", "vs"]
+                case "com.google.chrome":
+                    terms += ["chrome", "google", "浏览器"]
+                case "com.apple.safari":
+                    terms += ["safari", "浏览器"]
+                case "com.apple.terminal":
+                    terms += ["terminal", "终端", "zd"]
+                case "com.googlecode.iterm2":
+                    terms += ["iterm", "iterm2", "终端"]
+                case "com.apple.systempreferences":
+                    terms += ["settings", "preferences", "系统设置", "设置"]
+                case "com.apple.notes":
+                    terms += ["notes", "备忘录", "bwl"]
+                case "com.apple.activitymonitor":
+                    terms += ["activity", "活动监视器", "hdjsq"]
                 default:
                     break
                 }
@@ -125,19 +144,24 @@ final class LauncherIndex: ObservableObject {
         return url.deletingPathExtension().lastPathComponent
     }
 
-    func matchingApplications(_ query: String, limit: Int) -> [LauncherEntry] {
+    func matchingApplications(_ query: String, limit: Int, allowFuzzy: Bool = true) -> [LauncherEntry] {
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !value.isEmpty else { return [] }
+        let tokens = value.split(whereSeparator: \.isWhitespace).map(String.init)
+        let enableFuzzy = allowFuzzy && value.count >= 3 && tokens.count == 1
         let scored = applications.compactMap { entry -> (LauncherEntry, Int)? in
             let terms = entry.searchTerms.isEmpty ? [entry.title.lowercased()] : entry.searchTerms
             if terms.contains(where: { $0 == value }) { return (entry, 0) }
             if terms.contains(where: { $0.hasPrefix(value) }) { return (entry, 1) }
-            if terms.contains(where: { $0.contains(value) }) { return (entry, 2) }
-            if terms.contains(where: { $0.fuzzyContains(value) }) { return (entry, 3) }
+            if tokens.count > 1, tokens.allSatisfy({ token in terms.contains(where: { $0.contains(token) }) }) {
+                return (entry, 2)
+            }
+            if value.count >= 2, terms.contains(where: { $0.contains(value) }) { return (entry, 3) }
+            if enableFuzzy, terms.contains(where: { $0.fuzzyContains(value) }) { return (entry, 4) }
             return nil
         }
         return scored.sorted { lhs, rhs in
-            lhs.1 == rhs.1 ? lhs.0.title < rhs.0.title : lhs.1 < rhs.1
+            lhs.1 == rhs.1 ? lhs.0.title.localizedStandardCompare(rhs.0.title) == .orderedAscending : lhs.1 < rhs.1
         }.prefix(limit).map(\.0)
     }
 

@@ -8,17 +8,20 @@ struct ScrollCaptureTarget {
     let processID: pid_t
     let bounds: CGRect
 
-    static func at(_ point: CGPoint, covering region: CGRect) -> Self? {
+    static func at(_ point: CGPoint, covering region: CGRect,
+                   excludingWindowIDs: Set<CGWindowID> = []) -> Self? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
+        let ownPID = ProcessInfo.processInfo.processIdentifier
         var best: (layer: Int, target: Self)?
         for window in windows {
             guard let layer = window[kCGWindowLayer as String] as? Int,
                   let process = window[kCGWindowOwnerPID as String] as? Int32,
-                  process != ProcessInfo.processInfo.processIdentifier,
+                  let number = window[kCGWindowNumber as String] as? UInt32,
+                  !excludingWindowIDs.contains(number),
+                  process != ownPID || layer == 0,
                   ScrollWindowPolicy.permits(bundleID: NSRunningApplication(processIdentifier: process)?.bundleIdentifier,
                                              layer: layer, alpha: window[kCGWindowAlpha as String] as? Double ?? 1),
-                  let number = window[kCGWindowNumber as String] as? UInt32,
                   let value = window[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: value),
                   bounds.contains(point),
@@ -61,11 +64,12 @@ final class ScrollCaptureController: ObservableObject {
 
     init(mode: ScrollCaptureMode) { self.mode = mode }
 
-    func start(screen: NSScreen, local: CGRect, global: CGRect) {
+    func start(screen: NSScreen, local: CGRect, global: CGRect,
+               excludingWindowIDs: Set<CGWindowID> = []) {
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
         let cursor = CGPoint(x: global.midX, y: primaryTop - global.midY)
         let captureBounds = CGRect(x: global.minX, y: primaryTop - global.maxY, width: global.width, height: global.height)
-        let target = ScrollCaptureTarget.at(cursor, covering: captureBounds)
+        let target = ScrollCaptureTarget.at(cursor, covering: captureBounds, excludingWindowIDs: excludingWindowIDs)
         if mode == .manual, let target { holdKey.install(for: target.processID) }
         task = Task {
             defer { holdKey.remove() }

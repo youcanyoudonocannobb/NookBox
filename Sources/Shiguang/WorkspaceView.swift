@@ -274,6 +274,7 @@ struct HotkeyRow: View {
     var symbol: String? = nil
     @Binding var settings: HotkeySettings
     var onRecordingChanged: (Bool) -> Void = { _ in }
+    var onRemove: (() -> Void)? = nil
     @StoredState private var draft = ""
     @StoredState private var message: String?
     @StoredState private var isRecording = false
@@ -331,6 +332,21 @@ struct HotkeyRow: View {
                 if draft != settings.symbol {
                     Button("应用") { apply() }
                         .buttonStyle(QuietButton())
+                }
+                if let onRemove {
+                    Button {
+                        if isRecording { finishRecording() }
+                        onRemove()
+                    } label: {
+                        Image(systemName: "minus.circle")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("移除快捷键"))
+                    .accessibilityLabel(L("移除快捷键"))
                 }
             }
         }
@@ -625,6 +641,7 @@ struct MSnipSegmentedControl<ID: Hashable>: View {
 
 struct MSnipThemeToggleButton: View {
     @ObservedObject var model: AppModel
+    var showsLabel: Bool = true
     @Environment(\.colorScheme) private var colorScheme
     @StoredState private var hovered = false
 
@@ -642,13 +659,15 @@ struct MSnipThemeToggleButton: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: isDark ? "sun.max" : "moon")
-                    .font(.system(size: 11.5, weight: .medium))
-                Text(LocalizedStringKey(isDark ? "明亮" : "暗黑"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: showsLabel ? 11.5 : 12.5, weight: .medium))
+                if showsLabel {
+                    Text(LocalizedStringKey(isDark ? "明亮" : "暗黑"))
+                        .font(.system(size: 12, weight: .semibold))
+                }
             }
             .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 11)
-            .frame(height: 30)
+            .padding(.horizontal, showsLabel ? 11 : 0)
+            .frame(width: showsLabel ? nil : 30, height: 30)
             .background(hovered ? Palette.controlHover : Palette.controlBg,
                         in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             .overlay(
@@ -661,6 +680,46 @@ struct MSnipThemeToggleButton: View {
         .onHover { hovered = $0 }
         .help(L(isDark ? "切换到明亮模式" : "切换到暗黑模式"))
         .accessibilityLabel(Text(LocalizedStringKey(isDark ? "切换到明亮模式" : "切换到暗黑模式")))
+    }
+}
+
+struct PanelPinToggleButton: View {
+    @Binding var isPinned: Bool
+    var height: CGFloat = 30
+    var cornerRadius: CGFloat = 7.5
+    var showsLabel: Bool = true
+    @StoredState private var hovered = false
+
+    var body: some View {
+        Button {
+            isPinned.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: showsLabel ? (height <= 28 ? 10.5 : 11.5) : (height <= 26 ? 10.5 : 12.5), weight: .semibold))
+                if showsLabel {
+                    Text(LocalizedStringKey(isPinned ? "已置顶" : "置顶"))
+                        .font(.system(size: height <= 28 ? 10.5 : 12, weight: .semibold))
+                }
+            }
+            .foregroundStyle(isPinned ? Palette.accent : Palette.ink)
+            .padding(.horizontal, showsLabel ? (height <= 28 ? 9 : 11) : 0)
+            .frame(width: showsLabel ? nil : height, height: height)
+            .background(
+                isPinned ? Palette.accentSoft : (hovered ? Palette.controlHover : Palette.controlBg),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(isPinned ? Palette.accent.opacity(0.65) : Palette.line, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(L(isPinned ? "取消窗口置顶" : "置顶窗口"))
+        .accessibilityLabel(Text(LocalizedStringKey(isPinned ? "取消窗口置顶" : "置顶窗口")))
+        .accessibilityAddTraits(isPinned ? .isSelected : [])
     }
 }
 

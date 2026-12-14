@@ -101,6 +101,7 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var finderActions: FinderActionsCoordinator
+    @ObservedObject var updater: AppUpdater
     @AppStorage("settings.selectedPage") private var storedPageRaw = ShiguangSettingsTab.general.rawValue
     @StoredState private var selectedTab: ShiguangSettingsTab
     @StoredState private var captureSubtab: CaptureSubtab
@@ -108,10 +109,12 @@ struct SettingsView: View {
     @StoredState private var githubHovered = false
     @StoredState private var folderHovered = false
 
-    init(model: AppModel, clipboard: ClipboardHistory, finderActions: FinderActionsCoordinator) {
+    init(model: AppModel, clipboard: ClipboardHistory, finderActions: FinderActionsCoordinator,
+         updater: AppUpdater) {
         self.model = model
         self.clipboard = clipboard
         self.finderActions = finderActions
+        self.updater = updater
         let initialRaw = UserDefaults.standard.string(forKey: "settings.selectedPage") ?? ""
         let resolved = ShiguangSettingsTab.resolve(storedPage: initialRaw)
         _selectedTab = StoredState(initialValue: resolved.tab)
@@ -141,6 +144,7 @@ struct SettingsView: View {
                 model: model,
                 clipboard: clipboard,
                 finderActions: finderActions,
+                updater: updater,
                 tab: selectedTab,
                 captureSubtab: $captureSubtab,
                 toolsSubtab: $toolsSubtab
@@ -155,7 +159,7 @@ struct SettingsView: View {
         .background(Palette.background)
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
         .environment(\.locale, model.appLanguage.locale)
-        .frame(minWidth: 840, minHeight: 560)
+        .frame(minWidth: 720, minHeight: 520)
         .sheet(isPresented: $model.showsPermissionHelp) { permissionHelp }
         .alert("需要留意", isPresented: Binding(
             get: { !model.isTextWorkspace && model.errorMessage != nil },
@@ -188,26 +192,33 @@ struct SettingsView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
                 headerBrandCluster
-                    .frame(minWidth: 196, alignment: .leading)
+                    .frame(minWidth: 168, alignment: .leading)
                 Spacer(minLength: 10)
                 MSnipSegmentedControl(options: tabOptions, selection: $selectedTab, compact: false)
                 Spacer(minLength: 10)
-                headerTrailingCluster
-                    .frame(minWidth: 196, alignment: .trailing)
+                headerTrailingCluster(showsThemeLabel: true)
+                    .frame(minWidth: 168, alignment: .trailing)
             }
             HStack(spacing: 10) {
                 headerBrandCluster
                 Spacer(minLength: 8)
                 MSnipSegmentedControl(options: tabOptions, selection: $selectedTab, compact: false)
                 Spacer(minLength: 8)
-                headerTrailingCluster
+                headerTrailingCluster(showsThemeLabel: true)
             }
             HStack(spacing: 10) {
                 headerBrandCluster
                 Spacer(minLength: 8)
                 MSnipSegmentedControl(options: tabOptions, selection: $selectedTab, compact: true)
                 Spacer(minLength: 8)
-                headerTrailingCluster
+                headerTrailingCluster(showsThemeLabel: true)
+            }
+            HStack(spacing: 8) {
+                headerBrandCluster
+                Spacer(minLength: 6)
+                MSnipSegmentedControl(options: tabOptions, selection: $selectedTab, compact: true)
+                Spacer(minLength: 6)
+                headerTrailingCluster(showsThemeLabel: false)
             }
         }
         .frame(height: 54)
@@ -216,24 +227,20 @@ struct SettingsView: View {
     }
 
     private var headerBrandCluster: some View {
-        HStack(spacing: 7) {
-            Text("NookBox")
-                .font(.system(size: 15, weight: .bold))
-                .tracking(-0.2)
-                .foregroundStyle(Palette.ink)
-            Text(verbatim: "v\(appVersion)")
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Palette.muted)
-                .padding(.horizontal, 6.5)
-                .frame(height: 19)
-                .background(Palette.badgeBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-        .padding(.leading, 86)
+        Text("NookBox")
+            .font(.system(size: 15, weight: .bold))
+            .tracking(-0.2)
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.leading, 86)
     }
 
-    private var headerTrailingCluster: some View {
+    private func headerTrailingCluster(showsThemeLabel: Bool) -> some View {
         HStack(spacing: 8) {
-            MSnipThemeToggleButton(model: model)
+            PanelPinToggleButton(isPinned: $model.settingsPinned, height: 30, cornerRadius: 7.5, showsLabel: false)
+
+            MSnipThemeToggleButton(model: model, showsLabel: showsThemeLabel)
 
             Button {
                 if let url = URL(string: "https://github.com/youcanyoudonocannobb/shiguang-screenshot") {
@@ -282,6 +289,25 @@ struct SettingsView: View {
             .onHover { folderHovered = $0 }
 
             Spacer(minLength: 8)
+
+            if let release = updater.availableRelease {
+                Button {
+                    selectedTab = .general
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Palette.accent)
+                            .frame(width: 6, height: 6)
+                        Text("\(L("发现新版本")) v\(release.version)")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(Palette.accent)
+                    .padding(.horizontal, 9)
+                    .frame(height: 23)
+                    .background(Palette.accentSoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
 
             Text(verbatim: "NookBox \(appVersion) (\(appBuild))")
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -350,6 +376,7 @@ private struct SettingsDetailView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var finderActions: FinderActionsCoordinator
+    @ObservedObject var updater: AppUpdater
     let tab: ShiguangSettingsTab
     @Binding var captureSubtab: CaptureSubtab
     @Binding var toolsSubtab: ToolsSubtab
@@ -369,8 +396,8 @@ private struct SettingsDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 pageContent
             }
-            .frame(maxWidth: 836, alignment: .leading)
-            .padding(.horizontal, 28)
+            .frame(maxWidth: 880, alignment: .leading)
+            .padding(.horizontal, 24)
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .top)
         }
@@ -482,7 +509,201 @@ private struct SettingsDetailView: View {
                 }
             }
 
+            softwareUpdateContent
+
             configurationExportContent
+        }
+    }
+
+    private var softwareUpdateContent: some View {
+        SettingsSection("软件更新") {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("当前版本")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                        Text(verbatim: "v\(updater.currentVersion) (\(updater.currentBuild))")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .padding(.horizontal, 7)
+                            .frame(height: 20)
+                            .background(Palette.badgeBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    updateStatusSubtitle
+                }
+                Spacer(minLength: 12)
+                updatePrimaryAction
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            if let release = updater.availableRelease {
+                SettingsSeparator()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                        Text("\(L("发现新版本")) v\(release.version)")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                        Spacer(minLength: 8)
+                        Button("查看发布说明") {
+                            updater.openReleasePage()
+                        }
+                        .buttonStyle(QuietButton())
+                    }
+
+                    Text("更新时会自动保留所有偏好设置、快捷键、历史记录与密钥。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !release.notes.isEmpty {
+                        ScrollView {
+                            Text(release.notes)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.secondaryInk)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .padding(10)
+                        }
+                        .frame(maxHeight: 112)
+                        .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                    }
+
+                    if case .downloading(_, let progress) = updater.state {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ProgressView(value: progress)
+                                .progressViewStyle(.linear)
+                            Text("\(L("正在下载更新包…")) \(Int(progress * 100))%")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Palette.muted)
+                        }
+                    } else if case .preparing = updater.state {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在校验安装包并准备重启…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Palette.muted)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+
+            if case .failed(let message, _) = updater.state {
+                SettingsSeparator()
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle")
+                        .foregroundStyle(Palette.danger)
+                    Text(message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("打开发布页") {
+                        updater.openReleasePage()
+                    }
+                    .buttonStyle(QuietButton())
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+
+            SettingsSeparator()
+            SettingsToggle("启动时自动检查更新", detail: "从 GitHub 同步检查新版本，不打扰日常使用", isOn: $model.autoCheckForUpdates)
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusSubtitle: some View {
+        switch updater.state {
+        case .idle:
+            Text("点击检查 GitHub 是否有新版本，更新后配置完整保留")
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.muted)
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("正在连接 GitHub 检查更新…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.muted)
+            }
+        case .upToDate(let date):
+            Text("\(L("当前已是最新版本")) · \(date.formatted(date: .omitted, time: .shortened))")
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.success)
+        case .available(let release):
+            Text("\(L("GitHub 已发布")) v\(release.version)")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.accent)
+        case .downloading(_, let progress):
+            Text("\(L("正在下载更新包…")) \(Int(progress * 100))%")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Palette.accent)
+        case .preparing:
+            Text("正在校验并安装更新…")
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.accent)
+        case .failed:
+            Text("检查或安装更新未完成，可重试或前往发布页下载")
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.danger)
+        }
+    }
+
+    @ViewBuilder
+    private var updatePrimaryAction: some View {
+        switch updater.state {
+        case .available(let release):
+            HStack(spacing: 8) {
+                Button("重新检查") {
+                    updater.checkForUpdates(silent: false)
+                }
+                .buttonStyle(QuietButton())
+                Button {
+                    updater.installUpdate(release)
+                } label: {
+                    Label("立即更新并重启", systemImage: "arrow.down.circle")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            }
+        case .downloading, .preparing:
+            ProgressView().controlSize(.small)
+        case .failed(_, let release):
+            if let release {
+                Button {
+                    updater.installUpdate(release)
+                } label: {
+                    Label("重试更新", systemImage: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            } else {
+                Button("检查更新") {
+                    updater.checkForUpdates(silent: false)
+                }
+                .buttonStyle(QuietButton())
+            }
+        case .idle, .checking, .upToDate:
+            Button("检查更新") {
+                updater.checkForUpdates(silent: false)
+            }
+            .buttonStyle(QuietButton())
+            .disabled(updater.isBusy)
         }
     }
 
@@ -715,6 +936,42 @@ private struct SettingsDetailView: View {
 
                 Spacer(minLength: 12)
 
+                Menu {
+                    if model.unboundCustomHotkeyActions.isEmpty {
+                        Text("全部功能已添加快捷键")
+                    } else {
+                        ForEach(HotkeyCategory.allCases, id: \.self) { category in
+                            let actions = model.unboundCustomHotkeyActions.filter { $0.category == category }
+                            if !actions.isEmpty {
+                                Section(LocalizedStringKey(category.title)) {
+                                    ForEach(actions) { action in
+                                        Button {
+                                            model.addCustomHotkey(for: action)
+                                        } label: {
+                                            Label(LocalizedStringKey(action.title), systemImage: action.symbol)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("添加快捷键")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .frame(height: 28)
+                    .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(model.unboundCustomHotkeyActions.isEmpty)
+
                 Button {
                     model.resetDefaultHotkeys()
                 } label: {
@@ -734,6 +991,10 @@ private struct SettingsDetailView: View {
             SettingsSection("截图与录屏") {
                 HotkeyRow(title: "区域截图", symbol: "viewfinder", settings: $model.captureHotkey,
                           onRecordingChanged: model.setHotkeyCaptureActive)
+                SettingsSeparator()
+                HotkeyRow(title: "截图识别文字", symbol: "text.viewfinder", settings: $model.ocrCaptureHotkey,
+                          onRecordingChanged: model.setHotkeyCaptureActive)
+                customHotkeyRows(in: .capture)
             }
 
             SettingsSection("识别与翻译") {
@@ -745,6 +1006,7 @@ private struct SettingsDetailView: View {
                 SettingsSeparator()
                 HotkeyRow(title: "划词翻译", symbol: "text.cursor", settings: $model.selectionTranslateHotkey,
                           onRecordingChanged: model.setHotkeyCaptureActive)
+                customHotkeyRows(in: .translation)
             }
 
             SettingsSection("效率工具") {
@@ -753,7 +1015,25 @@ private struct SettingsDetailView: View {
                 SettingsSeparator()
                 HotkeyRow(title: "启动台", symbol: "magnifyingglass", settings: $model.variableNamingHotkey,
                           onRecordingChanged: model.setHotkeyCaptureActive)
+                customHotkeyRows(in: .tools)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func customHotkeyRows(in category: HotkeyCategory) -> some View {
+        ForEach(model.boundCustomHotkeyActions(in: category)) { action in
+            SettingsSeparator()
+            HotkeyRow(
+                title: action.title,
+                symbol: action.symbol,
+                settings: Binding(
+                    get: { model.customHotkeys[action] ?? model.suggestedHotkey(for: action) },
+                    set: { model.setCustomHotkey($0, for: action) }
+                ),
+                onRecordingChanged: model.setHotkeyCaptureActive,
+                onRemove: { model.removeCustomHotkey(for: action) }
+            )
         }
     }
 
@@ -764,13 +1044,13 @@ private struct SettingsDetailView: View {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     serviceSidebarRow(
-                        provider: .apple,
-                        title: "Apple 离线翻译",
+                        provider: .google,
+                        title: "谷歌翻译",
                         ready: true
                     )
                     serviceSidebarRow(
-                        provider: .google,
-                        title: "谷歌翻译",
+                        provider: .apple,
+                        title: "Apple 离线翻译",
                         ready: true
                     )
                     serviceSidebarRow(
@@ -781,7 +1061,7 @@ private struct SettingsDetailView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(8)
-                .frame(width: 214, alignment: .topLeading)
+                .frame(minWidth: 168, idealWidth: 196, maxWidth: 214, alignment: .topLeading)
                 .frame(minHeight: 280, alignment: .top)
                 .background(Palette.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Palette.line, lineWidth: 1))
@@ -1076,11 +1356,6 @@ private struct SettingsDetailView: View {
                 aiCredentialField
             }
             SettingsSeparator()
-            SettingsFieldRow("附加要求") {
-                TextField("可选：术语、语气或专有名词", text: $model.aiInstructions)
-                    .accessibilityLabel("AI 翻译附加要求")
-            }
-            SettingsSeparator()
             HStack(spacing: 10) {
                 if let message = model.aiTestMessage {
                     Text(message)
@@ -1229,7 +1504,7 @@ private struct SettingsDetailView: View {
                 SettingsSection("截图与存储") {
                     SettingsToggle("保留截图历史", detail: "本机保存截图、标注与译文", isOn: $model.keepHistory)
                     SettingsSeparator()
-                    SettingsToggle("30 天自动清理", detail: "自动删除超过 30 天的截图、标注、识别文字和译文", isOn: $model.autoCleanHistory)
+                    SettingsToggle("45 天自动清理缓存", detail: "自动删除超过 45 天的截图、录屏草稿与临时缓存，不清理任何配置", isOn: $model.autoCleanHistory)
                     SettingsSeparator()
                     SettingsRow("本地存储") {
                         Button("在访达中打开") { openDataDirectory() }
@@ -1440,10 +1715,29 @@ private struct SettingsDetailView: View {
                 }
                 SettingsSeparator()
                 if finderActions.coverage == .allFolders {
-                    SettingsRow("完整磁盘访问", detail: "使用系统保护的目录时，为 NookBox 授权一次") {
-                        Button("打开系统设置") { finderActions.openDiskAccessSettings() }
-                            .buttonStyle(QuietButton())
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(finderActions.fullDiskAccessGranted ? Palette.success : Palette.inactiveDot)
+                            .frame(width: 8, height: 8)
+                        SettingsRowLabel(
+                            title: "完整磁盘访问",
+                            detail: finderActions.fullDiskAccessGranted
+                                ? "已授权 · 可直接操作桌面、文稿等受保护目录"
+                                : "操作桌面、文稿等受保护目录时需单独在系统隐私中授权一次"
+                        )
+                        Spacer(minLength: 12)
+                        if finderActions.fullDiskAccessGranted {
+                            Text("已授权")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Palette.success)
+                        } else {
+                            Button("打开系统设置") { finderActions.openDiskAccessSettings() }
+                                .buttonStyle(QuietButton())
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
                 } else {
                     SettingsRow("操作文件夹", detail: finderActions.selectedFolder?.path ?? "尚未选择文件夹") {
                         HStack(spacing: 8) {

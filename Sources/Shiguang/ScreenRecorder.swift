@@ -122,6 +122,15 @@ struct RecordingDraftStore {
         try FileManager.default.removeItem(at: url)
     }
 
+    func pruneExpired(olderThanDays days: Int = 45, now: Date = Date()) {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: now)
+        let cutoff = calendar.date(byAdding: .day, value: -(max(1, days) - 1), to: startOfToday) ?? startOfToday
+        for draft in loadAll() where draft.createdAt < cutoff {
+            try? removeExported(draft.url)
+        }
+    }
+
     private func format(for url: URL) -> RecordingFormat? {
         guard url.pathExtension == "mp4" else { return nil }
         let name = url.deletingPathExtension().lastPathComponent
@@ -233,6 +242,7 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
     private var segments: [URL] = []
     private var accumulatedSeconds: TimeInterval = 0
     private var source: (screen: NSScreen, selection: CGRect)?
+    private var excludedWindowIDs: Set<CGWindowID> = []
     private var timeout: Task<Void, Never>?
     private var limit: Task<Void, Never>?
     private var joining: Task<Void, Never>?
@@ -241,7 +251,8 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
     var isActive: Bool { stream != nil || paused }
     var elapsedSeconds: TimeInterval { accumulatedSeconds + (startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0) }
 
-    func start(screen: NSScreen, selection: CGRect, format: RecordingFormat) async throws {
+    func start(screen: NSScreen, selection: CGRect, format: RecordingFormat,
+               excludingWindowIDs: Set<CGWindowID> = []) async throws {
         self.format = format
         completed = false
         stopping = false
@@ -250,6 +261,7 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
         accumulatedSeconds = 0
         segments = []
         source = (screen, selection)
+        excludedWindowIDs = excludingWindowIDs
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ShiguangRecording-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         folder = directory
@@ -264,8 +276,14 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
         try Task.checkCancellation()
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { throw CaptureFailure.displayUnavailable }
-        let ownApps = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        let filter: SCContentFilter
+        if excludedWindowIDs.isEmpty {
+            let ownApps = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+            filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        } else {
+            let excluded = content.windows.filter { excludedWindowIDs.contains($0.windowID) }
+            filter = SCContentFilter(display: display, excludingWindows: excluded)
+        }
         guard let region = CaptureRegion(selection: source.selection, displaySize: screen.frame.size,
                                          scale: CGFloat(filter.pointPixelScale)) else { throw CaptureFailure.invalidSelection }
         let size = RecordingExport.videoSize(CGSize(width: region.pixelWidth, height: region.pixelHeight), maximum: format == .gif ? 1280 : 2560)

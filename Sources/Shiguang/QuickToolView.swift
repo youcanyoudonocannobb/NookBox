@@ -2,53 +2,139 @@ import AppKit
 import SwiftUI
 import Translation
 
-enum LauncherActiveMode: Equatable {
+enum LauncherActiveMode: Equatable, Hashable {
+    case variable(VariableNamingStyle)
     case codec(EncodingMode)
     case randomAll
+    case color
+    case timestamp
+    case files
+
+    var id: String {
+        switch self {
+        case .variable(let style): return "mode.var.\(style.rawValue)"
+        case .codec(let mode): return "mode.codec.\(mode.rawValue)"
+        case .randomAll: return "mode.randomAll"
+        case .color: return "mode.color"
+        case .timestamp: return "mode.timestamp"
+        case .files: return "mode.files"
+        }
+    }
 
     var title: String {
         switch self {
+        case .variable(let style): return L(style.title)
         case .codec(let mode): return mode.title
         case .randomAll: return L("随机数据")
+        case .color: return L("颜色转换")
+        case .timestamp: return L("时间戳")
+        case .files: return L("文件搜索")
         }
     }
 
     var badge: String {
         switch self {
+        case .variable(let style): return style.shortcut
         case .codec(.base64): return "b64"
         case .codec(.url): return "url"
-        case .codec(let mode): return mode.rawValue
+        case .codec(.unicode): return "uni"
+        case .codec(.hex): return "hex"
         case .randomAll: return "random"
+        case .color: return "color"
+        case .timestamp: return "ts"
+        case .files: return "file"
         }
     }
 
     var symbol: String {
         switch self {
+        case .variable(let style): return QuickLauncherCommand.variable(style).symbol
         case .codec: return "chevron.left.forwardslash.chevron.right"
         case .randomAll: return "dice"
+        case .color: return "paintpalette"
+        case .timestamp: return "clock"
+        case .files: return "doc.text.magnifyingglass"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .variable:
+            return L("中文先译成英文，同时生成 5 种变量命名并支持 ⌘1~⌘5 复制")
+        case .codec(.base64):
+            return L("输入文本或 Base64，自动编码与解码")
+        case .codec(.url):
+            return L("输入文本或 URL 编码，自动转换")
+        case .codec(.unicode):
+            return L("输入文本或 \\uXXXX，自动转换 Unicode")
+        case .codec(.hex):
+            return L("输入文本或十六进制编码，自动转换")
+        case .randomAll:
+            return L("查看全部 12 种假数据生成器（姓名、身份证、银行卡、时间戳等）")
+        case .color:
+            return L("输入 #HEX、rgb() 或 hsl() 即时互转色值")
+        case .timestamp:
+            return L("输入时间戳或日期（如 2026-12-12 18:00:00）即时互转")
+        case .files:
+            return L("使用本机索引快速检索文件名并打开")
         }
     }
 
     var placeholder: String {
         switch self {
+        case .variable:
+            return L("输入中文或英文词组，回车复制变量名")
         case .codec(.base64):
             return L("输入文本或 Base64，自动编码与解码")
         case .codec(.url):
             return L("输入文本或 URL 编码，自动转换")
-        case .codec:
-            return L("输入要转换的内容")
+        case .codec(.unicode):
+            return L("输入文本或 \\uXXXX，自动转换 Unicode")
+        case .codec(.hex):
+            return L("输入文本或十六进制编码，自动转换")
         case .randomAll:
             return L("筛选数据类型，或按 ⌘R 刷新全部")
+        case .color:
+            return L("输入色值，例如 #0C6EF3 或 rgb(12, 110, 243)")
+        case .timestamp:
+            return L("留空取当前时间，或输入时间戳 / yyyy-MM-dd HH:mm:ss")
+        case .files:
+            return L("输入文件名关键词搜索本机文件…")
+        }
+    }
+
+    var accentColor: Color {
+        switch self {
+        case .variable: return Palette.accent
+        case .codec: return Color(nsColor: NSColor(srgbRed: 0.49, green: 0.32, blue: 0.94, alpha: 1))
+        case .randomAll: return Palette.success
+        case .color: return Color(nsColor: NSColor(srgbRed: 0.94, green: 0.45, blue: 0.14, alpha: 1))
+        case .timestamp: return Color(nsColor: NSColor(srgbRed: 0.08, green: 0.62, blue: 0.68, alpha: 1))
+        case .files: return Color(nsColor: NSColor(srgbRed: 0.25, green: 0.50, blue: 0.88, alpha: 1))
         }
     }
 
     static func fromSpaceTrigger(_ rawToken: String) -> Self? {
-        let lower = rawToken.lowercased()
+        let lower = rawToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return nil }
+        if let style = VariableNamingStyle.fromCommand(lower) {
+            return .variable(style)
+        }
         switch lower {
         case "b64", "base64":
             return .codec(.base64)
-        case "url":
+        case "url", "urlencode":
             return .codec(.url)
+        case "unicode", "uni":
+            return .codec(.unicode)
+        case "hex":
+            return .codec(.hex)
+        case "color", "rgb", "hsl", "ys", "颜色", "色值":
+            return .color
+        case "ts", "time", "timestamp", "sjc", "时间戳":
+            return .timestamp
+        case "file", "find", "wj", "文件", "找文件":
+            return .files
         default:
             if QuickLauncherCommand.isAllRandomKeyword(lower) {
                 return .randomAll
@@ -56,11 +142,39 @@ enum LauncherActiveMode: Equatable {
             return nil
         }
     }
+
+    /// Modes discoverable as direct tag-entry cards during normal search.
+    static func matchingEntryModes(_ rawQuery: String) -> [Self] {
+        let lower = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return [] }
+        let candidates: [(Self, [String])] = [
+            (.codec(.base64), ["b64", "base64"]),
+            (.codec(.url), ["url", "urlencode"]),
+            (.codec(.unicode), ["unicode", "uni"]),
+            (.codec(.hex), ["hex"]),
+            (.color, ["color", "rgb", "hsl", "ys", "颜色", "色值", "颜色转换"]),
+            (.timestamp, ["ts", "time", "timestamp", "sjc", "时间戳"]),
+            (.files, ["file", "find", "wj", "文件", "文件搜索"]),
+            (.randomAll, ["random", "mock", "faker", "sj", "随机", "随机数据", "假数据", "测试数据"])
+        ]
+        var scored: [(Self, Int)] = []
+        for (mode, keywords) in candidates {
+            if keywords.contains(lower) {
+                scored.append((mode, 0))
+            } else if lower.count >= 2, keywords.contains(where: { $0.hasPrefix(lower) }) {
+                scored.append((mode, 1))
+            } else if lower.count >= 2, mode.title.lowercased().contains(lower) {
+                scored.append((mode, 2))
+            }
+        }
+        return scored.sorted { $0.1 < $1.1 }.map(\.0)
+    }
 }
 
 enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     case toolbox
     case regionCapture
+    case ocrCapture
     case captureTranslate
     case scrollCapture
     case recordMP4
@@ -76,6 +190,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return L("工具箱")
         case .regionCapture: return L("区域截图")
+        case .ocrCapture: return L("截图识别文字")
         case .captureTranslate: return L("截图并翻译")
         case .scrollCapture: return L("长截图")
         case .recordMP4: return L("录制 MP4 视频")
@@ -91,6 +206,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return L("JSON、Base64、URL 与编码转换")
         case .regionCapture: return L("框选屏幕区域进行标注、OCR 或原图翻译")
+        case .ocrCapture: return L("框选屏幕区域直接识别提取文字")
         case .captureTranslate: return L("框选屏幕文字并直接翻译")
         case .scrollCapture: return L("滚动页面拼接生成完整长图")
         case .recordMP4: return L("框选区域录制高清 MP4 视频")
@@ -106,6 +222,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return "wrench.and.screwdriver"
         case .regionCapture: return "viewfinder"
+        case .ocrCapture: return "text.viewfinder"
         case .captureTranslate: return "character.bubble"
         case .scrollCapture: return "arrow.up.and.down.viewfinder"
         case .recordMP4: return "record.circle"
@@ -122,7 +239,9 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         case .toolbox:
             return ["json", "工具箱", "编码", "解码", "toolbox", "gjx"]
         case .regionCapture:
-            return ["截图", "区域截图", "screenshot", "capture", "ss", "jt", "ocr", "文字识别"]
+            return ["截图", "区域截图", "screenshot", "capture", "ss", "jt"]
+        case .ocrCapture:
+            return ["截图识别文字", "识别文字", "文字识别", "识字", "ocr", "szt", "wzsb"]
         case .captureTranslate:
             return ["截图翻译", "截图并翻译", "翻译截图", "jtfy"]
         case .scrollCapture:
@@ -182,6 +301,8 @@ struct QuickToolView: View {
     @StoredState private var generatedValues: [RandomDataType: String] = [:]
     @StoredState private var customValues: [UUID: String] = [:]
     @StoredState private var errorMessage: String?
+    @StoredState private var copiedFeedback = false
+    @StoredState private var copiedFeedbackTask: Task<Void, Never>?
     @StoredState private var translatedChinese = ""
     @StoredState private var translatedEnglish = ""
     @StoredState private var requestedChinese = ""
@@ -210,7 +331,7 @@ struct QuickToolView: View {
     private enum Row: Identifiable {
         case command(QuickLauncherCommand)
         case custom(CustomQuickAction)
-        case randomAllEntry
+        case modeEntry(LauncherActiveMode)
         case entry(LauncherEntry)
         case builtin(LauncherBuiltinAction)
         case codec(decoding: Bool)
@@ -222,7 +343,7 @@ struct QuickToolView: View {
             switch self {
             case .command(let command): return command.id
             case .custom(let action): return "custom.\(action.id.uuidString)"
-            case .randomAllEntry: return "command.randomAll"
+            case .modeEntry(let mode): return mode.id
             case .entry(let entry): return entry.id
             case .builtin(let action): return "builtin.\(action.id)"
             case .codec(let decoding): return decoding ? "codec.decode" : "codec.encode"
@@ -235,14 +356,23 @@ struct QuickToolView: View {
 
     private var effectiveCodecRequest: LauncherCodecRequest? {
         if case .codec(let mode) = activeMode {
-            return LauncherCodecRequest(mode == .base64 ? "b64 \(query)" : "url \(query)")
+            let prefix: String
+            switch mode {
+            case .base64: prefix = "b64"
+            case .url: prefix = "url"
+            case .unicode: prefix = "unicode"
+            case .hex: prefix = "hex"
+            }
+            return LauncherCodecRequest("\(prefix) \(query)")
         }
         return LauncherCodecRequest(query)
     }
 
     private var invocation: QuickLauncherInvocation? {
         switch activeMode {
-        case .codec, .randomAll:
+        case .variable(let style):
+            return QuickLauncherInvocation(command: .variable(style), argument: trimmedQuery)
+        case .codec, .randomAll, .color, .timestamp, .files:
             return nil
         case nil:
             return QuickLauncherParser.invocation(from: query)
@@ -268,17 +398,24 @@ struct QuickToolView: View {
         let value = trimmedQuery.lowercased()
         guard !value.isEmpty else { return [] }
         let token = value.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? value
-        return QuickLauncherCommand.all.filter { command in
-            command.title.lowercased().contains(value) ||
-                command.trigger.lowercased().contains(token) ||
-                command.aliases.contains { $0.lowercased().contains(token) }
+        let scored = QuickLauncherCommand.all.compactMap { command -> (QuickLauncherCommand, Int)? in
+            if command.aliases.contains(where: { $0.lowercased() == value }) { return (command, 0) }
+            if command.trigger.lowercased() == token { return (command, 1) }
+            if command.aliases.contains(where: { $0.lowercased().hasPrefix(token) }) { return (command, 2) }
+            if command.title.lowercased().contains(value) { return (command, 3) }
+            if token.count >= 2, command.aliases.contains(where: { $0.lowercased().contains(token) }) { return (command, 4) }
+            return nil
         }
+        return scored.sorted { $0.1 < $1.1 }.map(\.0)
     }
 
     private var rows: [Row] {
-        // 1. Sub-input active pill modes
+        // 1. Sub-input active Tag modes (focused, zero irrelevant app clutter)
         if let activeMode {
             switch activeMode {
+            case .variable(let primary):
+                let others = VariableNamingStyle.allCases.filter { $0 != primary }
+                return ([primary] + others).map { .command(.variable($0)) }
             case .codec:
                 if let request = effectiveCodecRequest {
                     return request.input.isEmpty
@@ -296,6 +433,28 @@ struct QuickToolView: View {
                         cmd.aliases.contains { $0.lowercased().contains(filter) }
                 }
                 return types.map { .command(.random($0)) }
+            case .color:
+                guard !trimmedQuery.isEmpty else { return [] }
+                let normalized = (!trimmedQuery.hasPrefix("#") && !trimmedQuery.contains("(") &&
+                                  (trimmedQuery.count == 3 || trimmedQuery.count == 6 || trimmedQuery.count == 8))
+                    ? "#\(trimmedQuery)" : trimmedQuery
+                if let color = LauncherColorPreview.parse(normalized) {
+                    return color.items.map { .color(color, $0) }
+                }
+                return []
+            case .timestamp:
+                let preview = trimmedQuery.isEmpty
+                    ? LauncherTimestampPreview.current()
+                    : LauncherTimestampPreview.parseFlexible(trimmedQuery)
+                guard let ts = preview else { return [] }
+                return [
+                    .timestamp(title: L("本地时间"), detail: "yyyy-MM-dd HH:mm:ss", value: ts.localDateTime),
+                    .timestamp(title: "ISO 8601 (UTC)", detail: L("标准国际时间"), value: ts.iso8601UTC),
+                    .timestamp(title: L("Unix 时间戳（秒）"), detail: L("10 位时间戳"), value: ts.unixSeconds),
+                    .timestamp(title: L("Unix 时间戳（毫秒）"), detail: L("13 位时间戳"), value: ts.unixMilliseconds)
+                ]
+            case .files:
+                return fileEntries.map(Row.entry)
             }
         }
 
@@ -303,7 +462,7 @@ struct QuickToolView: View {
             return []
         }
 
-        // 2. Direct codec commands (`b64 ...`, `url ...`)
+        // 2. Direct codec commands (`b64 ...`, `url ...`, `unicode ...`, `hex ...`)
         if let request = effectiveCodecRequest {
             return request.input.isEmpty ? [.codec(decoding: false)] : [.codec(decoding: false), .codec(decoding: true)]
         }
@@ -353,15 +512,21 @@ struct QuickToolView: View {
         // 8. Local machine addresses (`ip`) before the random sample generator.
         if LocalNetworkInfo.matchesQuery(trimmedQuery) {
             let addresses = LocalNetworkInfo.addresses()
-            // Fall back to the random generator only when no interface is up.
             return addresses.isEmpty ? [.command(.random(.ipv4))] : addresses.map(Row.localIP)
         }
 
-        // 9. Random command invocation
+        // 9. Exact command invocation (e.g. `xt`, `dt`, `xh`, `ts`, `name`, or glued `xt用户登录`)
         if let invocation {
+            if case .variable(let primary) = invocation.command, !invocation.argument.isEmpty {
+                let others = VariableNamingStyle.allCases.filter { $0 != primary }
+                return ([primary] + others).map { .command(.variable($0)) }
+            }
             var combined: [Row] = [.command(invocation.command)]
+            if case .random(.timestamp) = invocation.command {
+                combined.append(.modeEntry(.timestamp))
+            }
             combined += matchingCustomActions.map(Row.custom)
-            combined += index.matchingApplications(trimmedQuery, limit: 3).map(Row.entry)
+            combined += index.matchingApplications(trimmedQuery, limit: 3, allowFuzzy: false).map(Row.entry)
             return combined
         }
 
@@ -372,12 +537,11 @@ struct QuickToolView: View {
 
         var result: [Row] = []
         result += matchingCustomActions.map(Row.custom)
+        let entryModes = LauncherActiveMode.matchingEntryModes(trimmedQuery)
+        result += entryModes.prefix(2).map(Row.modeEntry)
         result += index.matchingApplications(trimmedQuery, limit: maximumEntries).map(Row.entry)
         let builtins = LauncherBuiltinAction.matching(trimmedQuery)
         result += builtins.prefix(2).map(Row.builtin)
-        if "random".hasPrefix(lower) || "随机数据".contains(lower) || "假数据".contains(lower) {
-            result.append(.randomAllEntry)
-        }
         result += fileEntries.map(Row.entry)
         result += matchingCommands.prefix(maximumCommandResults).map(Row.command)
         return result
@@ -397,9 +561,16 @@ struct QuickToolView: View {
         }
     }
 
-    /// The argument typed after a variable command (`xt 用户登录`).
+    /// The argument typed after a variable command (`xt 用户登录` or inside Tag mode).
     private func argument(for command: QuickLauncherCommand) -> String {
-        guard let invocation, invocation.command == command else { return "" }
+        if case .variable = activeMode, case .variable = command {
+            return trimmedQuery
+        }
+        guard let invocation else { return "" }
+        if case .variable = invocation.command, case .variable = command {
+            return invocation.argument
+        }
+        guard invocation.command == command else { return "" }
         return invocation.argument
     }
 
@@ -453,7 +624,13 @@ struct QuickToolView: View {
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
-        .onExitCommand { onClose(true) }
+        .onExitCommand {
+            if activeMode != nil {
+                exitMode()
+            } else {
+                onClose(true)
+            }
+        }
         .background {
             QuickTranslationBridge(
                 request: requestedChinese,
@@ -568,6 +745,16 @@ struct QuickToolView: View {
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
+        // Esc exits an active Tag mode first; pressing Esc again closes the launcher.
+        if event.keyCode == 53, flags.isEmpty {
+            if activeMode != nil {
+                exitMode()
+            } else {
+                onClose(true)
+            }
+            return true
+        }
+
         // Backspace on empty sub-input exits the uTools-style command pill cleanly.
         if event.keyCode == 51, flags.isEmpty, query.isEmpty, activeMode != nil {
             exitMode()
@@ -627,14 +814,20 @@ struct QuickToolView: View {
     private func tryEnterSubInputFromSelection() -> Bool {
         guard let selectedRow else { return false }
         switch selectedRow {
+        case .command(.variable(let style)):
+            if activeMode == nil, argument(for: .variable(style)).isEmpty {
+                enterMode(.variable(style))
+                return true
+            }
+            return false
         case .codec:
             if activeMode == nil, let request = effectiveCodecRequest, request.input.isEmpty {
                 enterMode(.codec(request.mode))
                 return true
             }
             return false
-        case .randomAllEntry:
-            enterMode(.randomAll)
+        case .modeEntry(let mode):
+            enterMode(mode)
             return true
         default:
             return false
@@ -718,6 +911,19 @@ struct QuickToolView: View {
                 .help(L("重新生成随机数据 (⌘R)"))
             }
 
+            if copiedFeedback {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("已复制")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(Palette.success)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Palette.emeraldSoft, in: Capsule())
+            }
+
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -730,6 +936,13 @@ struct QuickToolView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("清除输入")
             }
+
+            PanelPinToggleButton(
+                isPinned: $model.quickToolPinned,
+                height: 28,
+                cornerRadius: 7,
+                showsLabel: false
+            )
         }
         .padding(.horizontal, 10)
         .frame(height: 54)
@@ -737,12 +950,13 @@ struct QuickToolView: View {
     }
 
     private func activeModePill(_ mode: LauncherActiveMode) -> some View {
-        HStack(spacing: 6) {
+        let tint = mode.accentColor
+        return HStack(spacing: 6) {
             Image(systemName: mode.symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: 21, height: 21)
+                .background(tint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
 
             Text(mode.title)
                 .font(.system(size: 12, weight: .semibold))
@@ -751,19 +965,20 @@ struct QuickToolView: View {
 
             Text(mode.badge)
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(tint)
                 .padding(.horizontal, 5)
                 .frame(height: 17)
-                .background(Palette.panel.opacity(0.9), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .background(Palette.panel.opacity(0.95), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
 
             Button {
                 exitMode()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Palette.muted)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Palette.secondaryInk)
                     .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+                    .background(Palette.ink.opacity(0.06), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L("退出当前指令"))
@@ -771,10 +986,10 @@ struct QuickToolView: View {
         .padding(.leading, 5)
         .padding(.trailing, 6)
         .frame(height: 32)
-        .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(Palette.accent.opacity(0.35), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                .stroke(tint.opacity(0.42), lineWidth: 1)
         }
         .fixedSize()
     }
@@ -847,13 +1062,13 @@ struct QuickToolView: View {
                 trailingText: nil,
                 actionLabel: L("复制")
             )
-        case .randomAllEntry:
+        case .modeEntry(let mode):
             actionCardRow(
                 index: rowIndex,
-                symbol: "dice",
-                title: L("随机测试数据"),
-                badge: "random",
-                detail: L("查看全部 12 种假数据生成器（姓名、身份证、银行卡、时间戳等）"),
+                symbol: mode.symbol,
+                title: mode.title,
+                badge: mode.badge,
+                detail: mode.detail,
                 trailingText: nil,
                 actionLabel: L("进入")
             )
@@ -872,14 +1087,21 @@ struct QuickToolView: View {
         case .codec(let decoding):
             if let request = effectiveCodecRequest {
                 if request.input.isEmpty {
+                    let codecMode = LauncherActiveMode.codec(request.mode)
+                    let example: String = switch request.mode {
+                    case .base64: "b64 5L2g5aW9 → 你好"
+                    case .url: "url Hello%20World → Hello World"
+                    case .unicode: "uni \\u4f60\\u597d → 你好"
+                    case .hex: "hex 68656c6c6f → hello"
+                    }
                     actionCardRow(
                         index: rowIndex,
                         symbol: "chevron.left.forwardslash.chevron.right",
                         title: request.mode.title,
-                        badge: request.mode == .base64 ? "b64" : "url",
-                        detail: request.mode == .base64 ? "b64 5L2g5aW9 → 你好" : "url Hello%20World → Hello World",
+                        badge: codecMode.badge,
+                        detail: example,
                         trailingText: nil,
-                        actionLabel: L("输入")
+                        actionLabel: L("进入")
                     )
                 } else {
                     let result = codecResult(for: request, decoding: decoding)
@@ -1259,20 +1481,22 @@ struct QuickToolView: View {
                 onClose(false)
             }
         case .command(let command):
-            // A bare variable command (`xt`) waits for its argument instead of copying.
-            if case .variable = command, argument(for: command).isEmpty {
-                query = "\(command.trigger) "
-                inputFocused = true
+            // A bare variable command (`xt`, `dt`, `xh`...) enters Tag mode instead of copying.
+            if case .variable(let style) = command, argument(for: command).isEmpty {
+                if activeMode == nil {
+                    enterMode(.variable(style))
+                } else {
+                    inputFocused = true
+                }
                 return
             }
             copyCommand(command)
         case .custom(let action):
             let value = output(for: action)
             guard !value.isEmpty else { return }
-            if let error = onInsert(value) { errorMessage = error }
-            else { onClose(true) }
-        case .randomAllEntry:
-            enterMode(.randomAll)
+            finishInsert(value)
+        case .modeEntry(let mode):
+            enterMode(mode)
         case .builtin(let action):
             runBuiltin(action)
         case .codec(let decoding):
@@ -1280,18 +1504,14 @@ struct QuickToolView: View {
             if request.input.isEmpty {
                 enterMode(.codec(request.mode))
             } else if case .success(let value)? = codecResult(for: request, decoding: decoding) {
-                if let error = onInsert(value) { errorMessage = error }
-                else { onClose(true) }
+                finishInsert(value)
             }
         case .color(_, let item):
-            if let error = onInsert(item.value) { errorMessage = error }
-            else { onClose(true) }
+            finishInsert(item.value)
         case .timestamp(_, _, let value):
-            if let error = onInsert(value) { errorMessage = error }
-            else { onClose(true) }
+            finishInsert(value)
         case .localIP(let item):
-            if let error = onInsert(item.address) { errorMessage = error }
-            else { onClose(true) }
+            finishInsert(item.address)
         }
     }
 
@@ -1317,6 +1537,12 @@ struct QuickToolView: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(70))
                 model.capture(translate: false)
+            }
+        case .ocrCapture:
+            onClose(true)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(70))
+                model.captureForOCR()
             }
         case .captureTranslate:
             onClose(true)
@@ -1348,12 +1574,26 @@ struct QuickToolView: View {
     private func copyCommand(_ command: QuickLauncherCommand) {
         let value = output(for: command)
         guard !value.isEmpty else { return }
+        finishInsert(value)
+    }
+
+    private func finishInsert(_ value: String) {
         if let error = onInsert(value) {
             errorMessage = error
             return
         }
         errorMessage = nil
-        onClose(true)
+        if model.quickToolPinned {
+            copiedFeedbackTask?.cancel()
+            copiedFeedback = true
+            copiedFeedbackTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard !Task.isCancelled else { return }
+                copiedFeedback = false
+            }
+        } else {
+            onClose(true)
+        }
     }
 
     private func moveSelection(_ delta: Int) {
@@ -1368,26 +1608,30 @@ struct QuickToolView: View {
         fileSearchTask?.cancel()
         let value = trimmedQuery
         let lower = value.lowercased()
+        let isFileMode = activeMode == .files
+        let searchLimit = isFileMode ? 8 : 4
         // Keep the previous file results until the debounced search returns so
         // the panel does not collapse and re-expand on every keystroke.
-        guard activeMode == nil,
+        guard (activeMode == nil || isFileMode),
               value.count >= 2,
-              effectiveCodecRequest == nil,
-              LauncherColorPreview.parse(value) == nil,
-              LauncherTimestampPreview.parse(value) == nil,
-              !LocalNetworkInfo.matchesQuery(value),
-              !QuickLauncherCommand.isAllRandomKeyword(value),
-              invocation == nil,
-              !value.hasPrefix("/"), lower != "json", lower != "工具箱" else {
+              isFileMode || (
+                effectiveCodecRequest == nil &&
+                LauncherColorPreview.parse(value) == nil &&
+                LauncherTimestampPreview.parse(value) == nil &&
+                !LocalNetworkInfo.matchesQuery(value) &&
+                !QuickLauncherCommand.isAllRandomKeyword(value) &&
+                invocation == nil &&
+                !value.hasPrefix("/") && lower != "json" && lower != "工具箱"
+              ) else {
             fileEntries = []
             return
         }
         fileSearchTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(180))
+            try? await Task.sleep(for: .milliseconds(isFileMode ? 120 : 180))
             guard !Task.isCancelled else { return }
-            let found = await LauncherIndex.searchFiles(value, limit: 4)
+            let found = await LauncherIndex.searchFiles(value, limit: searchLimit)
             guard !Task.isCancelled, trimmedQuery == value else { return }
-            fileEntries = found.filter { entry in
+            fileEntries = isFileMode ? found : found.filter { entry in
                 !index.applications.contains(where: { $0.url.path == entry.url.path })
             }
         }

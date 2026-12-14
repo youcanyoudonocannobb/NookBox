@@ -83,7 +83,12 @@ final class SelectionCaptureController: NSObject {
             window.makeFirstResponder(view)
             windows.append(window)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        // Keep the frontmost external app active so background NookBox windows
+        // (such as an unclosed Settings window) never jump over it while still
+        // staying capturable wherever they are visible on screen.
+        if targetApplication == nil {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         windows.first?.makeKey()
         let keyID = EventHotKeyID(signature: OSType(0x53484747), id: 7)
         RegisterEventHotKey(53, 0, keyID, GetApplicationEventTarget(), 0, &escapeHotKey)
@@ -278,16 +283,25 @@ final class SelectionCaptureController: NSObject {
             [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
         ) as? [[String: Any]] else { return }
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
-        let ignored = Set(["Dock", "Window Server", "WindowManager", "Control Center", "Notification Center"])
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let excluded = Set(self.windows.map { CGWindowID($0.windowNumber) })
         windowCandidates = windows.compactMap { item in
-            guard let layer = item[kCGWindowLayer as String] as? Int, (0...3).contains(layer),
+            guard let layer = item[kCGWindowLayer as String] as? Int,
                   let pid = item[kCGWindowOwnerPID as String] as? Int32,
-                  pid != ProcessInfo.processInfo.processIdentifier,
                   let owner = item[kCGWindowOwnerName as String] as? String,
-                  !ignored.contains(owner),
+                  let number = item[kCGWindowNumber as String] as? UInt32,
                   let bounds = item[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
-                  rect.width > 60, rect.height > 40 else { return nil }
+                  CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                      layer: layer,
+                      alpha: item[kCGWindowAlpha as String] as? Double ?? 1,
+                      ownerPID: pid,
+                      ownPID: ownPID,
+                      ownerName: owner,
+                      windowNumber: number,
+                      excludedWindowIDs: excluded,
+                      bounds: rect
+                  ) else { return nil }
             return CGRect(
                 x: rect.minX, y: primaryTop - rect.maxY,
                 width: rect.width, height: rect.height
@@ -331,13 +345,26 @@ final class SelectionView: NSView {
     // whenever the underlying app still owns key focus, which feels like a freeze.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self
+        ))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.crosshair.set()
     }
 
     override func mouseMoved(with event: NSEvent) {
+        NSCursor.crosshair.set()
         controller?.hover(at: convert(event.locationInWindow, from: nil), screenFrame: screenFrame)
     }
 

@@ -15,7 +15,7 @@ struct ClipboardPanelView: View {
             content
         }
         .padding(16)
-        .frame(minWidth: 520, minHeight: 460)
+        .frame(minWidth: 420, minHeight: 400)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
@@ -63,6 +63,13 @@ struct ClipboardPanelView: View {
                 .stroke(searchFocused ? Palette.accent.opacity(0.75) : Palette.line,
                         lineWidth: searchFocused ? 1.25 : 1))
 
+            PanelPinToggleButton(
+                isPinned: $model.clipboardPinned,
+                height: 36,
+                cornerRadius: 8.5,
+                showsLabel: false
+            )
+
             Menu {
                 Toggle("记录系统剪贴板", isOn: $history.monitorsSystem)
                 Divider()
@@ -85,12 +92,14 @@ struct ClipboardPanelView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 5) {
-            filterButton("全部", kind: nil, symbol: "square.grid.2x2")
-            ForEach([ClipboardEntry.Kind.text, .image, .gif, .video, .files], id: \.self) { kind in
-                filterButton(kind.title, kind: kind, symbol: kind.symbol)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                filterButton("全部", kind: nil, symbol: "square.grid.2x2")
+                ForEach([ClipboardEntry.Kind.text, .image, .gif, .video, .files], id: \.self) { kind in
+                    filterButton(kind.title, kind: kind, symbol: kind.symbol)
+                }
             }
-            Spacer(minLength: 0)
+            .padding(.vertical, 1)
         }
     }
 

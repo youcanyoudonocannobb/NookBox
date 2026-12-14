@@ -185,8 +185,8 @@ enum ClipboardSection: String, CaseIterable, Identifiable {
 
 @MainActor
 final class ClipboardHistory: ObservableObject {
-    static let retentionOptions = [1, 3, 7, 15, 30]
-    static let defaultRetentionDays = 30
+    static let retentionOptions = [1, 3, 7, 15, 30, 45]
+    static let defaultRetentionDays = 45
 
     @Published private(set) var entries: [ClipboardEntry] = []
     @Published private(set) var message = "复制的内容会显示在这里。"
@@ -256,11 +256,14 @@ final class ClipboardHistory: ObservableObject {
         self.pasteboard = pasteboard
         self.preferences = preferences
         self.limit = limit.map { max(1, $0) }
-        let retentionMigrationKey = "clipboard.retentionDays.default30.v1"
+        let retentionMigrationKey = "clipboard.retentionDays.default45.v1"
         let storedRetention = preferences.integer(forKey: "clipboard.retentionDays")
         if !preferences.bool(forKey: retentionMigrationKey) {
-            retentionDays = Self.defaultRetentionDays
-            preferences.set(Self.defaultRetentionDays, forKey: "clipboard.retentionDays")
+            // Preserve explicit shorter choices; move fresh installs and the old 30-day default to 45 days.
+            let migrated = (storedRetention > 0 && storedRetention < 30 && Self.retentionOptions.contains(storedRetention))
+                ? storedRetention : Self.defaultRetentionDays
+            retentionDays = migrated
+            preferences.set(migrated, forKey: "clipboard.retentionDays")
             preferences.set(true, forKey: retentionMigrationKey)
         } else if Self.retentionOptions.contains(storedRetention) {
             retentionDays = storedRetention

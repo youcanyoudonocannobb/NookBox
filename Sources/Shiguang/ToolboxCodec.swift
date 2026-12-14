@@ -465,7 +465,9 @@ struct LauncherCodecRequest: Equatable {
         let word = text.prefix(while: { !$0.isWhitespace })
         switch word.lowercased() {
         case "base64", "b64": mode = .base64
-        case "url": mode = .url
+        case "url", "urlencode": mode = .url
+        case "unicode", "uni": mode = .unicode
+        case "hex": mode = .hex
         default: return nil
         }
         // Only the first space separates the command. Later spaces belong to the input.
@@ -708,6 +710,39 @@ struct LauncherTimestampPreview: Equatable {
             msInt = number
         }
         let date = Date(timeIntervalSince1970: seconds)
+        return from(date: date, secInt: secInt, msInt: msInt, timeZone: timeZone)
+    }
+
+    /// Parses either a Unix timestamp (10/13 digits) or common local date/time strings (`yyyy-MM-dd`, `yyyy-MM-dd HH:mm:ss`).
+    static func parseFlexible(_ raw: String, timeZone: TimeZone = .current) -> Self? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let direct = parse(trimmed, timeZone: timeZone) { return direct }
+        let formats = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd"]
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        for format in formats {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: trimmed) {
+                return from(date: date, timeZone: timeZone)
+            }
+        }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: trimmed) {
+            return from(date: date, timeZone: timeZone)
+        }
+        return nil
+    }
+
+    static func current(now: Date = Date(), timeZone: TimeZone = .current) -> Self {
+        from(date: now, timeZone: timeZone)
+    }
+
+    private static func from(date: Date, secInt: Int64? = nil, msInt: Int64? = nil,
+                             timeZone: TimeZone = .current) -> Self {
+        let seconds = secInt ?? Int64(date.timeIntervalSince1970)
+        let millis = msInt ?? Int64((date.timeIntervalSince1970 * 1000.0).rounded())
         let localFormatter = DateFormatter()
         localFormatter.locale = Locale(identifier: "en_US_POSIX")
         localFormatter.timeZone = timeZone
@@ -720,8 +755,8 @@ struct LauncherTimestampPreview: Equatable {
         return Self(
             localDateTime: localFormatter.string(from: date),
             iso8601UTC: isoFormatter.string(from: date),
-            unixSeconds: String(secInt),
-            unixMilliseconds: String(msInt)
+            unixSeconds: String(seconds),
+            unixMilliseconds: String(millis)
         )
     }
 }

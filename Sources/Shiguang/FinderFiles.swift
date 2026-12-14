@@ -142,7 +142,7 @@ enum FinderFiles {
             guard try FinderItemIdentity(descriptor: descriptor) == destination.identity else {
                 throw FinderFileError.unavailableFolder
             }
-            let contents = format.initialContents
+            let contents = try initialContents(for: format)
             if contents.isEmpty {
                 close(try createExclusiveFile(in: descriptor, name: name))
             } else {
@@ -156,6 +156,115 @@ enum FinderFiles {
                 try renameExclusive(temporaryName, in: descriptor, to: name, in: descriptor)
             }
             return folder.appendingPathComponent(name, isDirectory: false)
+        }
+    }
+
+    private static func initialContents(for format: FinderFileFormat) throws -> Data {
+        switch format {
+        case .docx:
+            return try makeOOXMLArchive(entries: [
+                ("[Content_Types].xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"),
+                ("_rels/.rels",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"),
+                ("word/document.xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p/></w:body></w:document>")
+            ])
+        case .xlsx:
+            return try makeOOXMLArchive(entries: [
+                ("[Content_Types].xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>"),
+                ("_rels/.rels",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"),
+                ("xl/workbook.xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"),
+                ("xl/_rels/workbook.xml.rels",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>"),
+                ("xl/worksheets/sheet1.xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>")
+            ])
+        case .pptx:
+            return try makeOOXMLArchive(entries: [
+                ("[Content_Types].xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/><Override PartName=\"/ppt/slides/slide1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/></Types>"),
+                ("_rels/.rels",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>"),
+                ("ppt/presentation.xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p:presentation xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst><p:sldSz cx=\"9144000\" cy=\"6858000\" type=\"screen4x3\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>"),
+                ("ppt/_rels/presentation.xml.rels",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/></Relationships>"),
+                ("ppt/slides/slide1.xml",
+                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sld>")
+            ])
+        default:
+            return format.initialContents
+        }
+    }
+
+    private static func makeOOXMLArchive(entries: [(String, String)]) throws -> Data {
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appendingPathComponent("pawshot-ooxml-\(UUID().uuidString)", isDirectory: true)
+        let contentDir = staging.appendingPathComponent("content", isDirectory: true)
+        let outputURL = staging.appendingPathComponent("template.zip")
+        try fm.createDirectory(at: contentDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+
+        var relativePaths: [String] = []
+        for (path, xml) in entries {
+            let fileURL = contentDir.appendingPathComponent(path)
+            try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(xml.utf8).write(to: fileURL)
+            relativePaths.append(path)
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        process.arguments = ["-c", "--format", "zip", "-f", outputURL.path, "-C", contentDir.path] + relativePaths
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw FinderFileError.io(EIO)
+        }
+        return try Data(contentsOf: outputURL)
+    }
+
+    /// Permanently deletes verified items without moving them to Trash.
+    static func permanentlyDelete(items: [FinderSelectedItem], in grant: FinderFolderGrant) throws {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().standardizedFileURL.path
+        let protectedPaths: Set<String> = [
+            "/", "/System", "/Applications", "/Library", "/Users", "/Volumes", "/private", home
+        ]
+        var completed: [URL] = []
+        for item in items {
+            do {
+                guard let parent = item.path.parent, let name = item.path.name else {
+                    throw FinderFileError.permissionDenied
+                }
+                let resolvedPath = item.url.resolvingSymlinksInPath().standardizedFileURL.path
+                if protectedPaths.contains(resolvedPath) {
+                    throw FinderFileError.permissionDenied
+                }
+                try withDirectory(at: parent, in: grant) { descriptor, folder in
+                    let current = try itemDetails(name, in: descriptor)
+                    guard FinderItemIdentity(current) == item.identity else {
+                        throw FinderFileError.changedSelection
+                    }
+                    let isDir = (current.st_mode & S_IFMT) == S_IFDIR
+                    if isDir {
+                        let targetURL = folder.appendingPathComponent(name, isDirectory: true)
+                        try FileManager.default.removeItem(at: targetURL)
+                    } else {
+                        guard unlinkat(descriptor, name, 0) == 0 else {
+                            throw FinderFileError(errno: errno)
+                        }
+                    }
+                }
+                completed.append(item.url)
+            } catch {
+                guard !completed.isEmpty else { throw error }
+                throw FinderTransferFailure(completed: completed, item: item.url.lastPathComponent, reason: error)
+            }
         }
     }
 

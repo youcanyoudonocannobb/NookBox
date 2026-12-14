@@ -45,7 +45,7 @@ struct TextWorkspaceView: View {
             actionBar
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: isRecognition ? 480 : 680, minHeight: isRecognition ? 330 : 400)
+        .frame(minWidth: isRecognition ? 480 : 620, minHeight: isRecognition ? 330 : 400)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
@@ -54,17 +54,31 @@ struct TextWorkspaceView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        ViewThatFits(in: .horizontal) {
+            headerRow(showsButtonLabels: true)
+            headerRow(showsButtonLabels: false)
+        }
+        .padding(.trailing, 18)
+        .frame(height: 50)
+        .background(Palette.barBg)
+        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
+    }
+
+    private func headerRow(showsButtonLabels: Bool) -> some View {
+        HStack(spacing: showsButtonLabels ? 10 : 7) {
             Text(isRecognition ? "文字识别" : "翻译")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.leading, 86)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: showsButtonLabels ? 12 : 8)
 
             if isRecognition {
                 Label("本机识别", systemImage: "lock.shield")
                     .font(.system(size: 11)).foregroundStyle(Palette.muted)
+                    .lineLimit(1)
             } else {
                 MSnipSegmentedControl(
                     options: providerOptions,
@@ -87,41 +101,63 @@ struct TextWorkspaceView: View {
                 .accessibilityLabel("翻译设置…")
             }
 
-            MSnipThemeToggleButton(model: model)
+            PanelPinToggleButton(
+                isPinned: $model.editorPinned,
+                height: 30,
+                cornerRadius: 7.5,
+                showsLabel: showsButtonLabels
+            )
+
+            MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
-        .padding(.trailing, 18)
-        .frame(height: 50)
-        .background(Palette.barBg)
-        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
     }
 
     private var languageHeaderBar: some View {
+        ViewThatFits(in: .horizontal) {
+            languageHeaderRow(compact: false)
+            languageHeaderRow(compact: true)
+        }
+        .frame(height: 42)
+        .background(Palette.barBg)
+    }
+
+    private func languageHeaderRow(compact: Bool) -> some View {
         HStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 6 : 8) {
                 Text("原文")
                     .font(.system(size: 12, weight: .semibold))
+                    .fixedSize()
                 languageControl(
                     accessibilityTitle: "原文语言",
                     selection: Binding(get: { model.sourceLanguage }, set: { model.languageEdited(source: $0) }),
                     choices: LanguageChoice.sources
                 )
                 .disabled(model.isBusy)
-                Text("\(model.sourceText.count) \(L("字符"))")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(Palette.muted)
+                if !compact {
+                    Text("\(model.sourceText.count) \(L("字符"))")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize()
+                }
                 Spacer(minLength: 4)
                 Button {
                     model.mergeSourceLineBreaks()
                 } label: {
-                    Label("合并断行", systemImage: "text.alignleft")
-                        .font(.system(size: 11, weight: .medium))
+                    if compact {
+                        Image(systemName: "text.alignleft")
+                            .font(.system(size: 11, weight: .medium))
+                    } else {
+                        Label("合并断行", systemImage: "text.alignleft")
+                            .font(.system(size: 11, weight: .medium))
+                    }
                 }
                 .buttonStyle(TextPanelButtonStyle())
                 .disabled(model.sourceText.isEmpty || model.isBusy)
+                .help(L("合并断行"))
                 copyButton("复制原文", text: model.sourceText)
             }
-            .padding(.leading, 16)
-            .padding(.trailing, 10)
+            .padding(.leading, compact ? 12 : 16)
+            .padding(.trailing, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
@@ -139,9 +175,10 @@ struct TextWorkspaceView: View {
             .help(L("交换语言"))
             .accessibilityLabel("交换语言")
 
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 6 : 8) {
                 Text("译文")
                     .font(.system(size: 12, weight: .semibold))
+                    .fixedSize()
                 languageControl(
                     accessibilityTitle: "目标语言",
                     selection: Binding(get: { model.targetLanguage }, set: { model.languageEdited(target: $0) }),
@@ -151,12 +188,11 @@ struct TextWorkspaceView: View {
                 Spacer(minLength: 4)
                 copyButton("复制译文", text: model.translatedText)
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 16)
+            .padding(.leading, compact ? 10 : 14)
+            .padding(.trailing, compact ? 12 : 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 42)
-        .background(Palette.barBg)
     }
 
     private func languageControl(accessibilityTitle: String, selection: Binding<String>,
@@ -205,7 +241,7 @@ struct TextWorkspaceView: View {
                     .padding(.horizontal, 12).padding(.vertical, 9)
             }
         }
-        .frame(minWidth: 260, maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+        .frame(minWidth: 220, maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
     }
 
     private var resultPanel: some View {
@@ -227,7 +263,7 @@ struct TextWorkspaceView: View {
                 }
             }
         }
-        .frame(minWidth: 260, maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+        .frame(minWidth: 220, maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
         .background(Palette.sage)
     }
 
@@ -247,7 +283,7 @@ struct TextWorkspaceView: View {
             }
             if !isRecognition {
                 Button {
-                    model.copyText(model.translatedText, closeAfterCopy: true)
+                    model.copyText(model.translatedText, closeAfterCopy: !model.editorPinned)
                 } label: {
                     Label("复制译文", systemImage: "doc.on.doc")
                 }

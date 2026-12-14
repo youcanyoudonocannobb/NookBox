@@ -44,6 +44,7 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
         .flatMap { try? PropertyListDecoder().decode(FinderFolderGrant.self, from: $0) }
     @Published private var allFoldersID = UserDefaults.standard.string(forKey: allFoldersKey).flatMap(UUID.init(uuidString:))
     @Published private(set) var extensionEnabled = false
+    @Published private(set) var fullDiskAccessGranted = false
     @Published private(set) var settingsError: String?
     @Published var menuDepth = FinderMenuDepth(rawValue: UserDefaults.standard.integer(forKey: menuDepthKey)) ?? .two {
         didSet {
@@ -89,6 +90,20 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
     func refreshExtensionStatus() {
         let enabled = FIFinderSyncController.isExtensionEnabled
         if extensionEnabled != enabled { extensionEnabled = enabled }
+        let diskAccess = Self.probeFullDiskAccess()
+        if fullDiskAccessGranted != diskAccess { fullDiskAccessGranted = diskAccess }
+    }
+
+    /// Passive read-only probe for macOS Full Disk Access without triggering any TCC prompt.
+    private static func probeFullDiskAccess() -> Bool {
+        let tccPath = (NSHomeDirectory() as NSString)
+            .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
+        let fd = Darwin.open(tccPath, O_RDONLY)
+        if fd >= 0 {
+            Darwin.close(fd)
+            return true
+        }
+        return false
     }
 
     func manageExtension() {
@@ -243,6 +258,9 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                     let items = try paths.map { try FinderFiles.item(at: $0, in: grant) }
                     return try FinderFiles.archive(operation, items: items, in: grant)
                 }
+            case .permanentDelete:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                presentPermanentDelete(items: items, in: grant)
             case .openFavorite(let id):
                 guard let folder = favorites.first(where: { $0.id == id })?.directory,
                       try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
@@ -274,6 +292,7 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
         )
         panel.title = L(format.windowTitle)
         panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: FinderNameView(
             directory: destination.url,
@@ -329,6 +348,37 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                 let target = try FinderFiles.grant(for: destination, localVolumeOnly: !source.scope.coversAllFolders)
                 return try FinderFiles.transfer(operation, items: items, from: source, to: target)
             }
+        }
+    }
+
+    private func presentPermanentDelete(items: [FinderSelectedItem], in grant: FinderFolderGrant) {
+        guard pendingFileOperation == nil, !items.isEmpty else {
+            presentError(L("请等当前的文件操作完成。"))
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        if items.count == 1 {
+            alert.messageText = String(format: L("彻底删除「%@」？"), items[0].url.lastPathComponent)
+            alert.informativeText = L("此操作将直接从磁盘永久删除，不会移入废纸篓，且无法撤销。")
+        } else {
+            alert.messageText = String(format: L("彻底删除所选的 %ld 个项目？"), items.count)
+            let preview = items.prefix(5).map { "• \($0.url.lastPathComponent)" }.joined(separator: "\n")
+            let suffix = items.count > 5 ? "\n…" : ""
+            alert.informativeText = "\(L("此操作将直接从磁盘永久删除，不会移入废纸篓，且无法撤销。"))\n\n\(preview)\(suffix)"
+        }
+        alert.addButton(withTitle: L("取消"))
+        let deleteButton = alert.addButton(withTitle: L("彻底删除"))
+        deleteButton.hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        guard activeScope?.id == grant.scope.id, FIFinderSyncController.isExtensionEnabled else {
+            presentError(FinderFileError.unavailableFolder.localizedDescription)
+            return
+        }
+        performFileOperation {
+            try FinderFiles.permanentlyDelete(items: items, in: grant)
+            return []
         }
     }
 

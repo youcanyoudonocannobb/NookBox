@@ -729,47 +729,23 @@ struct AnnotationToolbar: View {
     }
 
     private func cancelButton(_ title: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
+        toolbarButton(title, perform: perform) {
             Image(systemName: "xmark")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(Palette.secondaryInk)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(Palette.ink)
                 .frame(width: 28, height: 28)
                 .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
-        .buttonStyle(ToolbarActionStyle())
-        .help(L(title))
-        .accessibilityLabel(L(title))
     }
 
     private func copyConfirmButton(perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
-                Text("复制")
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 11)
-            .frame(height: 28)
-            .background(
-                LinearGradient(
-                    colors: [Palette.accentTop, Palette.accentDeep],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        toolbarButton("复制到剪贴板", perform: perform) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 28, height: 28)
+                .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 2)
-        .help(L("复制到剪贴板并完成"))
-        .accessibilityLabel(L("复制到剪贴板并完成"))
     }
 }
 

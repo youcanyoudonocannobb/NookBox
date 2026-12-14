@@ -1,16 +1,78 @@
 import Foundation
 
 enum FinderFileFormat: String, CaseIterable, Sendable {
+    // Text & documents
     case text = "txt"
     case markdown = "md"
-    case json, csv
+    case rtf = "rtf"
+    // Office documents
+    case docx = "docx"
+    case xlsx = "xlsx"
+    case pptx = "pptx"
+    // Data & config
+    case json = "json"
+    case yaml = "yaml"
+    case xml = "xml"
+    case csv = "csv"
+    case sql = "sql"
+    // Web & scripts
+    case html = "html"
+    case css = "css"
+    case js = "js"
+    case ts = "ts"
+    case py = "py"
+    case sh = "sh"
+
+    var group: Int {
+        switch self {
+        case .text, .markdown, .rtf: return 0
+        case .docx, .xlsx, .pptx: return 1
+        case .json, .yaml, .xml, .csv, .sql: return 2
+        case .html, .css, .js, .ts, .py, .sh: return 3
+        }
+    }
+
+    var iconKey: String {
+        switch self {
+        case .text: return "doc.text"
+        case .markdown: return "doc.richtext"
+        case .rtf: return "text.document"
+        case .docx: return "file.docx"
+        case .xlsx: return "file.xlsx"
+        case .pptx: return "file.pptx"
+        case .json: return "curlybraces"
+        case .yaml: return "file.yaml"
+        case .xml: return "file.xml"
+        case .csv: return "tablecells"
+        case .sql: return "file.sql"
+        case .html: return "file.html"
+        case .css: return "file.css"
+        case .js: return "file.js"
+        case .ts: return "file.ts"
+        case .py: return "file.py"
+        case .sh: return "file.sh"
+        }
+    }
 
     var menuTitle: String {
         switch self {
         case .text: return "纯文本 (.txt)"
         case .markdown: return "Markdown (.md)"
+        case .rtf: return "富文本 (.rtf)"
+        case .docx: return "Word 文档 (.docx)"
+        case .xlsx: return "Excel 表格 (.xlsx)"
+        case .pptx: return "PPT 演示文稿 (.pptx)"
         case .json: return "JSON (.json)"
+        case .yaml: return "YAML (.yaml)"
+        case .xml: return "XML (.xml)"
         case .csv: return "CSV (.csv)"
+        case .sql: return "SQL (.sql)"
+        case .html: return "HTML (.html)"
+        case .css: return "CSS (.css)"
+        case .js: return "JavaScript (.js)"
+        case .ts: return "TypeScript (.ts)"
+        case .py: return "Python (.py)"
+        case .sh: return "Shell 脚本 (.sh)"
         }
     }
 
@@ -18,12 +80,42 @@ enum FinderFileFormat: String, CaseIterable, Sendable {
         switch self {
         case .text: return "新建纯文本"
         case .markdown: return "新建 Markdown"
+        case .rtf: return "新建富文本"
+        case .docx: return "新建 Word 文档"
+        case .xlsx: return "新建 Excel 表格"
+        case .pptx: return "新建 PPT 演示文稿"
         case .json: return "新建 JSON"
+        case .yaml: return "新建 YAML"
+        case .xml: return "新建 XML"
         case .csv: return "新建 CSV"
+        case .sql: return "新建 SQL"
+        case .html: return "新建 HTML"
+        case .css: return "新建 CSS"
+        case .js: return "新建 JavaScript"
+        case .ts: return "新建 TypeScript"
+        case .py: return "新建 Python"
+        case .sh: return "新建 Shell 脚本"
         }
     }
 
-    var initialContents: Data { self == .json ? Data("{}\n".utf8) : Data() }
+    var initialContents: Data {
+        switch self {
+        case .rtf:
+            return Data("{\\rtf1\\ansi\\deff0\n}\n".utf8)
+        case .json:
+            return Data("{}\n".utf8)
+        case .xml:
+            return Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root>\n</root>\n".utf8)
+        case .html:
+            return Data("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>Document</title>\n</head>\n<body>\n</body>\n</html>\n".utf8)
+        case .py:
+            return Data("#!/usr/bin/env python3\n".utf8)
+        case .sh:
+            return Data("#!/bin/bash\nset -euo pipefail\n".utf8)
+        case .text, .markdown, .docx, .xlsx, .pptx, .yaml, .csv, .sql, .css, .js, .ts:
+            return Data()
+        }
+    }
 }
 
 enum FinderTransfer: String, Sendable {
@@ -123,13 +215,14 @@ enum FinderAction: Equatable {
     /// Copies or moves the selection directly into a user-configured favorite folder.
     case transferToFavorite(FinderTransfer, UUID)
     case archive(FinderArchiveOperation)
+    case permanentDelete
     case openFavorite(UUID)
     /// Opens the selection with an app the user added in Settings.
     case openWith(UUID)
 
     var needsInteraction: Bool {
         switch self {
-        case .create, .transfer: return true
+        case .create, .transfer, .permanentDelete: return true
         default: return false
         }
     }
@@ -144,6 +237,7 @@ enum FinderAction: Equatable {
         case .transferToFavorite(let operation, let id):
             return operation.rawValue + "-to-favorite-" + id.uuidString.lowercased()
         case .archive(let operation): return operation.route
+        case .permanentDelete: return "permanent-delete"
         case .openFavorite(let id): return "favorite-" + id.uuidString.lowercased()
         case .openWith(let id): return "open-with-" + id.uuidString.lowercased()
         }
@@ -157,6 +251,7 @@ enum FinderAction: Equatable {
         case "open-terminal": self = .openTerminal
         case "copy-into": self = .transfer(.copy)
         case "move-into": self = .transfer(.move)
+        case "permanent-delete": self = .permanentDelete
         default:
             if let operation = FinderArchiveOperation(route: route) {
                 self = .archive(operation)
@@ -245,7 +340,7 @@ struct FinderActionRequest: Equatable {
         switch action {
         case .create, .openTerminal, .openFavorite:
             guard paths.count == 1 else { return nil }
-        case .transfer, .transferToFavorite, .archive:
+        case .transfer, .transferToFavorite, .archive, .permanentDelete:
             guard !paths.contains(.root) else { return nil }
         default: break
         }

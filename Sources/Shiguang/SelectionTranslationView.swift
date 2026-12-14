@@ -207,6 +207,7 @@ struct SelectionTranslationView: View {
     let text: String
     let onClose: () -> Void
     @StateObject private var controller: SelectionTranslationController
+    @StoredState private var copiedFeedback = false
 
     init(model: AppModel, text: String, onClose: @escaping () -> Void) {
         self.model = model
@@ -265,9 +266,18 @@ struct SelectionTranslationView: View {
                     Spacer()
                     Button {
                         model.copyText(controller.translatedText)
-                        close()
+                        if model.selectionTranslationPinned {
+                            copiedFeedback = true
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(1200))
+                                copiedFeedback = false
+                            }
+                        } else {
+                            close()
+                        }
                     } label: {
-                        Label("复制译文", systemImage: "doc.on.doc")
+                        Label(copiedFeedback ? "已复制" : "复制译文",
+                              systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11, weight: .semibold))
                             .padding(.horizontal, 10)
                             .frame(height: 27)
@@ -342,16 +352,24 @@ struct SelectionTranslationView: View {
                     isEnabled: controller.canSelect(target:)
                 ) { controller.changeLanguages(target: $0) }
             }
-            Spacer(minLength: 8)
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: 24, height: 24)
-                    .background(Palette.ink.opacity(0.045), in: Circle())
+            Spacer(minLength: 6)
+            HStack(spacing: 6) {
+                PanelPinToggleButton(
+                    isPinned: $model.selectionTranslationPinned,
+                    height: 24,
+                    cornerRadius: 6,
+                    showsLabel: false
+                )
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 24, height: 24)
+                        .background(Palette.ink.opacity(0.045), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("关闭划词翻译"))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("关闭划词翻译"))
         }
     }
 

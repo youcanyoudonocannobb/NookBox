@@ -1399,10 +1399,10 @@ struct EditorFeatureChecks {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
 
-        defaults.set(TranslationProvider.ai.rawValue, forKey: "translationProvider")
+        defaults.set(TranslationProvider.apple.rawValue, forKey: "translationProvider")
         let first = AppModel(historyDirectory: folder, preferences: defaults)
-        try require(first.translationProvider == .apple,
-                    "A first run upgraded from an older version must default to Apple translation")
+        try require(first.translationProvider == .google,
+                    "A first run upgraded from the old Apple default must default to Google translation")
         try require(first.showsMenuBarIcon && first.menuBarIconStyle == .system,
                     "Menu bar visibility and monochrome icon must use safe defaults")
 
@@ -3646,6 +3646,45 @@ struct EditorFeatureChecks {
                     "AppModel with .google provider must populate translatedText: \(translated)")
     }
 
+    static func ownWindowCaptureCandidateChecks() throws {
+        let bounds = CGRect(x: 100, y: 100, width: 920, height: 640)
+        try require(
+            CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: 0, alpha: 1, ownerPID: 42, ownPID: 42,
+                ownerName: "NookBox", windowNumber: 10, excludedWindowIDs: [], bounds: bounds
+            ),
+            "NookBox normal windows (such as Settings) must be selectable during screenshot capture"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: 3, alpha: 1, ownerPID: 42, ownPID: 42,
+                ownerName: "NookBox", windowNumber: 11, excludedWindowIDs: [], bounds: bounds
+            ),
+            "NookBox floating panels must stay excluded from hover window-snap"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: 0, alpha: 1, ownerPID: 42, ownPID: 42,
+                ownerName: "NookBox", windowNumber: 12, excludedWindowIDs: [12], bounds: bounds
+            ),
+            "Explicitly excluded overlay window IDs must be rejected"
+        )
+        try require(
+            CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: 0, alpha: 1, ownerPID: 99, ownPID: 42,
+                ownerName: "Safari", windowNumber: 13, excludedWindowIDs: [], bounds: bounds
+            ),
+            "Other app windows must remain selectable"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: 0, alpha: 1, ownerPID: 1, ownPID: 42,
+                ownerName: "Dock", windowNumber: 14, excludedWindowIDs: [], bounds: bounds
+            ),
+            "System chrome windows such as Dock must stay excluded"
+        )
+    }
+
     static func main() async {
         var checks: [(String, () async throws -> Void)] = [
             ("legacy_history_and_text_roundtrip", legacyMarks),
@@ -3707,7 +3746,8 @@ struct EditorFeatureChecks {
             ("toolbox_json_syntax_highlighting_and_search", toolboxJSONSyntaxAndSearch),
             ("launcher_window_drag_anchor_and_resize_geometry", launcherWindowDragGeometryChecks),
             ("launcher_application_open_checks", launcherApplicationOpenChecks),
-            ("google_translation_service_and_fallback", googleTranslationServiceChecks)
+            ("google_translation_service_and_fallback", googleTranslationServiceChecks),
+            ("own_window_capture_candidate_checks", ownWindowCaptureCandidateChecks)
         ]
         if !ProcessInfo.processInfo.arguments.contains("--skip-video") { checks.append(("playable_mp4_and_animated_gif_export", movieAndGIF)) }
         var failures = 0

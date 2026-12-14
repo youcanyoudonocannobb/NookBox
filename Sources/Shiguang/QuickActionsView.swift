@@ -20,26 +20,40 @@ struct QuickActionsView: View {
                 HStack(spacing: 12) {
                     sectionTitle(L("自定义快捷操作"), detail: "用 ${变量} 拼模板，复制按钮直接取当前值")
                     Spacer(minLength: 12)
-                    Button {
-                        editing = nil
-                        isCreating = true
-                    } label: {
-                        Label(L("新建"), systemImage: "plus")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .frame(height: 28)
+                    HStack(spacing: 8) {
+                        PanelPinToggleButton(
+                            isPinned: $model.quickActionsPinned,
+                            height: 28,
+                            cornerRadius: 7,
+                            showsLabel: true
+                        )
+                        Button {
+                            editing = nil
+                            isCreating = true
+                        } label: {
+                            Label(L("新建"), systemImage: "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .padding(.horizontal, 9)
+                                .frame(height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.white)
-                    .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 customActionsSection
                 variablesSection
 
-                HStack(spacing: 12) {
-                    sectionTitle(L("随机测试数据"), detail: L("复制当前值，或点刷新换一个"))
-                    Spacer(minLength: 12)
-                    dataSearchField.frame(width: 224)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        sectionTitle(L("随机测试数据"), detail: L("复制当前值，或点刷新换一个"))
+                        Spacer(minLength: 12)
+                        dataSearchField.frame(width: 224)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionTitle(L("随机测试数据"), detail: L("复制当前值，或点刷新换一个"))
+                        dataSearchField
+                    }
                 }
                 if filteredRandomTypes.isEmpty {
                     Text("没有匹配的数据类型")
@@ -49,8 +63,7 @@ struct QuickActionsView: View {
                 } else {
                     LazyVGrid(
                         columns: [
-                            GridItem(.flexible(), spacing: 8),
-                            GridItem(.flexible(), spacing: 8)
+                            GridItem(.adaptive(minimum: 220, maximum: 380), spacing: 8)
                         ],
                         spacing: 8
                     ) {
@@ -62,7 +75,7 @@ struct QuickActionsView: View {
             }
             .padding(18)
         }
-        .frame(minWidth: 560, minHeight: 480)
+        .frame(minWidth: 460, minHeight: 440)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)

@@ -22,6 +22,12 @@ struct QRCodeResultView: View {
                 Text("识别到二维码")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 8)
+                PanelPinToggleButton(
+                    isPinned: $model.qrCodePinned,
+                    height: 24,
+                    cornerRadius: 6,
+                    showsLabel: false
+                )
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))

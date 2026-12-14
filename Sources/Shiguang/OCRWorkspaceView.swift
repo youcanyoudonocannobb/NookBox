@@ -53,11 +53,24 @@ struct OCRWorkspaceView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        ViewThatFits(in: .horizontal) {
+            headerRow(showsButtonLabels: true)
+            headerRow(showsButtonLabels: false)
+        }
+        .padding(.trailing, 18)
+        .frame(height: 50)
+        .background(Palette.barBg)
+        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
+    }
+
+    private func headerRow(showsButtonLabels: Bool) -> some View {
+        HStack(spacing: showsButtonLabels ? 10 : 7) {
             HStack(spacing: 8) {
                 Text("OCR 文字识别")
                     .font(.system(size: 14.5, weight: .bold))
                     .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .fixedSize()
                 if let exportHint {
                     Text(LocalizedStringKey(exportHint))
                         .font(.system(size: 11, weight: .semibold))
@@ -65,18 +78,20 @@ struct OCRWorkspaceView: View {
                         .padding(.horizontal, 7)
                         .frame(height: 20)
                         .background(Palette.emeraldSoft, in: Capsule())
+                        .lineLimit(1)
                 } else if model.isBusy {
                     HStack(spacing: 5) {
                         ProgressView().controlSize(.mini)
                         Text(model.activity ?? L("处理中…"))
                             .font(.system(size: 11))
                             .foregroundStyle(Palette.secondaryInk)
+                            .lineLimit(1)
                     }
                 }
             }
             .padding(.leading, 86)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: showsButtonLabels ? 12 : 8)
 
             MSnipSegmentedControl(
                 options: modeOptions,
@@ -85,12 +100,15 @@ struct OCRWorkspaceView: View {
             )
             .disabled(model.isBusy)
 
-            MSnipThemeToggleButton(model: model)
+            PanelPinToggleButton(
+                isPinned: $model.editorPinned,
+                height: 30,
+                cornerRadius: 7.5,
+                showsLabel: showsButtonLabels
+            )
+
+            MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
-        .padding(.trailing, 18)
-        .frame(height: 50)
-        .background(Palette.barBg)
-        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
     }
 
     private var imagePanel: some View {
@@ -129,7 +147,7 @@ struct OCRWorkspaceView: View {
                 .background(Palette.inputBg)
             }
         }
-        .frame(minWidth: 260, idealWidth: 380, maxWidth: .infinity)
+        .frame(minWidth: 220, idealWidth: 340, maxWidth: .infinity)
         .background(Palette.panel)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.line, lineWidth: 1))
@@ -164,7 +182,7 @@ struct OCRWorkspaceView: View {
                 formulaResult
             }
         }
-        .frame(minWidth: 300, maxWidth: .infinity)
+        .frame(minWidth: 260, maxWidth: .infinity)
         .background(Palette.panel)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.line, lineWidth: 1))

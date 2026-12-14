@@ -296,6 +296,34 @@ enum CaptureSelectionGeometry {
         }
         return mapped
     }
+
+    /// Filters on-screen windows eligible for hover window-snap during region
+    /// selection. NookBox's own normal windows (such as Settings and Toolbox)
+    /// remain selectable, while its floating/overlay panels stay excluded.
+    static func shouldIncludeWindowCandidate(
+        layer: Int,
+        alpha: Double,
+        ownerPID: pid_t,
+        ownPID: pid_t,
+        ownerName: String,
+        windowNumber: CGWindowID,
+        excludedWindowIDs: Set<CGWindowID>,
+        bounds: CGRect
+    ) -> Bool {
+        guard (0...3).contains(layer),
+              alpha > 0.01,
+              !excludedWindowIDs.contains(windowNumber),
+              bounds.width > 60,
+              bounds.height > 40 else { return false }
+        let ignored: Set<String> = [
+            "Dock", "Window Server", "WindowManager", "Control Center", "Notification Center"
+        ]
+        guard !ignored.contains(ownerName) else { return false }
+        if ownerPID == ownPID {
+            return layer == 0
+        }
+        return true
+    }
 }
 
 enum PinnedWindowGeometry {

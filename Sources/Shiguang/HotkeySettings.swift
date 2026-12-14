@@ -165,3 +165,109 @@ struct HotkeySettings: Codable, Equatable {
         return HotkeySettings(key: canonicalKey, option: option, shift: shift, control: control, command: command)
     }
 }
+
+enum HotkeyCategory: String, CaseIterable {
+    case capture
+    case translation
+    case tools
+
+    var title: String {
+        switch self {
+        case .capture: return "截图与录屏"
+        case .translation: return "识别与翻译"
+        case .tools: return "效率工具"
+        }
+    }
+}
+
+/// All additional app features that users can optionally bind to global shortcuts.
+enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
+    case scrollAutomatic
+    case scrollManual
+    case recordVideo
+    case recordGIF
+    case importImage
+    case pasteImage
+    case textTranslation
+    case quickActions
+    case toolbox
+    case preferences
+    case checkForUpdates
+
+    var id: String { rawValue }
+
+    var hotkeyID: UInt32 {
+        switch self {
+        case .scrollAutomatic: return 101
+        case .scrollManual: return 102
+        case .recordVideo: return 103
+        case .recordGIF: return 104
+        case .importImage: return 105
+        case .pasteImage: return 106
+        case .textTranslation: return 107
+        case .quickActions: return 108
+        case .toolbox: return 109
+        case .preferences: return 110
+        case .checkForUpdates: return 111
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .scrollAutomatic: return "自动长截图"
+        case .scrollManual: return "手动长截图"
+        case .recordVideo: return "录制 MP4 视频"
+        case .recordGIF: return "录制 GIF 动图"
+        case .importImage: return "导入图片"
+        case .pasteImage: return "粘贴图片"
+        case .textTranslation: return "文字翻译"
+        case .quickActions: return "快捷操作"
+        case .toolbox: return "工具箱"
+        case .preferences: return "偏好设置"
+        case .checkForUpdates: return "检查更新"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .scrollAutomatic: return "rectangle.expand.vertical"
+        case .scrollManual: return "hand.point.up"
+        case .recordVideo: return "record.circle"
+        case .recordGIF: return "photo.on.rectangle.angled"
+        case .importImage: return "photo.badge.plus"
+        case .pasteImage: return "doc.on.clipboard.fill"
+        case .textTranslation: return "text.bubble"
+        case .quickActions: return "bolt"
+        case .toolbox: return "wrench.and.screwdriver"
+        case .preferences: return "gearshape"
+        case .checkForUpdates: return "arrow.triangle.2.circlepath"
+        }
+    }
+
+    var category: HotkeyCategory {
+        switch self {
+        case .scrollAutomatic, .scrollManual, .recordVideo, .recordGIF, .importImage, .pasteImage:
+            return .capture
+        case .textTranslation:
+            return .translation
+        case .quickActions, .toolbox, .preferences, .checkForUpdates:
+            return .tools
+        }
+    }
+
+    var preferredDefaultKey: String {
+        switch self {
+        case .scrollAutomatic: return "L"
+        case .scrollManual: return "M"
+        case .recordVideo: return "R"
+        case .recordGIF: return "G"
+        case .importImage: return "I"
+        case .pasteImage: return "P"
+        case .textTranslation: return "E"
+        case .quickActions: return "K"
+        case .toolbox: return "B"
+        case .preferences: return ","
+        case .checkForUpdates: return "U"
+        }
+    }
+}

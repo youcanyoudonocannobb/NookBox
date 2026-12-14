@@ -162,10 +162,63 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { appearanceChanged?() }
         }
     }
+    @Published var clipboardPinned: Bool {
+        didSet {
+            preferences.set(clipboardPinned, forKey: "panel.clipboard.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
+    @Published var quickActionsPinned: Bool {
+        didSet {
+            preferences.set(quickActionsPinned, forKey: "panel.quickActions.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
+    @Published var toolboxPinned: Bool {
+        didSet {
+            preferences.set(toolboxPinned, forKey: "panel.toolbox.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
+    @Published var quickToolPinned: Bool {
+        didSet {
+            preferences.set(quickToolPinned, forKey: "panel.quickTool.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
+    @Published var editorPinned: Bool {
+        didSet {
+            preferences.set(editorPinned, forKey: "panel.editor.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
+    @Published var selectionTranslationPinned: Bool {
+        didSet {
+            preferences.set(selectionTranslationPinned, forKey: "panel.selectionTranslation.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
+    @Published var qrCodePinned: Bool {
+        didSet {
+            preferences.set(qrCodePinned, forKey: "panel.qrCode.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
+    @Published var settingsPinned: Bool {
+        didSet {
+            preferences.set(settingsPinned, forKey: "panel.settings.pinned")
+            if !isApplyingConfiguration { panelPinChanged?() }
+        }
+    }
     @Published var showsMenuBarIcon: Bool {
         didSet {
             preferences.set(showsMenuBarIcon, forKey: "showsMenuBarIcon")
             if !isApplyingConfiguration { statusItemPreferencesChanged?() }
+        }
+    }
+    @Published var autoCheckForUpdates: Bool {
+        didSet {
+            preferences.set(autoCheckForUpdates, forKey: "updates.autoCheckOnLaunch.v1")
         }
     }
     // Keep the original preference key so existing color and custom choices still load.
@@ -298,6 +351,12 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
+    @Published var ocrCaptureHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "ocrCaptureHotkey", defaultKey: "O") {
+        didSet {
+            AppModel.saveHotkey(ocrCaptureHotkey, prefix: "ocrCaptureHotkey")
+            if !isApplyingConfiguration { hotkeysChanged?() }
+        }
+    }
     @Published var translateHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "translateHotkey", defaultKey: "T") {
         didSet {
             AppModel.saveHotkey(translateHotkey, prefix: "translateHotkey")
@@ -328,6 +387,12 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
+    @Published var customHotkeys: [CustomHotkeyAction: HotkeySettings] = AppModel.loadCustomHotkeys() {
+        didSet {
+            AppModel.saveCustomHotkeys(customHotkeys)
+            if !isApplyingConfiguration { hotkeysChanged?() }
+        }
+    }
     @Published var hotkeyAvailable = true
     var showWindow: (() -> Void)?
     var showWorkspace: (() -> Void)?
@@ -337,6 +402,7 @@ final class AppModel: ObservableObject {
     var showToolbox: (() -> Void)?
     var showCaptureOverlay: ((NSImage, NSRect) -> Void)?
     var beginSelection: ((Bool) -> Void)?
+    var beginOCRSelection: (() -> Void)?
     var closeCaptureOverlay: (() -> Void)?
     /// Pins the rendered image; the rect is the on-screen capture area in
     /// global points so the pin can appear exactly where it was taken.
@@ -345,6 +411,7 @@ final class AppModel: ObservableObject {
     var hotkeyCaptureChanged: ((Bool) -> Void)?
     var languageChanged: (() -> Void)?
     var appearanceChanged: (() -> Void)?
+    var panelPinChanged: (() -> Void)?
     var statusItemPreferencesChanged: (() -> Void)?
     var restartApp: (() -> Void)?
     var beginRecording: ((RecordingFormat, CGRect?) -> Void)?
@@ -375,27 +442,98 @@ final class AppModel: ObservableObject {
     }
 
     var hasDuplicateHotkeys: Bool {
-        let symbols = [
+        var symbols = [
             captureHotkey.symbol,
+            ocrCaptureHotkey.symbol,
             translateHotkey.symbol,
             clipboardHotkey.symbol,
             clipboardTranslateHotkey.symbol,
             selectionTranslateHotkey.symbol,
             variableNamingHotkey.symbol
         ]
+        symbols.append(contentsOf: customHotkeys.values.map(\.symbol))
         return Set(symbols).count != symbols.count
+    }
+
+    var unboundCustomHotkeyActions: [CustomHotkeyAction] {
+        CustomHotkeyAction.allCases.filter { customHotkeys[$0] == nil }
+    }
+
+    func boundCustomHotkeyActions(in category: HotkeyCategory) -> [CustomHotkeyAction] {
+        CustomHotkeyAction.allCases.filter { $0.category == category && customHotkeys[$0] != nil }
+    }
+
+    func addCustomHotkey(for action: CustomHotkeyAction) {
+        guard customHotkeys[action] == nil else { return }
+        customHotkeys[action] = suggestedHotkey(for: action)
+    }
+
+    func setCustomHotkey(_ settings: HotkeySettings, for action: CustomHotkeyAction) {
+        customHotkeys[action] = settings
+    }
+
+    func removeCustomHotkey(for action: CustomHotkeyAction) {
+        customHotkeys.removeValue(forKey: action)
+    }
+
+    func suggestedHotkey(for action: CustomHotkeyAction) -> HotkeySettings {
+        var used = Set([
+            captureHotkey.symbol,
+            ocrCaptureHotkey.symbol,
+            translateHotkey.symbol,
+            clipboardHotkey.symbol,
+            clipboardTranslateHotkey.symbol,
+            selectionTranslateHotkey.symbol,
+            variableNamingHotkey.symbol
+        ])
+        for settings in customHotkeys.values { used.insert(settings.symbol) }
+
+        let preferred = HotkeySettings(key: action.preferredDefaultKey)
+        if !used.contains(preferred.symbol) { return preferred }
+
+        let fallbackKeys = ["L", "M", "R", "G", "I", "P", "E", "K", "B", "U", "A", "F", "H", "J", "N", "Q", "W", "Y", "Z", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        for key in fallbackKeys {
+            let candidate = HotkeySettings(key: key)
+            if !used.contains(candidate.symbol) { return candidate }
+        }
+        return HotkeySettings(key: action.preferredDefaultKey, option: true, shift: false, control: true, command: false)
     }
 
     func resetDefaultHotkeys() {
         isApplyingConfiguration = true
         captureHotkey = HotkeySettings(key: "S")
+        ocrCaptureHotkey = HotkeySettings(key: "O")
         translateHotkey = HotkeySettings(key: "T")
         clipboardHotkey = HotkeySettings(key: "V")
         clipboardTranslateHotkey = HotkeySettings(key: "C")
         selectionTranslateHotkey = HotkeySettings(key: "D")
         variableNamingHotkey = HotkeySettings(key: "X")
+        customHotkeys = [:]
         isApplyingConfiguration = false
         hotkeysChanged?()
+    }
+
+    private static let customHotkeysKey = "customHotkeys.v1"
+
+    private static func loadCustomHotkeys() -> [CustomHotkeyAction: HotkeySettings] {
+        guard let data = UserDefaults.standard.data(forKey: customHotkeysKey),
+              let raw = try? JSONDecoder().decode([String: HotkeySettings].self, from: data) else {
+            return [:]
+        }
+        var result: [CustomHotkeyAction: HotkeySettings] = [:]
+        for (key, value) in raw {
+            if let action = CustomHotkeyAction(rawValue: key), value.isValid {
+                result[action] = value
+            }
+        }
+        return result
+    }
+
+    private static func saveCustomHotkeys(_ hotkeys: [CustomHotkeyAction: HotkeySettings]) {
+        let raw = Dictionary(uniqueKeysWithValues: hotkeys.map { ($0.key.rawValue, $0.value) })
+        if let data = try? JSONEncoder().encode(raw) {
+            UserDefaults.standard.set(data, forKey: customHotkeysKey)
+        }
     }
 
     var isEffectiveDarkMode: Bool {
@@ -475,19 +613,21 @@ final class AppModel: ObservableObject {
         self.recognizeTextBlocks = recognizeTextBlocks
         self.ocrTiming = ocrTiming
         let initialTranslationProvider: TranslationProvider
-        if preferences.bool(forKey: "translationProvider.defaultApple.v1") {
+        if preferences.bool(forKey: "translationProvider.defaultGoogle.v1") {
             initialTranslationProvider = TranslationProvider(
                 rawValue: preferences.string(forKey: "translationProvider") ?? ""
-            ) ?? .apple
+            ) ?? .google
         } else {
-            initialTranslationProvider = .apple
-            preferences.set(TranslationProvider.apple.rawValue, forKey: "translationProvider")
-            preferences.set(true, forKey: "translationProvider.defaultApple.v1")
+            let existing = TranslationProvider(rawValue: preferences.string(forKey: "translationProvider") ?? "")
+            initialTranslationProvider = existing == .ai ? .ai : .google
+            preferences.set(initialTranslationProvider.rawValue, forKey: "translationProvider")
+            preferences.set(true, forKey: "translationProvider.defaultGoogle.v1")
         }
         translationProvider = initialTranslationProvider
         if let source = preferences.string(forKey: "translation.sourceLanguage"), !source.isEmpty { sourceLanguage = source }
         if let target = preferences.string(forKey: "translation.targetLanguage"), !target.isEmpty { targetLanguage = target }
         showsMenuBarIcon = preferences.object(forKey: "showsMenuBarIcon") as? Bool ?? true
+        autoCheckForUpdates = preferences.object(forKey: "updates.autoCheckOnLaunch.v1") as? Bool ?? true
         appLanguage = AppLanguage(
             rawValue: preferences.string(forKey: "appLanguage") ?? ""
         ) ?? .simplifiedChinese
@@ -495,6 +635,14 @@ final class AppModel: ObservableObject {
             rawValue: preferences.string(forKey: "appearanceMode")
                 ?? UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
         ) ?? .system
+        clipboardPinned = preferences.bool(forKey: "panel.clipboard.pinned")
+        quickActionsPinned = preferences.bool(forKey: "panel.quickActions.pinned")
+        toolboxPinned = preferences.bool(forKey: "panel.toolbox.pinned")
+        quickToolPinned = preferences.bool(forKey: "panel.quickTool.pinned")
+        editorPinned = preferences.bool(forKey: "panel.editor.pinned")
+        selectionTranslationPinned = preferences.bool(forKey: "panel.selectionTranslation.pinned")
+        qrCodePinned = preferences.bool(forKey: "panel.qrCode.pinned")
+        settingsPinned = preferences.bool(forKey: "panel.settings.pinned")
         let storedMenuBarStyle = MenuBarIconStyle(
             savedValue: preferences.string(forKey: Self.menuBarIconStyleKey) ?? ""
         ) ?? .system
@@ -869,6 +1017,7 @@ final class AppModel: ObservableObject {
     }
 
     func acceptImage(_ newImage: NSImage, title: String, translate: Bool = false,
+                     recognizeOnly: Bool = false,
                      inlineRect: NSRect? = nil, presentEditor: Bool = true) {
         if isRecognizing { cancelRecognition() }
         if translationJob != nil { cancelTranslation() }
@@ -895,9 +1044,10 @@ final class AppModel: ObservableObject {
         notice = "编辑中 · 点击 ✅ 复制到剪贴板"
         guard presentEditor else { return }
         let automatic = inlineRect == nil && (autoTranslate || autoOCR)
-        if translate || automatic {
-            presentTextWorkspace(translate || autoTranslate ? .text : .recognition)
-            recognize(thenTranslate: translate || autoTranslate)
+        if translate || recognizeOnly || automatic {
+            let shouldTranslate = translate || (!recognizeOnly && autoTranslate)
+            presentTextWorkspace(shouldTranslate ? .text : .recognition)
+            recognize(thenTranslate: shouldTranslate)
         } else {
             if let inlineRect { showCaptureOverlay?(newImage, inlineRect) }
             else { showEditor?() }
@@ -1424,6 +1574,16 @@ final class AppModel: ObservableObject {
         errorMessage = nil
         activity = "正在截图 · 拖动选择区域，Esc 取消"
         beginSelection?(translate)
+    }
+
+    func captureForOCR() {
+        guard !isBusy || isRecognizing || isTranslatingImage else { return }
+        if isRecognizing { cancelRecognition() }
+        stopImageTranslation()
+        persistCurrent()
+        errorMessage = nil
+        activity = "正在截图识别文字 · 拖动选择区域，Esc 取消"
+        beginOCRSelection?()
     }
 
     func presentPermissionHelp() {
@@ -2134,13 +2294,15 @@ final class AppModel: ObservableObject {
         } catch { errorMessage = "清理失败：\(error.localizedDescription)" }
     }
 
+    static let cacheRetentionDays = 45
+
     private func screenshotRetentionCutoff(now: Date = Date()) -> Date {
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
-        return calendar.date(byAdding: .day, value: -29, to: startOfToday) ?? startOfToday
+        return calendar.date(byAdding: .day, value: -(Self.cacheRetentionDays - 1), to: startOfToday) ?? startOfToday
     }
 
-    private func pruneExpiredHistory(now: Date = Date()) {
+    func pruneExpiredHistory(now: Date = Date()) {
         guard autoCleanHistory, let store, !records.isEmpty else { return }
         let cutoff = screenshotRetentionCutoff(now: now)
         let retained = records.filter { $0.createdAt >= cutoff }

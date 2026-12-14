@@ -36,9 +36,9 @@ enum VariableNamingStyle: String, Codable, CaseIterable, Hashable, Identifiable 
             return .lowerCamel
         case "dt", "uc", "uppercamel", "pascal", "大驼峰":
             return .upperCamel
-        case "snake", "snakecase", "xhx", "_", "下划线":
+        case "snake", "snakecase", "xh", "xhx", "_", "下划线":
             return .snakeCase
-        case "kebab", "kebabcase", "dhx", "-", "短横线":
+        case "kebab", "kebabcase", "hx", "dhx", "-", "短横线":
             return .kebabCase
         case "const", "constant", "cl", "upper", "uppercase", "常量":
             return .constantCase
@@ -207,8 +207,8 @@ enum QuickLauncherCommand: Hashable, Identifiable {
         switch self {
         case .variable(.lowerCamel): return ["xt", "lt", "lc", "camel", "小驼峰"]
         case .variable(.upperCamel): return ["dt", "uc", "pascal", "大驼峰"]
-        case .variable(.snakeCase): return ["snake", "xhx", "下划线"]
-        case .variable(.kebabCase): return ["kebab", "dhx", "短横线"]
+        case .variable(.snakeCase): return ["snake", "xh", "xhx", "下划线"]
+        case .variable(.kebabCase): return ["kebab", "hx", "dhx", "短横线"]
         case .variable(.constantCase): return ["const", "cl", "常量"]
         case .random(.name): return ["name", "xm", "姓名", "名字"]
         case .random(.email): return ["email", "mail", "邮箱"]
