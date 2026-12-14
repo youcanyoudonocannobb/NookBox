@@ -51,18 +51,46 @@ if [[ "$NOTARIZE" == "1" ]]; then
 fi
 
 STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pawshot-dmg.XXXXXX")"
-trap 'rm -rf "$STAGING_DIR"' EXIT
-ditto "$APP" "$STAGING_DIR/$APP_NAME.app"
-ln -s /Applications "$STAGING_DIR/Applications"
+RAW_DMG="$STAGING_DIR/raw.dmg"
+MOUNT_DIR="$STAGING_DIR/mnt"
+mkdir -p "$MOUNT_DIR"
+cleanup() {
+    if mount | grep -Fq " on $MOUNT_DIR "; then
+        hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
+    fi
+    rm -rf "$STAGING_DIR"
+}
+trap cleanup EXIT
+
+# Build from a blank APFS UDIF image rather than `hdiutil create -srcfolder -fs HFS+`,
+# which can emit images that `hdiutil attach` rejects as corrupt on macOS 15 runners.
+APP_KB="$(du -sk "$APP" | awk '{print $1}')"
+SIZE_MB=$(( (APP_KB / 1024) + 32 ))
 
 rm -f "$DMG" "$ZIP"
 hdiutil create \
+    -size "${SIZE_MB}m" \
+    -fs APFS \
     -volname "$APP_NAME ${VERSION}" \
-    -srcfolder "$STAGING_DIR" \
-    -fs HFS+ \
-    -format UDZO \
+    -type UDIF \
     -ov \
-    "$DMG" >/dev/null
+    "$RAW_DMG" >/dev/null
+hdiutil attach "$RAW_DMG" -mountpoint "$MOUNT_DIR" -nobrowse >/dev/null
+ditto "$APP" "$MOUNT_DIR/$APP_NAME.app"
+ln -s /Applications "$MOUNT_DIR/Applications"
+sync
+for attempt in 1 2 3 4 5; do
+    if hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1; then
+        break
+    fi
+    if [[ "$attempt" -eq 5 ]]; then
+        hdiutil detach "$MOUNT_DIR" -force >/dev/null
+    else
+        sleep 1
+    fi
+done
+hdiutil convert "$RAW_DMG" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG" >/dev/null
+hdiutil verify "$DMG" >/dev/null
 
 ditto -c -k --keepParent "$APP" "$ZIP"
 
