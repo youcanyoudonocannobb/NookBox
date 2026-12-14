@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -8,26 +9,49 @@ final class ScreenRegionEditorController {
     private let view: ScreenRegionEditorView
 
     init(snapshot: NSImage, screen: NSScreen, selection: CGRect, model: AppModel) {
-        window = CaptureEditorWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.title = "NookBox · 选区编辑"
-        window.isReleasedWhenClosed = false
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = false
-        window.level = .screenSaver
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let panel = ScreenRegionEditorPanel(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.title = "NookBox · 选区编辑"
+        panel.isReleasedWhenClosed = false
+        panel.backgroundColor = .black
+        panel.isOpaque = true
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.level = .screenSaver
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.setFrame(screen.frame, display: false)
+        window = panel
         view = ScreenRegionEditorView(snapshot: snapshot, screen: screen,
             selection: selection.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY), model: model)
         window.contentView = view
     }
 
     func show() {
+        window.displayIfNeeded()
+        window.orderFrontRegardless()
+        CATransaction.flush()
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view.canvas)
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     func hide() { window.orderOut(nil) }
+
+    var targetScreen: NSScreen { view.targetScreen }
+    var selectionScreenRect: CGRect { view.selectionScreenRect }
+    var toolbarScreenRect: CGRect { view.toolbarScreenRect }
+}
+
+private final class ScreenRegionEditorPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask,
+                  backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        acceptsMouseMovedEvents = true
+    }
 }
 
 @MainActor
@@ -51,6 +75,16 @@ private final class ScreenRegionEditorView: NSView {
     private var spaceReleaseMonitor: Any?
     private let decoration = SelectionDecorationView()
     private var toolbar: NSHostingView<AnyView>!
+
+    var targetScreen: NSScreen { screen }
+    var selectionScreenRect: CGRect {
+        selection.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+    }
+    var toolbarScreenRect: CGRect {
+        var rect = toolbar.frame
+        rect.size.height = max(20, rect.size.height - AnnotationToolbar.hoverSpace)
+        return rect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+    }
 
     init(snapshot: NSImage, screen: NSScreen, selection: CGRect, model: AppModel) {
         self.snapshot = snapshot
@@ -92,6 +126,7 @@ private final class ScreenRegionEditorView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

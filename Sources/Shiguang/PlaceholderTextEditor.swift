@@ -48,6 +48,8 @@ struct PlaceholderTextEditor: NSViewRepresentable {
         textView.isEditable = true
         textView.isSelectable = true
         textView.isRichText = false
+        textView.usesFontPanel = false
+        textView.usesInspectorBar = false
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
@@ -99,6 +101,10 @@ struct PlaceholderTextEditor: NSViewRepresentable {
                 .foregroundColor: parent.textColor,
                 .paragraphStyle: style
             ]
+            if let storage = textView.textStorage, storage.length > 0 {
+                storage.addAttribute(.foregroundColor, value: parent.textColor,
+                                     range: NSRange(location: 0, length: storage.length))
+            }
             textView.placeholder = parent.placeholder
             textView.placeholderColor = parent.placeholderColor
             textView.placeholderFont = parent.font
@@ -131,6 +137,13 @@ final class PlaceholderTextView: NSTextView {
     var placeholderColor: NSColor = .secondaryLabelColor
     var placeholderFont: NSFont?
     var placeholderParagraphStyle: NSParagraphStyle?
+
+    override func changeColor(_ sender: Any?) {
+        // Plain-text inputs (such as QR URL text) must stay in their fixed
+        // ink color and ignore color broadcasts from NSColorPanel.
+    }
+
+    override func changeAttributes(_ sender: Any?) {}
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

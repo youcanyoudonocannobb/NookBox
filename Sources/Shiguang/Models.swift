@@ -133,7 +133,7 @@ enum MarkTool: String, Codable, CaseIterable {
 
     /// The drawing tools in toolbar order.
     static let toolbarOrder: [MarkTool] = [
-        .rectangle, .ellipse, .line, .arrow, .pen, .number, .text, .mosaic, .picker
+        .rectangle, .ellipse, .line, .arrow, .pen, .number, .text, .mosaic
     ]
 
     /// Number keys pick tools in toolbar order, as in Snipaste and PixPin.

@@ -10,9 +10,36 @@ extension Notification.Name {
 }
 
 final class ToolboxPanel: NSWindow {
+    static func dismissColorPanelIfVisible() {
+        guard NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible else { return }
+        NSColorPanel.shared.close()
+    }
+
+    private static func isInsideColorWell(_ view: NSView?) -> Bool {
+        var current = view
+        while let candidate = current {
+            if candidate is NSColorWell { return true }
+            current = candidate.superview
+        }
+        return false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if (event.type == .leftMouseDown || event.type == .rightMouseDown),
+           NSColorPanel.sharedColorPanelExists,
+           NSColorPanel.shared.isVisible {
+            let hit = contentView?.hitTest(event.locationInWindow)
+            if !Self.isInsideColorWell(hit) {
+                Self.dismissColorPanelIfVisible()
+            }
+        }
+        super.sendEvent(event)
+    }
+
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let accepted = super.makeFirstResponder(responder)
         if accepted, let editor = firstResponder as? NSTextView {
+            editor.usesFontPanel = false
             editor.isAutomaticQuoteSubstitutionEnabled = false
             editor.isAutomaticDashSubstitutionEnabled = false
             editor.isAutomaticTextReplacementEnabled = false
@@ -42,6 +69,10 @@ final class ToolboxPanel: NSWindow {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible {
+            Self.dismissColorPanelIfVisible()
+            return
+        }
         NotificationCenter.default.post(name: .toolboxEscapeRequested, object: self)
     }
 }
@@ -183,6 +214,12 @@ struct ToolboxView: View {
             guard let requested, let target = Tab(rawValue: requested) else { return }
             tab = target
             model.requestedToolboxTab = nil
+        }
+        .onChange(of: tab) { _, _ in
+            ToolboxPanel.dismissColorPanelIfVisible()
+        }
+        .onDisappear {
+            ToolboxPanel.dismissColorPanelIfVisible()
         }
         .onReceive(NotificationCenter.default.publisher(for: .toolboxFindRequested)) { _ in
             openSearch()
@@ -1472,6 +1509,9 @@ final class JSONCodeTextView: NSTextView {
     override func complete(_ sender: Any?) {
         NotificationCenter.default.post(name: .toolboxEscapeRequested, object: window)
     }
+
+    override func changeColor(_ sender: Any?) {}
+    override func changeAttributes(_ sender: Any?) {}
 
     override func cancelOperation(_ sender: Any?) {
         NotificationCenter.default.post(name: .toolboxEscapeRequested, object: window)

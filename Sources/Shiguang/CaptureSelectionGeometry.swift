@@ -298,8 +298,10 @@ enum CaptureSelectionGeometry {
     }
 
     /// Filters on-screen windows eligible for hover window-snap during region
-    /// selection. NookBox's own normal windows (such as Settings and Toolbox)
-    /// remain selectable, while its floating/overlay panels stay excluded.
+    /// selection. NookBox's own normal windows (such as Settings, Toolbox, and
+    /// Clipboard) and explicitly capturable floating panels (such as Launcher,
+    /// Selection Translation, pinned windows, and pinned images) remain
+    /// selectable, while internal/transient chrome stays excluded.
     /// External apps' open right-click context menus (pop-up menu layer) stay
     /// eligible so users can snap-select a frozen menu cleanly.
     static func shouldIncludeWindowCandidate(
@@ -310,6 +312,7 @@ enum CaptureSelectionGeometry {
         ownerName: String,
         windowNumber: CGWindowID,
         excludedWindowIDs: Set<CGWindowID>,
+        capturableOwnFloatingWindowIDs: Set<CGWindowID> = [],
         bounds: CGRect
     ) -> Bool {
         let popupLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
@@ -327,9 +330,31 @@ enum CaptureSelectionGeometry {
         ]
         guard !ignored.contains(ownerName) else { return false }
         if ownerPID == ownPID {
-            return layer == 0
+            return layer == 0 || capturableOwnFloatingWindowIDs.contains(windowNumber)
         }
         return true
+    }
+
+    /// Keeps NookBox frontmost (returning `nil` external target) whenever the
+    /// user triggers a capture while actively viewing one of NookBox's own
+    /// windows/panels (Launcher, Clipboard, Settings, Toolbox, Selection
+    /// Translation, Pinned Images, etc.) so macOS never switches back to the
+    /// previous app and dismisses the panel before the screenshot is captured.
+    static func shouldKeepOwnAppActiveForSelection(
+        frontmostIsOwnApp: Bool,
+        hasVisibleOwnCapturableWindow: Bool
+    ) -> Bool {
+        frontmostIsOwnApp && hasVisibleOwnCapturableWindow
+    }
+
+    /// An unpinned Spotlight-style launcher dismisses when another NookBox tool
+    /// window takes key focus, but must stay visible during capture/recording/
+    /// scroll-capture sessions so the user can screenshot or record it cleanly.
+    static func shouldDismissLauncherOnResignKey(
+        isPinned: Bool,
+        isCaptureSessionActive: Bool
+    ) -> Bool {
+        !isPinned && !isCaptureSessionActive
     }
 
     /// Screenshot, OCR, and translate flows freeze displays before presenting
@@ -340,15 +365,81 @@ enum CaptureSelectionGeometry {
     }
 
     /// Activating NookBox ends any external app's modal NSMenu tracking loop
-    /// so mouse drags are never swallowed after right-clicking. Safe whenever
-    /// displays are frozen, when capturing a NookBox window, or when an
-    /// external right-click popup menu is blocking live region selection.
+    /// so mouse drags are never swallowed after right-clicking, and keeps focus
+    /// when capturing one of NookBox's own windows. Normal external-app
+    /// captures stay non-activating even when displays are frozen so macOS
+    /// Stage Manager never shrinks the active window into the left strip.
     static func shouldActivateAppForSelection(
         hasFrozenSnapshots: Bool,
         targetApplicationIsNil: Bool,
         hasExternalPopupMenu: Bool
     ) -> Bool {
-        hasFrozenSnapshots || targetApplicationIsNil || hasExternalPopupMenu
+        targetApplicationIsNil || hasExternalPopupMenu
+    }
+
+    /// Places the QR code result popover outside the active selection and
+    /// annotation toolbar whenever space allows, so it never covers the code
+    /// the user just captured.
+    static func qrResultOrigin(
+        panelSize: CGSize,
+        selection: CGRect?,
+        toolbar: CGRect?,
+        visible: CGRect,
+        mouse: CGPoint,
+        gap: CGFloat = 14,
+        margin: CGFloat = 10
+    ) -> CGPoint {
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - panelSize.width - margin)
+        let minY = visible.minY + margin
+        let maxY = max(minY, visible.maxY - panelSize.height - margin)
+
+        func clampX(_ value: CGFloat) -> CGFloat { min(max(value, minX), maxX) }
+        func clampY(_ value: CGFloat) -> CGFloat { min(max(value, minY), maxY) }
+
+        guard let selection, selection.width > 1, selection.height > 1 else {
+            let preferredY = mouse.y + 12 + panelSize.height <= visible.maxY - margin
+                ? mouse.y + 12
+                : mouse.y - panelSize.height - 12
+            return CGPoint(x: clampX(mouse.x - panelSize.width / 2), y: clampY(preferredY))
+        }
+
+        let safeBounds = visible.insetBy(dx: margin, dy: margin)
+        let belowAnchorY = min(selection.minY, toolbar?.minY ?? selection.minY)
+        let aboveAnchorY = max(selection.maxY, toolbar?.maxY ?? selection.maxY)
+        let candidates: [CGPoint] = [
+            // 1. Right of selection, aligned near top
+            CGPoint(x: selection.maxX + gap, y: clampY(selection.maxY - panelSize.height)),
+            // 2. Left of selection, aligned near top
+            CGPoint(x: selection.minX - gap - panelSize.width, y: clampY(selection.maxY - panelSize.height)),
+            // 3. Above selection (clearing toolbar if toolbar sits above)
+            CGPoint(x: clampX(selection.midX - panelSize.width / 2), y: aboveAnchorY + gap),
+            // 4. Below selection (clearing toolbar if toolbar sits below)
+            CGPoint(x: clampX(selection.midX - panelSize.width / 2), y: belowAnchorY - gap - panelSize.height),
+            // 5. Right of selection, aligned near bottom
+            CGPoint(x: selection.maxX + gap, y: clampY(selection.minY)),
+            // 6. Left of selection, aligned near bottom
+            CGPoint(x: selection.minX - gap - panelSize.width, y: clampY(selection.minY))
+        ]
+
+        for origin in candidates {
+            let rect = CGRect(origin: origin, size: panelSize)
+            guard rect.minX >= safeBounds.minX - 0.5,
+                  rect.maxX <= safeBounds.maxX + 0.5,
+                  rect.minY >= safeBounds.minY - 0.5,
+                  rect.maxY <= safeBounds.maxY + 0.5 else { continue }
+            if rect.intersects(selection) { continue }
+            if let toolbar, rect.intersects(toolbar) { continue }
+            return origin
+        }
+
+        // Fallback when selection covers almost the full screen: park in the
+        // top-right corner (or top-left if top-right overlaps the toolbar).
+        let topRight = CGPoint(x: maxX, y: maxY)
+        if let toolbar, CGRect(origin: topRight, size: panelSize).intersects(toolbar) {
+            return CGPoint(x: minX, y: maxY)
+        }
+        return topRight
     }
 }
 

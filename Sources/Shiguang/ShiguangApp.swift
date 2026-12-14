@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var preparedCapture: (snapshot: NSImage, screen: NSScreen)?
     private var hotkeys: [EventHotKeyRef] = []
     private var hotkeyCaptureActive = false
+    private var lastHotkeyDispatch: (id: UInt32, at: ContinuousClock.Instant)?
     private var eventHandler: EventHandlerRef?
     private var isRestarting = false
     private var escapeMonitor: Any?
@@ -72,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var lastExternalApplication: NSRunningApplication?
     private var activationObserver: NSObjectProtocol?
     private var captureReturnApplication: NSRunningApplication?
+    private weak var captureReturnOwnWindow: NSWindow?
     private var clipboard: ClipboardHistory!
     private var clipboardWindow: NSWindow?
     private var clipboardMenuItem: NSMenuItem?
@@ -92,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var lastCachePruneAt: Date?
     private var selectionTranslationPanel: SelectionTranslationPanel?
     private var qrCodePanel: QRCodeResultPanel?
+    private let screenColorPicker = ScreenColorPickerController()
+    private var colorToastPanel: NSPanel?
+    private var colorToastTask: Task<Void, Never>?
     private var selectionReadTask: Task<Void, Never>?
     private var selectionTranslationReturnApplication: NSRunningApplication?
     private var pendingAutoPasteTask: Task<Void, Never>?
@@ -163,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.beginScrollCapture = { [weak self] mode, region in self?.beginScrollCapture(mode, region: region) }
         model.showClipboard = { [weak self] in self?.showClipboardWindow() }
         model.showQuickActions = { [weak self] in self?.showQuickActionsWindow() }
+        model.pickScreenColor = { [weak self] in self?.startScreenColorPicker() }
         model.showQRCodes = { [weak self] payloads in self?.showQRCodeResult(payloads) }
         model.openPreferences = { [weak self] in self?.preferences() }
         model.translateSelection = { [weak self] in self?.translateSelection() }
@@ -174,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.publishImage = { [unowned self] image in try self.clipboard.copyImage(image) }
         model.publishText = { [unowned self] text in try self.clipboard.copyText(text) }
         model.didCopyCapture = { [weak self] in self?.restoreCaptureApplication() }
+        model.didDiscardCapture = { [weak self] in self?.restoreCaptureApplication() }
         if let directory = model.store?.directory {
             let drafts = RecordingDraftStore(directory: directory.appendingPathComponent("PendingRecordings", isDirectory: true))
             if model.autoCleanHistory {
@@ -192,7 +199,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            if let matchedID = self.matchingRegisteredHotkeyID(for: event) {
+                self.dispatchHotkey(id: matchedID)
+                return nil
+            }
             if event.keyCode == 53, self.finderActions.cancel(in: event.window) { return nil }
+            if event.keyCode == 53, self.screenColorPicker.isActive {
+                self.screenColorPicker.cancel(notify: true)
+                return nil
+            }
             if event.keyCode == 53, let target = event.window,
                self.pinnedWindows.contains(where: { $0 === target }) {
                 self.closePinnedWindow(target)
@@ -400,6 +415,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !model.quickToolPinned {
             quickToolWindow?.orderOut(nil)
         }
+        if NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible {
+            NSColorPanel.shared.close()
+        }
         // The user chose where focus goes; don't send it back anywhere later.
         quickToolReturnApplication = nil
         quickToolReturnWindow = nil
@@ -409,13 +427,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowDidResignKey(_ notification: Notification) {
         guard let launcher = quickToolWindow, notification.object as? NSWindow === launcher else { return }
-        guard !model.quickToolPinned else { return }
+        guard CaptureSelectionGeometry.shouldDismissLauncherOnResignKey(
+            isPinned: model.quickToolPinned,
+            isCaptureSessionActive: isCaptureSessionActive
+        ) else { return }
         // Like Spotlight, an unpinned launcher only lives while it has focus: once
         // another NookBox window takes over (capture, clipboard, toolbox...),
         // close it rather than leave it floating over that feature. Switching
         // apps is handled in applicationWillResignActive.
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.model.quickToolPinned,
+            guard let self,
+                  CaptureSelectionGeometry.shouldDismissLauncherOnResignKey(
+                      isPinned: self.model.quickToolPinned,
+                      isCaptureSessionActive: self.isCaptureSessionActive
+                  ),
                   let launcher = self.quickToolWindow, launcher.isVisible,
                   let key = NSApp.keyWindow, !Self.window(key, belongsTo: launcher) else { return }
             launcher.orderOut(nil)
@@ -630,7 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func presentSelectionTranslation(_ selection: SelectedTextSelection, from source: NSRunningApplication?) {
-        if captureController?.isActive == true { captureController?.cancelByUser() }
+        dismissActiveCaptureForPanel()
         selectionTranslationPanel?.orderOut(nil)
         selectionTranslationReturnApplication = source
 
@@ -712,7 +737,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovable = true
+        panel.isMovableByWindowBackground = false
         applyQRCodePanelLevel(panel)
         panel.appearance = model.appearanceMode.nsAppearance
         panel.contentView = NSHostingView(rootView: QRCodeResultView(
@@ -723,7 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard let self else { return }
                 self.closeQRCodeResult()
                 if self.overlayWindow?.isVisible == true {
-                    self.model.discardDraft()
+                    self.model.discardDraft(restoreFocus: false)
                 }
                 NSWorkspace.shared.open(link)
             }
@@ -732,14 +758,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         let size = panel.contentView?.fittingSize ?? NSSize(width: QRCodeResultLayout.width, height: 200)
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let selectionRect: CGRect?
+        let toolbarRect: CGRect?
+        let screen: NSScreen?
+        if let editor = screenRegionEditor, editor.window.isVisible {
+            selectionRect = editor.selectionScreenRect
+            toolbarRect = editor.toolbarScreenRect
+            screen = editor.targetScreen
+        } else if let overlay = overlayWindow, overlay.isVisible {
+            selectionRect = overlay.frame
+            toolbarRect = nil
+            screen = overlay.screen ?? NSScreen.screens.first { $0.frame.intersects(overlay.frame) } ?? NSScreen.main
+        } else {
+            selectionRect = nil
+            toolbarRect = nil
+            screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        }
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let preferredY: CGFloat = mouse.y + 12 + size.height <= visible.maxY - 8
-            ? mouse.y + 12
-            : mouse.y - size.height - 12
-        let origin = NSPoint(
-            x: min(max(mouse.x - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8),
-            y: min(max(preferredY, visible.minY + 8), visible.maxY - size.height - 8)
+        let origin = CaptureSelectionGeometry.qrResultOrigin(
+            panelSize: size,
+            selection: selectionRect,
+            toolbar: toolbarRect,
+            visible: visible,
+            mouse: mouse
         )
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
         panel.makeKeyAndOrderFront(nil)
@@ -768,7 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         pendingAutoPasteTask?.cancel()
-        if captureController?.isActive == true { captureController?.cancelByUser() }
+        dismissActiveCaptureForPanel()
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let front = NSWorkspace.shared.frontmostApplication
         quickToolReturnApplication = front?.processIdentifier == ownPID ? lastExternalApplication : front
@@ -1065,6 +1106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func dismissActiveCaptureForPanel() {
         regionAction?.cancel()
         regionAction = nil
+        // Opening a NookBox panel intentionally takes focus; do not bounce
+        // activation back to the previous external app while tearing down.
+        captureReturnApplication = nil
+        captureReturnOwnWindow = nil
         if captureController?.isActive == true { captureController?.cancelByUser() }
         if overlayWindow?.isVisible == true || model.draftImage != nil {
             model.closeEditor()
@@ -1205,7 +1250,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func restoreCaptureApplication() {
-        captureReturnApplication?.activate(options: [])
+        guard let target = captureReturnApplication, !target.isTerminated,
+              target.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            if let ownWindow = captureReturnOwnWindow, ownWindow.isVisible {
+                ownWindow.makeKeyAndOrderFront(nil)
+            }
+            captureReturnOwnWindow = nil
+            return
+        }
+        captureReturnOwnWindow = nil
+        NSApp.yieldActivation(to: target)
+        target.activate(options: [])
     }
 
     private func restart() {
@@ -1325,9 +1380,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             string: "\(L("你的 Mac 菜单栏工具箱"))\n\(L("截图、录制、翻译、剪贴板与访达工具。"))\n\n",
             attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]
         )
-        if let url = URL(string: "https://github.com/youcanyoudonocannobb/shiguang-screenshot") {
+        if let url = URL(string: "https://github.com/youcanyoudonocannobb/NookBox") {
             credits.append(NSAttributedString(
-                string: "GitHub  github.com/youcanyoudonocannobb/shiguang-screenshot",
+                string: "GitHub  github.com/youcanyoudonocannobb/NookBox",
                 attributes: [
                     .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                     .link: url
@@ -1509,26 +1564,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
             let id = identifier.id
             Task { @MainActor in
-                if id == 3 || id == 4 {
-                    if delegate.clipboardWindow?.isVisible == true { delegate.closeClipboardWindow() }
-                    else if id == 3 { delegate.scrollCapture?.cancel() }
-                    else { delegate.cancelRecording() }
-                }
-                else if id == 5 { delegate.showClipboardWindow() }
-                else if id == 6 { delegate.translateClipboard() }
-                else if id == 7 { delegate.captureController?.cancelByUser() }
-                else if id == 8 { delegate.translateSelection() }
-                else if id == 9 { delegate.showQuickToolWindow() }
-                else if id == 10 { delegate.ocrCapture() }
-                else if let custom = CustomHotkeyAction.allCases.first(where: { $0.hotkeyID == id }) {
-                    delegate.performCustomHotkey(custom)
-                }
-                else { delegate.model.capture(translate: id == 2) }
+                delegate.dispatchHotkey(id: id)
             }
             return noErr
         }, 1, &eventType, pointer, &eventHandler)
         guard status == noErr else { model.hotkeyAvailable = false; return }
         registerHotkeys()
+    }
+
+    private func dispatchHotkey(id: UInt32) {
+        let now = ContinuousClock().now
+        if let last = lastHotkeyDispatch, last.id == id, last.at.duration(to: now) < .milliseconds(80) {
+            return
+        }
+        lastHotkeyDispatch = (id, now)
+        if id == 3 || id == 4 {
+            if clipboardWindow?.isVisible == true { closeClipboardWindow() }
+            else if id == 3 { scrollCapture?.cancel() }
+            else { cancelRecording() }
+        }
+        else if id == 5 { showClipboardWindow() }
+        else if id == 6 { translateClipboard() }
+        else if id == 7 {
+            if screenColorPicker.isActive {
+                screenColorPicker.cancel(notify: true)
+            } else {
+                captureController?.cancelByUser()
+            }
+        }
+        else if id == 8 { translateSelection() }
+        else if id == 9 { showQuickToolWindow() }
+        else if id == 10 { ocrCapture() }
+        else if let custom = CustomHotkeyAction.allCases.first(where: { $0.hotkeyID == id }) {
+            performCustomHotkey(custom)
+        }
+        else { model.capture(translate: id == 2) }
+    }
+
+    private func registeredHotkeyEntries() -> [(UInt32, HotkeySettings)] {
+        var entries: [(UInt32, HotkeySettings)] = [
+            (UInt32(1), model.captureHotkey),
+            (UInt32(2), model.translateHotkey),
+            (UInt32(5), model.clipboardHotkey),
+            (UInt32(6), model.clipboardTranslateHotkey),
+            (UInt32(8), model.selectionTranslateHotkey),
+            (UInt32(9), model.variableNamingHotkey),
+            (UInt32(10), model.ocrCaptureHotkey)
+        ]
+        for action in CustomHotkeyAction.allCases {
+            if let settings = model.customHotkeys[action] {
+                entries.append((action.hotkeyID, settings))
+            }
+        }
+        return entries
+    }
+
+    /// Fallback when a registered shortcut reaches NookBox's own keyDown loop
+    /// (e.g. while a floating panel text field is focused) so Option/Shift combos
+    /// trigger their NookBox action instead of typing stray characters like "Í".
+    private func matchingRegisteredHotkeyID(for event: NSEvent) -> UInt32? {
+        guard !hotkeyCaptureActive else { return nil }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard !flags.isEmpty else { return nil }
+        let keyCode = UInt32(event.keyCode)
+        let hasMarkedText = (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
+        for (id, settings) in registeredHotkeyEntries() {
+            guard settings.carbonModifiers != 0,
+                  settings.keyCode == keyCode,
+                  settings.cocoaModifiers == flags else { continue }
+            if hasMarkedText && flags == .shift { continue }
+            return id
+        }
+        return nil
     }
 
     private func recordingDraftMenuItem() -> NSMenuItem {
@@ -1579,21 +1686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func registerHotkeys() {
         model.hotkeyAvailable = true
-        var entries: [(UInt32, HotkeySettings)] = [
-            (UInt32(1), model.captureHotkey),
-            (UInt32(2), model.translateHotkey),
-            (UInt32(5), model.clipboardHotkey),
-            (UInt32(6), model.clipboardTranslateHotkey),
-            (UInt32(8), model.selectionTranslateHotkey),
-            (UInt32(9), model.variableNamingHotkey),
-            (UInt32(10), model.ocrCaptureHotkey)
-        ]
-        for action in CustomHotkeyAction.allCases {
-            if let settings = model.customHotkeys[action] {
-                entries.append((action.hotkeyID, settings))
-            }
-        }
-        for (id, settings) in entries {
+        for (id, settings) in registeredHotkeyEntries() {
             guard settings.carbonModifiers != 0 else {
                 model.hotkeyAvailable = false
                 continue
@@ -1701,28 +1794,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         captureController?.cancel()
         let targetApp = captureTargetApplicationForSelection()
         let hideBackgroundSettingsAfterCapture = targetApp != nil
+        let ownCapturable = visibleOwnCapturableWindows()
+        let previousOwnKeyWindow: NSWindow? = targetApp == nil
+            ? ownCapturable.first(where: { $0 === NSApp.keyWindow })
+            : nil
+        let floatingOwnIDs = capturableOwnFloatingWindowIDs(from: ownCapturable)
         let wasEditorVisible = editorWindow?.isVisible == true
         let wasOverlayVisible = overlayWindow?.isVisible == true
         let restoreWindows = { [weak self] in
             guard let self else { return }
-            if wasEditorVisible { self.editorWindow?.makeKeyAndOrderFront(nil) }
+            if wasEditorVisible, let editor = self.editorWindow {
+                self.presentManagedWindow(editor, pinned: self.model.editorPinned)
+            }
             if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
+            if !wasEditorVisible && !wasOverlayVisible,
+               let previousOwnKeyWindow, previousOwnKeyWindow.isVisible {
+                previousOwnKeyWindow.makeKeyAndOrderFront(nil)
+            }
         }
-        var excludedIDs = Set<CGWindowID>()
-        if let editorWindow, editorWindow.isVisible {
-            excludedIDs.insert(CGWindowID(editorWindow.windowNumber))
-        }
-        if let overlayWindow, overlayWindow.isVisible {
-            excludedIDs.insert(CGWindowID(overlayWindow.windowNumber))
-        }
-        if let qrCodePanel, qrCodePanel.isVisible {
-            excludedIDs.insert(CGWindowID(qrCodePanel.windowNumber))
-        }
+        let excludedIDs = captureExcludedChromeWindowIDs()
         closeQRCodeResult()
         hideEditorWindow()
         overlayWindow?.orderOut(nil)
         let controller = SelectionCaptureController { [weak self] image, rect in
-            if hideBackgroundSettingsAfterCapture { self?.window?.orderOut(nil) }
+            if hideBackgroundSettingsAfterCapture { self?.hideSettingsWindowIfUnpinned() }
             self?.model.activity = nil
             self?.model.acceptImage(image, title: "截图 \(Date().formatted(.dateTime.hour().minute()))",
                                     translate: translate, recognizeOnly: recognizeOnly, inlineRect: rect)
@@ -1743,7 +1838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self.model.captureFailed(CaptureFailure.invalidSelection)
                     return
                 }
-                if hideBackgroundSettingsAfterCapture { self.window?.orderOut(nil) }
+                if hideBackgroundSettingsAfterCapture { self.hideSettingsWindowIfUnpinned() }
                 self.preparedCapture = (snapshot, screen)
                 self.model.activity = nil
                 self.model.acceptImage(image, title: "截图 \(Date().formatted(.dateTime.hour().minute()))", inlineRect: rect)
@@ -1751,24 +1846,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         controller.targetApplication = targetApp
         controller.initiallyExcludedWindowIDs = excludedIDs
+        controller.capturableOwnFloatingWindowIDs = floatingOwnIDs
         captureReturnApplication = controller.targetApplication
+        captureReturnOwnWindow = previousOwnKeyWindow
         controller.begin()
     }
 
+    private var isCaptureSessionActive: Bool {
+        captureController?.isActive == true ||
+        overlayWindow?.isVisible == true ||
+        recordingSession != nil ||
+        scrollCapture != nil
+    }
+
+    private func captureExcludedChromeWindowIDs() -> Set<CGWindowID> {
+        var ids = Set<CGWindowID>()
+        for candidate in [editorWindow, overlayWindow, qrCodePanel] {
+            if let candidate, candidate.isVisible {
+                ids.insert(CGWindowID(candidate.windowNumber))
+            }
+        }
+        return ids
+    }
+
+    /// Visible user-facing NookBox windows and panels that should stay on screen
+    /// (rather than being dismissed by activating a background app) when the
+    /// user triggers a screenshot, OCR, translation, or recording while using them.
+    private func visibleOwnCapturableWindows() -> [NSWindow] {
+        var candidates: [NSWindow?] = [
+            window, toolboxWindow, quickActionsWindow, quickToolWindow,
+            clipboardWindow, selectionTranslationPanel, finderActions.window
+        ]
+        candidates.append(contentsOf: pinnedWindows)
+        return candidates.compactMap { candidate in
+            guard let candidate, candidate.isVisible else { return nil }
+            return candidate
+        }
+    }
+
+    private func capturableOwnFloatingWindowIDs(from visibleWindows: [NSWindow]? = nil) -> Set<CGWindowID> {
+        let source = visibleWindows ?? visibleOwnCapturableWindows()
+        return Set(source.compactMap { candidate in
+            candidate.level.rawValue > NSWindow.Level.normal.rawValue
+                ? CGWindowID(candidate.windowNumber)
+                : nil
+        })
+    }
+
     private func hasVisibleOwnCapturableWindow() -> Bool {
-        let capturable: [NSWindow?] = [window, toolboxWindow, quickActionsWindow]
-        return capturable.contains { $0?.isVisible == true }
+        !visibleOwnCapturableWindows().isEmpty
     }
 
     /// Returns the external app that should keep focus during capture, or nil
-    /// when the user is actively viewing a NookBox window (such as Settings)
+    /// when the user is actively viewing a NookBox window (such as Launcher,
+    /// Clipboard, Selection Translation, Settings, Toolbox, or Pinned Images)
     /// so that window stays in front and can be captured directly.
     private func captureTargetApplicationForSelection() -> NSRunningApplication? {
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        if let front = NSWorkspace.shared.frontmostApplication {
-            if front.processIdentifier != ownPID { return front }
-            if hasVisibleOwnCapturableWindow() { return nil }
+        let front = NSWorkspace.shared.frontmostApplication
+        // When NookBox runs with `.accessory` policy (e.g. only Launcher,
+        // Selection Translation, or Pinned Images are visible), NSApp.isActive
+        // is true while NSWorkspace.frontmostApplication still reports the last
+        // regular app. Check NSApp.isActive first so we keep NookBox in front.
+        let ownAppIsActive = NSApp.isActive || front?.processIdentifier == ownPID
+        if CaptureSelectionGeometry.shouldKeepOwnAppActiveForSelection(
+            frontmostIsOwnApp: ownAppIsActive,
+            hasVisibleOwnCapturableWindow: hasVisibleOwnCapturableWindow()
+        ) {
+            return nil
         }
+        if let front, front.processIdentifier != ownPID { return front }
         return lastExternalApplication
     }
 
@@ -1794,17 +1941,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func showCaptureOverlay(image: NSImage, rect: NSRect) {
         model.activeEditor = "overlay"
-        overlayWindow?.orderOut(nil)
         if let preparedCapture {
             self.preparedCapture = nil
-            screenRegionEditor?.hide()
+            let previousOverlay = overlayWindow
+            let previousEditor = screenRegionEditor
             let controller = ScreenRegionEditorController(snapshot: preparedCapture.snapshot,
                 screen: preparedCapture.screen, selection: rect, model: model)
             screenRegionEditor = controller
             overlayWindow = controller.window
             controller.show()
+            if previousEditor?.window !== controller.window { previousEditor?.hide() }
+            if previousOverlay !== controller.window { previousOverlay?.orderOut(nil) }
             return
         }
+        overlayWindow?.orderOut(nil)
         screenRegionEditor = nil
         let screen = NSScreen.screens.first { $0.frame.intersects(rect) } ?? NSScreen.main
         let available = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1000, height: 800)
@@ -1837,15 +1987,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard recordingSession == nil, recordingClipboardTask == nil else { return }
         captureController?.cancel()
         let targetApp = captureTargetApplicationForSelection()
+        let ownCapturable = visibleOwnCapturableWindows()
+        let previousOwnKeyWindow: NSWindow? = targetApp == nil
+            ? ownCapturable.first(where: { $0 === NSApp.keyWindow })
+            : nil
+        let floatingOwnIDs = capturableOwnFloatingWindowIDs(from: ownCapturable)
+        let excludedIDs = captureExcludedChromeWindowIDs()
         let wasEditorVisible = editorWindow?.isVisible == true
         let wasOverlayVisible = overlayWindow?.isVisible == true
         let restore = { [weak self] in
             guard let self else { return }
-            if wasEditorVisible { self.editorWindow?.makeKeyAndOrderFront(nil) }
+            if wasEditorVisible, let editor = self.editorWindow {
+                self.presentManagedWindow(editor, pinned: self.model.editorPinned)
+            }
             if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
+            if !wasEditorVisible && !wasOverlayVisible,
+               let previousOwnKeyWindow, previousOwnKeyWindow.isVisible {
+                previousOwnKeyWindow.makeKeyAndOrderFront(nil)
+            }
         }
         model.activity = "拖动选择\(format.title)录制区域 · Esc 取消"
-        editorWindow?.orderOut(nil)
+        closeQRCodeResult()
+        hideEditorWindow()
         overlayWindow?.orderOut(nil)
         if useCurrentRegion(region, action: { [weak self] screen, local, global in
             self?.startRecording(screen: screen, local: local, global: global, format: format, autoStart: true)
@@ -1863,7 +2026,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         captureController = controller
         controller.targetApplication = targetApp
+        controller.initiallyExcludedWindowIDs = excludedIDs
+        controller.capturableOwnFloatingWindowIDs = floatingOwnIDs
         captureReturnApplication = controller.targetApplication
+        captureReturnOwnWindow = previousOwnKeyWindow
         controller.begin()
     }
 
@@ -1891,17 +2057,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         captureController?.cancel()
-        if model.draftImage != nil { model.discardDraft() }
+        if model.draftImage != nil { model.discardDraft(restoreFocus: false) }
         model.activity = "选择长截图区域"
         let targetApp = captureTargetApplicationForSelection()
+        let ownCapturable = visibleOwnCapturableWindows()
+        let previousOwnKeyWindow: NSWindow? = targetApp == nil
+            ? ownCapturable.first(where: { $0 === NSApp.keyWindow })
+            : nil
+        let floatingOwnIDs = capturableOwnFloatingWindowIDs(from: ownCapturable)
+        let excludedIDs = captureExcludedChromeWindowIDs()
         let wasEditorVisible = editorWindow?.isVisible == true
         let wasOverlayVisible = overlayWindow?.isVisible == true
         let restore = { [weak self] in
             guard let self else { return }
-            if wasEditorVisible { self.editorWindow?.makeKeyAndOrderFront(nil) }
+            if wasEditorVisible, let editor = self.editorWindow {
+                self.presentManagedWindow(editor, pinned: self.model.editorPinned)
+            }
             if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
+            if !wasEditorVisible && !wasOverlayVisible,
+               let previousOwnKeyWindow, previousOwnKeyWindow.isVisible {
+                previousOwnKeyWindow.makeKeyAndOrderFront(nil)
+            }
         }
-        editorWindow?.orderOut(nil)
+        closeQRCodeResult()
+        hideEditorWindow()
         overlayWindow?.orderOut(nil)
         if useCurrentRegion(region, action: { [weak self] screen, local, global in
             self?.startScrollCapture(mode, screen: screen, local: local, global: global, restore: {})
@@ -1918,7 +2097,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         captureController = selection
         selection.targetApplication = targetApp
+        selection.initiallyExcludedWindowIDs = excludedIDs
+        selection.capturableOwnFloatingWindowIDs = floatingOwnIDs
         captureReturnApplication = selection.targetApplication
+        captureReturnOwnWindow = previousOwnKeyWindow
         selection.begin()
     }
 
@@ -2345,6 +2527,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let closed = notification.object as? NSWindow else { return }
         pinnedWindows.removeAll { $0 === closed }
         if closed === editorWindow { model.closeEditor() }
+        if closed === toolboxWindow,
+           NSColorPanel.sharedColorPanelExists,
+           NSColorPanel.shared.isVisible {
+            NSColorPanel.shared.close()
+        }
         if openManagedWindows.remove(ObjectIdentifier(closed)) != nil {
             syncActivationPolicy()
         }
@@ -2629,6 +2816,133 @@ final class CaptureEditorWindow: NSWindow {
         // SwiftUI hover states and tooltips only work when the window forwards
         // mouse-moved events; without this the toolbar showed no hover label.
         acceptsMouseMovedEvents = true
+    }
+}
+
+extension AppDelegate {
+    /// Launches NookBox's compact screen eyedropper, copies the sampled HEX
+    /// color to the clipboard, and shows a brief confirmation toast.
+    func startScreenColorPicker() {
+        var excluded = Set<CGWindowID>()
+        if let launcherID = quickToolWindow?.windowNumber, launcherID > 0 {
+            excluded.insert(CGWindowID(launcherID))
+        }
+        if let toastID = colorToastPanel?.windowNumber, toastID > 0 {
+            excluded.insert(CGWindowID(toastID))
+        }
+        screenColorPicker.start(
+            excludingWindowIDs: excluded,
+            onPick: { [weak self] preview in
+                guard let self else { return }
+                let hex = preview.hexString
+                do {
+                    try self.clipboard.copyText(hex, successMessage: "已取色并复制：\(hex)")
+                } catch {
+                    self.model.errorMessage = "复制色值失败：\(error.localizedDescription)"
+                    return
+                }
+                self.showColorPickedToast(preview: preview)
+            }
+        )
+    }
+
+    private func showColorPickedToast(preview: LauncherColorPreview) {
+        colorToastTask?.cancel()
+        let panel: NSPanel
+        if let existing = colorToastPanel {
+            panel = existing
+        } else {
+            let created = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 260, height: 68),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            created.isOpaque = false
+            created.backgroundColor = .clear
+            created.hasShadow = false
+            created.level = .statusBar
+            created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            created.ignoresMouseEvents = true
+            created.isReleasedWhenClosed = false
+            colorToastPanel = created
+            panel = created
+        }
+
+        panel.appearance = model.appearanceMode.nsAppearance
+        let hostingView = NSHostingView(rootView: ColorPickedToastView(preview: preview))
+        hostingView.layoutSubtreeIfNeeded()
+        let fitted = hostingView.fittingSize
+        panel.contentView = hostingView
+        panel.setContentSize(fitted)
+
+        let targetScreen = LauncherWindowGeometry.screen(containing: NSEvent.mouseLocation, in: NSScreen.screens)
+            ?? NSScreen.main
+        let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let originX = (visible.midX - fitted.width / 2).rounded()
+        let originY = (visible.maxY - fitted.height - 28).rounded()
+        panel.setFrameOrigin(NSPoint(x: originX, y: originY))
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+
+        colorToastTask = Task { @MainActor [weak self, weak panel] in
+            try? await Task.sleep(for: .milliseconds(1800))
+            guard !Task.isCancelled, let panel else { return }
+            await NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                panel.animator().alphaValue = 0
+            }
+            guard !Task.isCancelled else { return }
+            panel.orderOut(nil)
+            panel.alphaValue = 1
+            self?.colorToastTask = nil
+        }
+    }
+}
+
+private struct ColorPickedToastView: View {
+    let preview: LauncherColorPreview
+
+    var body: some View {
+        HStack(spacing: 9) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(red: preview.redFraction, green: preview.greenFraction, blue: preview.blueFraction))
+                .frame(width: 24, height: 24)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.primary.opacity(0.18), lineWidth: 1)
+                )
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 5) {
+                    Text(preview.hexString)
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Palette.ink)
+                    HStack(spacing: 3) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(L("已复制到剪贴板"))
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(Palette.success)
+                }
+                Text(preview.rgbString)
+                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Palette.panel)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Palette.line, lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 5)
+        )
+        .padding(16)
     }
 }
 

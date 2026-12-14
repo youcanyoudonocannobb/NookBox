@@ -29,7 +29,7 @@ struct AppUpdaterChecks {
               "tag_name": "v0.2.0",
               "name": "NookBox 0.2.0",
               "body": "Bug fixes and improvements",
-              "html_url": "https://github.com/youcanyoudonocannobb/shiguang-screenshot/releases/tag/v0.2.0",
+              "html_url": "https://github.com/youcanyoudonocannobb/NookBox/releases/tag/v0.2.0",
               "draft": false,
               "prerelease": false,
               "published_at": "2026-12-12T08:00:00Z",

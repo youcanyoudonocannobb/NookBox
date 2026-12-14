@@ -27,6 +27,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Test Finder Actions
         run: bash scripts/test-finder-actions.sh
@@ -139,26 +141,75 @@ jobs:
             dist/${{ steps.meta.outputs.archive_name }}.sha256
           if-no-files-found: error
 
+      - name: Generate release notes
+        id: notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          python3 - "$TAG" "$NOTES_FILE" <<'PY'
+          import os, re, subprocess, sys
+
+          tag, out_path = sys.argv[1], sys.argv[2]
+
+          # 1. Prefer curated release notes in CHANGELOG.md matching this tag.
+          if os.path.exists("CHANGELOG.md"):
+              text = open("CHANGELOG.md", encoding="utf-8").read()
+              pattern = rf"^##\s+\[?{re.escape(tag)}\]?[^\n]*\n(.*?)(?=^##\s+|\Z)"
+              match = re.search(pattern, text, flags=re.M | re.S)
+              if match and match.group(1).strip():
+                  with open(out_path, "w", encoding="utf-8") as fh:
+                      fh.write(match.group(1).strip() + "\n")
+                  sys.exit(0)
+
+          # 2. Otherwise categorize git commits since the previous tag.
+          tags = subprocess.check_output(
+              ["git", "tag", "--sort=-v:refname"], text=True
+          ).splitlines()
+          prev = next((t for t in tags if t != tag), "")
+          rev_range = f"{prev}..{tag}" if prev else tag
+          subjects = subprocess.check_output(
+              ["git", "log", rev_range, "--no-merges", "--pretty=format:%s"], text=True
+          ).splitlines()
+
+          features, fixes, improvements = [], [], []
+          for line in subjects:
+              line = line.strip()
+              if not line:
+                  continue
+              lower = line.lower()
+              if lower.startswith(("feat", "add")):
+                  features.append(line)
+              elif lower.startswith(("fix", "bug")):
+                  fixes.append(line)
+              else:
+                  improvements.append(line)
+
+          sections = []
+          if features:
+              sections.append("### 更新项\n" + "\n".join(f"- {x}" for x in features))
+          if fixes:
+              sections.append("### 修复的 Bug\n" + "\n".join(f"- {x}" for x in fixes))
+          if improvements:
+              sections.append("### 优化项\n" + "\n".join(f"- {x}" for x in improvements))
+          if not sections:
+              sections.append("### 优化项\n- 常规版本维护与体验优化")
+
+          with open(out_path, "w", encoding="utf-8") as fh:
+              fh.write("\n\n".join(sections) + "\n")
+          PY
+          echo "path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub release
         if: steps.meta.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ${{ steps.meta.outputs.app_name }} ${{ steps.meta.outputs.version }}
-          generate_release_notes: true
+          generate_release_notes: false
           files: |
             dist/${{ steps.meta.outputs.archive_name }}.dmg
             dist/${{ steps.meta.outputs.archive_name }}.zip
             dist/${{ steps.meta.outputs.archive_name }}.sha256
-          body: |
-            ## 安装
-
-            1. 下载 `${{ steps.meta.outputs.archive_name }}.dmg`
-            2. 打开 DMG，把 ${{ steps.meta.outputs.app_name }} 拖到「应用程序」
-            3. 首次启动授予「屏幕录制」权限，划词翻译与自动长截图另需「辅助功能」
-
-            校验下载 `shasum -a 256 -c ${{ steps.meta.outputs.archive_name }}.sha256`
-
-            要求 macOS 15 或以上，Apple Silicon。
-
-            首次打开若提示“无法验证开发者”，请右键应用选「打开」；仓库未配置 Apple Developer 证书时，CI 产物为临时签名，未经公证。
+          body_path: ${{ steps.notes.outputs.path }}

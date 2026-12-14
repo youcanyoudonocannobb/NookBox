@@ -174,6 +174,7 @@ enum LauncherActiveMode: Equatable, Hashable {
 enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     case toolbox
     case qrGenerator
+    case colorPicker
     case regionCapture
     case ocrCapture
     case captureTranslate
@@ -191,6 +192,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return L("工具箱")
         case .qrGenerator: return L("二维码生成")
+        case .colorPicker: return L("屏幕取色")
         case .regionCapture: return L("区域截图")
         case .ocrCapture: return L("截图识别文字")
         case .captureTranslate: return L("截图并翻译")
@@ -208,6 +210,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return L("JSON、Base64、URL 与编码转换")
         case .qrGenerator: return L("输入链接或文本，自定义样式生成二维码")
+        case .colorPicker: return L("在屏幕任意位置吸取颜色，自动复制 HEX 色值到剪贴板")
         case .regionCapture: return L("框选屏幕区域进行标注、OCR 或原图翻译")
         case .ocrCapture: return L("框选屏幕区域直接识别提取文字")
         case .captureTranslate: return L("框选屏幕文字并直接翻译")
@@ -225,6 +228,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return "wrench.and.screwdriver"
         case .qrGenerator: return "qrcode"
+        case .colorPicker: return "eyedropper"
         case .regionCapture: return "viewfinder"
         case .ocrCapture: return "text.viewfinder"
         case .captureTranslate: return "character.bubble"
@@ -244,6 +248,8 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
             return ["json", "工具箱", "编码", "解码", "toolbox", "gjx"]
         case .qrGenerator:
             return ["qr", "qrcode", "二维码", "生成二维码", "链接转二维码", "ewm", "草料"]
+        case .colorPicker:
+            return ["color", "pick", "picker", "eyedropper", "取色", "吸色", "屏幕取色", "页面取色", "qs"]
         case .regionCapture:
             return ["截图", "区域截图", "screenshot", "capture", "ss", "jt"]
         case .ocrCapture:
@@ -316,6 +322,7 @@ struct QuickToolView: View {
     @StoredState private var translationError: String?
     @StoredState private var translationSerial = 0
     @StoredState private var translationConfiguration: TranslationSession.Configuration?
+    @StoredState private var translationTask: Task<Void, Never>?
     @StoredState private var translationTimeoutTask: Task<Void, Never>?
     @StoredState private var fileEntries: [LauncherEntry] = []
     @StoredState private var fileEntriesQuery = ""
@@ -549,11 +556,15 @@ struct QuickToolView: View {
 
         let builtins = LauncherBuiltinAction.matching(trimmedQuery)
         let exactQR = builtins.first == .qrGenerator && LauncherBuiltinAction.qrGenerator.keywords.contains(lower)
+        let exactColorPicker = builtins.contains(.colorPicker) && LauncherBuiltinAction.colorPicker.keywords.contains(lower)
         let systemMatches = SystemPowerAction.matches(for: trimmedQuery)
         let highPrioritySystem = systemMatches.filter(\.isHighPriority)
         let otherSystem = systemMatches.filter { !$0.isHighPriority }
 
         var result: [Row] = []
+        if exactColorPicker {
+            result.append(.builtin(.colorPicker))
+        }
         if exactQR {
             result.append(.builtin(.qrGenerator))
         }
@@ -564,7 +575,12 @@ struct QuickToolView: View {
         let appMatches = index.matchingApplications(trimmedQuery, limit: maximumEntries)
         result += appMatches.map(Row.entry)
         result += otherSystem.prefix(2).map { .system($0.action) }
-        let remainingBuiltins = exactQR ? builtins.filter { $0 != .qrGenerator } : builtins
+        let promotedBuiltins: Set<LauncherBuiltinAction> = Set(
+            [exactColorPicker ? .colorPicker : nil, exactQR ? .qrGenerator : nil].compactMap { $0 }
+        )
+        let remainingBuiltins = promotedBuiltins.isEmpty
+            ? builtins
+            : builtins.filter { !promotedBuiltins.contains($0) }
         result += remainingBuiltins.prefix(2).map(Row.builtin)
         let appPaths = Set(appMatches.map(\.url.path))
         let localFileMatches = mergedLocalFiles(limit: maximumEntries, allowSingleCharacter: false, excludeApps: true)
@@ -732,6 +748,7 @@ struct QuickToolView: View {
         }
         .onDisappear {
             removeKeyMonitor()
+            translationTask?.cancel()
             translationTimeoutTask?.cancel()
             fileSearchTask?.cancel()
             shrinkTask?.cancel()
@@ -790,7 +807,7 @@ struct QuickToolView: View {
     private func handleLocalKeyEvent(_ event: NSEvent) -> Bool {
         guard let window = event.window,
               window.isKeyWindow,
-              window.level == .floating else {
+              window is QuickToolPanel else {
             return false
         }
         if let textView = window.firstResponder as? NSTextView, textView.hasMarkedText() {
@@ -1147,7 +1164,7 @@ struct QuickToolView: View {
                 badge: nil,
                 detail: action.detail,
                 trailingText: nil,
-                actionLabel: L("打开")
+                actionLabel: action == .colorPicker ? L("取色") : L("打开")
             )
         case .system(let action):
             actionCardRow(
@@ -1625,6 +1642,12 @@ struct QuickToolView: View {
             model.requestedToolboxTab = "qrcode"
             model.showToolbox?()
             onClose(false)
+        case .colorPicker:
+            onClose(true)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(70))
+                model.pickScreenColor?()
+            }
         case .clipboard:
             model.showClipboard?()
             onClose(false)
@@ -1774,11 +1797,15 @@ struct QuickToolView: View {
         }
     }
 
-    /// Chinese arguments go through the built-in glossary first and fall back
-    /// to the system translator when the glossary cannot cover the phrase.
+    /// Chinese arguments go through the built-in offline glossary first and
+    /// fall back to the user's configured translation provider (Google / AI /
+    /// Apple) so Apple's language-pack download dialog never pops up unless
+    /// Apple Translation is explicitly selected.
     private func updateTranslation(for invocation: QuickLauncherInvocation?) {
         translationSerial += 1
         let serial = translationSerial
+        translationTask?.cancel()
+        translationTask = nil
         translationTimeoutTask?.cancel()
         guard let invocation, case .variable = invocation.command else {
             clearTranslation()
@@ -1804,25 +1831,76 @@ struct QuickToolView: View {
         translatedEnglish = ""
         translationError = nil
         isTranslatingChinese = true
-        Task { @MainActor in
+        translationConfiguration = nil
+
+        let aiConfig = model.aiConfiguration
+        let aiKey = model.aiAPIKey
+        let hasAICredentials = aiConfig.allowsEmptyAPIKey ||
+            !aiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let provider = QuickLauncherTranslation.effectiveProvider(
+            configured: model.translationProvider,
+            aiConfigured: aiConfig.isConfigured,
+            aiHasCredentials: hasAICredentials
+        )
+        let googleService = model.googleTranslationService
+
+        translationTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
-            guard serial == translationSerial, requestedChinese == value else { return }
-            let source = Locale.Language(identifier: "zh-Hans")
-            let target = Locale.Language(identifier: "en")
-            var configuration = TranslationSession.Configuration(source: source, target: target)
-            // Invalidate so SwiftUI starts a fresh task for each new phrase.
-            configuration.invalidate()
-            translationConfiguration = configuration
-            translationTimeoutTask = Task { @MainActor in
-                do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                guard serial == translationSerial, isTranslatingChinese else { return }
-                isTranslatingChinese = false
-                translationError = L("中文翻译超时，请重新输入或稍后重试。")
+            guard !Task.isCancelled, serial == translationSerial, requestedChinese == value else { return }
+            switch provider {
+            case .google:
+                do {
+                    let result = try await googleService.translate(
+                        text: value,
+                        source: "zh-Hans",
+                        target: "en"
+                    )
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: result, error: nil)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: nil, error: error.localizedDescription)
+                }
+            case .ai:
+                do {
+                    let result = try await AITranslationService().translateWithProtocolFallback(
+                        text: value,
+                        source: "zh-Hans",
+                        target: "en",
+                        configuration: aiConfig,
+                        apiKey: aiKey
+                    )
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    model.applyDetectedAIAPI(result.api)
+                    finishTranslation(request: value, english: result.text, error: nil)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: nil, error: error.localizedDescription)
+                }
+            case .apple:
+                let source = Locale.Language(identifier: "zh-Hans")
+                let target = Locale.Language(identifier: "en")
+                var configuration = TranslationSession.Configuration(source: source, target: target)
+                // Invalidate so SwiftUI starts a fresh task for each new phrase.
+                configuration.invalidate()
+                translationConfiguration = configuration
+                translationTimeoutTask = Task { @MainActor in
+                    do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                    guard serial == translationSerial, isTranslatingChinese else { return }
+                    isTranslatingChinese = false
+                    translationError = L("中文翻译超时，请重新输入或稍后重试。")
+                }
             }
         }
     }
 
     private func clearTranslation() {
+        translationTask?.cancel()
+        translationTask = nil
         translationTimeoutTask?.cancel()
         translationTimeoutTask = nil
         requestedChinese = ""

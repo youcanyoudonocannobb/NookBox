@@ -287,19 +287,6 @@ struct AnnotationToolbar: View {
                 if !Self.markColors.contains(model.markColor.uppercased()) {
                     colorSwatch(model.markColor)
                 }
-                colorDivider
-                Button {
-                    styleTool = nil
-                    model.tool = .picker
-                } label: {
-                    Image(systemName: "eyedropper")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .frame(width: 26, height: 26)
-                        .foregroundStyle(Palette.ink)
-                }
-                .buttonStyle(ToolbarActionStyle())
-                .help("从截图取色")
-                .accessibilityLabel("从截图取色")
             }
             if supportsShapeFill(tool) {
                 if supportsColor(tool) { colorDivider }
@@ -558,7 +545,7 @@ struct AnnotationToolbar: View {
     }
 
     private var moreToolsActive: Bool {
-        model.tool == .highlighter || model.tool == .redact
+        model.tool == .highlighter
     }
 
     private var moreToolsPanel: some View {
@@ -568,23 +555,6 @@ struct AnnotationToolbar: View {
                 .foregroundStyle(Palette.ink)
 
             moreToolRow(.highlighter)
-            moreToolRow(.redact)
-
-            HStack(spacing: 10) {
-                Label("填充矩形和椭圆", systemImage: "circle.lefthalf.filled")
-                Spacer(minLength: 0)
-                Toggle("", isOn: $model.fillShapes)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Palette.accent)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 10)
-            .frame(height: 36)
-            .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line, lineWidth: 1))
 
             Rectangle().fill(Palette.divider).frame(height: 1)
 

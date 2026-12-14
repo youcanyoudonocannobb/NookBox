@@ -899,10 +899,13 @@ struct EditorFeatureChecks {
 
     /// Number keys follow the toolbar, so the n-th button is key n.
     static func toolShortcutsFollowToolbarOrder() async throws {
-        let picked = (1...9).map { MarkTool.forShortcut(String($0)) }
+        let picked = (1...MarkTool.toolbarOrder.count).map { MarkTool.forShortcut(String($0)) }
         try require(picked == MarkTool.toolbarOrder.map { Optional($0) },
-                    "Keys 1–9 must pick the toolbar tools in order (got \(picked))")
+                    "Keys 1–\(MarkTool.toolbarOrder.count) must pick the toolbar tools in order (got \(picked))")
+        try require(!MarkTool.toolbarOrder.contains(.picker),
+                    "Eyedropper (.picker) must not appear in the screen selection toolbar")
         try require(MarkTool.forShortcut("0") == nil &&
+                    MarkTool.forShortcut("9") == nil &&
                     MarkTool.forShortcut("10") == nil &&
                     MarkTool.forShortcut("a") == nil,
                     "Other keys must not pick a tool")
@@ -3674,7 +3677,47 @@ struct EditorFeatureChecks {
                 layer: 3, alpha: 1, ownerPID: 42, ownPID: 42,
                 ownerName: "NookBox", windowNumber: 11, excludedWindowIDs: [], bounds: bounds
             ),
-            "NookBox floating panels must stay excluded from hover window-snap"
+            "Unlisted NookBox floating panels must stay excluded from hover window-snap"
+        )
+        try require(
+            CaptureSelectionGeometry.shouldIncludeWindowCandidate(
+                layer: 3, alpha: 1, ownerPID: 42, ownPID: 42,
+                ownerName: "NookBox", windowNumber: 11, excludedWindowIDs: [],
+                capturableOwnFloatingWindowIDs: [11], bounds: bounds
+            ),
+            "Explicitly capturable NookBox floating panels (such as Launcher or pinned windows) must be selectable"
+        )
+        try require(
+            CaptureSelectionGeometry.shouldKeepOwnAppActiveForSelection(
+                frontmostIsOwnApp: true, hasVisibleOwnCapturableWindow: true
+            ) &&
+            !CaptureSelectionGeometry.shouldKeepOwnAppActiveForSelection(
+                frontmostIsOwnApp: false, hasVisibleOwnCapturableWindow: true
+            ) &&
+            !CaptureSelectionGeometry.shouldKeepOwnAppActiveForSelection(
+                frontmostIsOwnApp: true, hasVisibleOwnCapturableWindow: false
+            ),
+            "NookBox should stay active for capture only when frontmost with a visible capturable window"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldDismissLauncherOnResignKey(
+                isPinned: false, isCaptureSessionActive: true
+            ) &&
+            !CaptureSelectionGeometry.shouldDismissLauncherOnResignKey(
+                isPinned: true, isCaptureSessionActive: false
+            ) &&
+            CaptureSelectionGeometry.shouldDismissLauncherOnResignKey(
+                isPinned: false, isCaptureSessionActive: false
+            ),
+            "Unpinned launcher must stay visible during capture sessions and dismiss when switching to other NookBox windows"
+        )
+        try require(
+            QuickLauncherTranslation.effectiveProvider(configured: .google, aiConfigured: false, aiHasCredentials: false) == .google &&
+            QuickLauncherTranslation.effectiveProvider(configured: .ai, aiConfigured: true, aiHasCredentials: true) == .ai &&
+            QuickLauncherTranslation.effectiveProvider(configured: .ai, aiConfigured: false, aiHasCredentials: false) == .google &&
+            QuickLauncherTranslation.effectiveProvider(configured: .ai, aiConfigured: true, aiHasCredentials: false) == .google &&
+            QuickLauncherTranslation.effectiveProvider(configured: .apple, aiConfigured: false, aiHasCredentials: false) == .apple,
+            "Launcher variable-naming translation must follow configured Google/AI/Apple provider and never force Apple Translation unexpectedly"
         )
         try require(
             !CaptureSelectionGeometry.shouldIncludeWindowCandidate(
@@ -3869,7 +3912,7 @@ struct EditorFeatureChecks {
     }
 
     static func qrCodeGeneratorChecks() throws {
-        let target = "https://github.com/youcanyoudonocannobb/shiguang-screenshot"
+        let target = "https://github.com/youcanyoudonocannobb/NookBox"
         let matrix = try requireValue(QRCodeGenerator.matrix(for: target, correctionLevel: .high),
                                       "QR matrix must be generated")
         try require(matrix.count >= 21 && matrix.allSatisfy { $0.count == matrix.count },
@@ -4013,8 +4056,11 @@ struct EditorFeatureChecks {
             "Screenshot/OCR/translate must freeze displays while recording/scroll stays live"
         )
         try require(
-            CaptureSelectionGeometry.shouldActivateAppForSelection(
+            !CaptureSelectionGeometry.shouldActivateAppForSelection(
                 hasFrozenSnapshots: true, targetApplicationIsNil: false, hasExternalPopupMenu: false
+            ) &&
+            CaptureSelectionGeometry.shouldActivateAppForSelection(
+                hasFrozenSnapshots: true, targetApplicationIsNil: false, hasExternalPopupMenu: true
             ) &&
             CaptureSelectionGeometry.shouldActivateAppForSelection(
                 hasFrozenSnapshots: false, targetApplicationIsNil: false, hasExternalPopupMenu: true
@@ -4025,8 +4071,33 @@ struct EditorFeatureChecks {
             !CaptureSelectionGeometry.shouldActivateAppForSelection(
                 hasFrozenSnapshots: false, targetApplicationIsNil: false, hasExternalPopupMenu: false
             ),
-            "App activation policy must break modal menu grabs when frozen or popup menu is open"
+            "Normal frozen screenshots must stay non-activating for Stage Manager, activating only for NookBox windows or open external popup menus"
         )
+
+        // Focus must be handed back before hiding the fullscreen capture overlay
+        // on both confirm (✓) and user cancel (Esc/✕), but skipped when pinning.
+        let model = AppModel()
+        var events: [String] = []
+        model.publishImage = { _ in }
+        model.didCopyCapture = { events.append("restoreCopy") }
+        model.didDiscardCapture = { events.append("restoreDiscard") }
+        model.closeCaptureOverlay = { events.append("closeOverlay") }
+        model.pinImage = { _, _ in events.append("pin") }
+        let sample = NSImage(size: NSSize(width: 40, height: 40))
+        model.acceptImage(sample, title: "test", inlineRect: CGRect(x: 10, y: 10, width: 40, height: 40), presentEditor: false)
+        model.confirmDraft()
+        try require(events == ["restoreCopy", "closeOverlay"],
+                    "Confirming a capture must restore focus before ordering out the overlay, got \(events)")
+        events.removeAll()
+        model.acceptImage(sample, title: "test", inlineRect: CGRect(x: 10, y: 10, width: 40, height: 40), presentEditor: false)
+        model.discardDraft()
+        try require(events == ["restoreDiscard", "closeOverlay"],
+                    "Cancelling a capture must restore focus before ordering out the overlay, got \(events)")
+        events.removeAll()
+        model.acceptImage(sample, title: "test", inlineRect: CGRect(x: 10, y: 10, width: 40, height: 40), presentEditor: false)
+        model.requestPin()
+        try require(events == ["closeOverlay", "pin"],
+                    "Pinning a capture must not steal focus back to the previous app, got \(events)")
     }
 
     static func launcherMultiMonitorPlacementChecks() throws {
@@ -4194,6 +4265,69 @@ struct EditorFeatureChecks {
         }
     }
 
+    static func screenColorPickerFormatterChecks() throws {
+        let brandBlue = NSColor(srgbRed: 12.0 / 255.0, green: 110.0 / 255.0, blue: 243.0 / 255.0, alpha: 1.0)
+        try require(ScreenColorPickerFormatter.hexString(from: brandBlue) == "#0C6EF3",
+                    "sRGB color should format as uppercase #RRGGBB")
+        try require(ScreenColorPickerFormatter.rgbString(from: brandBlue) == "rgb(12, 110, 243)",
+                    "sRGB color should format as rgb(r, g, b)")
+
+        let white = NSColor(white: 1.0, alpha: 1.0)
+        try require(ScreenColorPickerFormatter.hexString(from: white) == "#FFFFFF",
+                    "grayscale white should convert cleanly to #FFFFFF")
+        let black = NSColor(white: 0.0, alpha: 1.0)
+        try require(ScreenColorPickerFormatter.hexString(from: black) == "#000000",
+                    "grayscale black should convert cleanly to #000000")
+
+        let wideGamutRed = NSColor(displayP3Red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)
+        let p3Hex = ScreenColorPickerFormatter.hexString(from: wideGamutRed) ?? ""
+        try require(!p3Hex.isEmpty, "Display P3 color should convert into sRGB hex")
+        try require(p3Hex.hasPrefix("#") && p3Hex.count == 7,
+                    "Display P3 color should clamp into a valid 7-char #RRGGBB string, got \(p3Hex)")
+
+        // Compact loupe stays nimble and flips cleanly near screen edges.
+        try require(ScreenColorLoupeGeometry.cardSize.width <= 110 && ScreenColorLoupeGeometry.cardSize.height <= 140,
+                    "Screen color picker loupe should stay compact (got \(ScreenColorLoupeGeometry.cardSize))")
+        let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let nearRightBottom = ScreenColorLoupeGeometry.loupeRect(for: CGPoint(x: 1420, y: 20), in: bounds)
+        try require(nearRightBottom.maxX <= bounds.maxX - 8 && nearRightBottom.minY >= bounds.minY + 8,
+                    "Loupe must flip inside bounds near right/bottom edges (got \(nearRightBottom))")
+        let topLeftPixel = ScreenColorLoupeGeometry.pixelCoordinate(
+            for: CGPoint(x: 0, y: 900), viewSize: CGSize(width: 1440, height: 900),
+            bitmapWidth: 2880, bitmapHeight: 1800
+        )
+        try require(topLeftPixel.x == 0 && topLeftPixel.y == 0,
+                    "AppKit top-left point must map to bitmap (0, 0), got \(topLeftPixel)")
+    }
+
+    static func qrResultPopoverPlacementChecks() throws {
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelSize = CGSize(width: 420, height: 112)
+        let selection = CGRect(x: 340, y: 160, width: 420, height: 420)
+        let toolbar = CGRect(x: 240, y: 100, width: 760, height: 46)
+
+        // Plenty of room on the right -> must sit right of selection without overlapping it or toolbar.
+        let rightOrigin = CaptureSelectionGeometry.qrResultOrigin(
+            panelSize: panelSize, selection: selection, toolbar: toolbar,
+            visible: visible, mouse: CGPoint(x: 750, y: 170)
+        )
+        let rightRect = CGRect(origin: rightOrigin, size: panelSize)
+        try require(rightRect.minX >= selection.maxX + 10,
+                    "QR popover should sit to the right of selection when room exists (got \(rightRect))")
+        try require(!rightRect.intersects(selection) && !rightRect.intersects(toolbar),
+                    "QR popover must not overlap selection or toolbar (got \(rightRect))")
+
+        // Selection near right edge -> flips to the left of selection.
+        let rightEdgeSelection = CGRect(x: 980, y: 160, width: 420, height: 420)
+        let leftOrigin = CaptureSelectionGeometry.qrResultOrigin(
+            panelSize: panelSize, selection: rightEdgeSelection, toolbar: toolbar,
+            visible: visible, mouse: CGPoint(x: 1380, y: 170)
+        )
+        let leftRect = CGRect(origin: leftOrigin, size: panelSize)
+        try require(leftRect.maxX <= rightEdgeSelection.minX - 10 && !leftRect.intersects(rightEdgeSelection),
+                    "QR popover should flip left when selection is near right edge (got \(leftRect))")
+    }
+
     static func main() async {
         var checks: [(String, () async throws -> Void)] = [
             ("legacy_history_and_text_roundtrip", legacyMarks),
@@ -4263,7 +4397,9 @@ struct EditorFeatureChecks {
             ("launcher_local_file_search_checks", launcherLocalFileSearchChecks),
             ("right_click_selection_capture_checks", rightClickSelectionCaptureChecks),
             ("launcher_multi_monitor_placement_checks", launcherMultiMonitorPlacementChecks),
-            ("launcher_system_power_action_checks", launcherSystemPowerActionChecks)
+            ("launcher_system_power_action_checks", launcherSystemPowerActionChecks),
+            ("screen_color_picker_formatter_checks", screenColorPickerFormatterChecks),
+            ("qr_result_popover_placement_checks", qrResultPopoverPlacementChecks)
         ]
         if !ProcessInfo.processInfo.arguments.contains("--skip-video") { checks.append(("playable_mp4_and_animated_gif_export", movieAndGIF)) }
         var failures = 0

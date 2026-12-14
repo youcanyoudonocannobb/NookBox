@@ -6,13 +6,13 @@
     <a href="README.md">English</a> · <strong>简体中文</strong>
   </p>
   <p>
-    <a href="https://github.com/youcanyoudonocannobb/shiguang-screenshot/releases/latest"><img src="https://img.shields.io/github/v/release/youcanyoudonocannobb/shiguang-screenshot?style=flat-square&color=0C6EF3" alt="最新版本"></a>
+    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><img src="https://img.shields.io/github/v/release/youcanyoudonocannobb/NookBox?style=flat-square&color=0C6EF3" alt="最新版本"></a>
     <img src="https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple" alt="macOS 15+ Apple Silicon">
     <img src="https://img.shields.io/badge/Swift%206-AppKit%20%2B%20SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6 AppKit & SwiftUI">
     <img src="https://img.shields.io/badge/第三方依赖-零依赖-10B981?style=flat-square" alt="零第三方依赖">
   </p>
   <p>
-    <a href="https://github.com/youcanyoudonocannobb/shiguang-screenshot/releases/latest"><strong>下载最新 DMG</strong></a> ·
+    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><strong>下载最新 DMG</strong></a> ·
     <a href="#界面与动图演示">动图演示</a> ·
     <a href="#默认全局快捷键">快捷键</a> ·
     <a href="docs/BUILDING.md">源码编译</a>
@@ -93,7 +93,7 @@
 
 ## 安装与上手
 
-1. 前往 [最新版发布页](https://github.com/youcanyoudonocannobb/shiguang-screenshot/releases/latest) 下载 DMG，将 **NookBox.app** 拖入「应用程序」。
+1. 前往 [最新版发布页](https://github.com/youcanyoudonocannobb/NookBox/releases/latest) 下载 DMG，将 **NookBox.app** 拖入「应用程序」。
 2. 打开应用，点击菜单栏图标或按 `⌥⇧S` 开始截图，首次按 macOS 提示授予「屏幕录制」权限。
 3. 如需使用划词翻译、自动长截图或启动台/剪贴板光标自动粘贴，请一并开启「辅助功能」权限。
 4. 如需使用访达超级右键，在「偏好设置 → 效率工具 → 超级右键」点击「系统设置」启用 NookBox 的访达扩展；需要跨系统目录操作时可按需开启「完整磁盘访问」。
@@ -122,4 +122,4 @@
 ## 开发与反馈
 
 使用 Swift 6、SwiftUI 与 AppKit 原生构建，零第三方依赖。
-[编译、测试与打包指南](docs/BUILDING.md) · [提交问题或建议](https://github.com/youcanyoudonocannobb/shiguang-screenshot/issues)
+[编译、测试与打包指南](docs/BUILDING.md) · [提交问题或建议](https://github.com/youcanyoudonocannobb/NookBox/issues)

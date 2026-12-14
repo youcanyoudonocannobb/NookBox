@@ -123,7 +123,7 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.3"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.4"
     }
 
     private var appBuild: String {
@@ -243,7 +243,7 @@ struct SettingsView: View {
             MSnipThemeToggleButton(model: model, showsLabel: showsThemeLabel)
 
             Button {
-                if let url = URL(string: "https://github.com/youcanyoudonocannobb/shiguang-screenshot") {
+                if let url = URL(string: "https://github.com/youcanyoudonocannobb/NookBox") {
                     NSWorkspace.shared.open(url)
                 }
             } label: {

@@ -423,11 +423,13 @@ final class AppModel: ObservableObject {
     var beginScrollCapture: ((ScrollCaptureMode, CGRect?) -> Void)?
     var showClipboard: (() -> Void)?
     var showQuickActions: (() -> Void)?
+    var pickScreenColor: (() -> Void)?
     /// Payloads of the QR codes found in the current screenshot.
     var showQRCodes: (([String]) -> Void)?
     var openPreferences: (() -> Void)?
     var translateSelection: (() -> Void)?
     var didCopyCapture: (() -> Void)?
+    var didDiscardCapture: (() -> Void)?
     var publishImage: (NSImage) throws -> Void = { image in
         guard let png = image.pngData else { throw LocalError.image }
         let item = NSPasteboardItem()
@@ -1132,12 +1134,12 @@ final class AppModel: ObservableObject {
         if historyFailed { draftImage = nil; selectedID = nil; errorMessage = nil }
         captureRect = nil
         hideEditor?()
+        didCopyCapture?()
         closeCaptureOverlay?()
         notice = historyFailed ? "已复制到剪贴板，截图历史未能保存。" : "已复制到剪贴板，可按 ⌘V 粘贴。"
-        didCopyCapture?()
     }
 
-    func discardDraft() {
+    func discardDraft(restoreFocus: Bool = true) {
         guard draftImage != nil || image != nil else { return }
         if isRecognizing { cancelRecognition() }
         if translationJob != nil { cancelTranslation() }
@@ -1145,6 +1147,7 @@ final class AppModel: ObservableObject {
         clearQRCodeFeedback()
         // Hide both hosts before clearing the image so cancellation cannot expose a text editor.
         hideEditor?()
+        if restoreFocus { didDiscardCapture?() }
         closeCaptureOverlay?()
         draftImage = nil
         captureRect = nil
@@ -1251,7 +1254,7 @@ final class AppModel: ObservableObject {
         if translationJob != nil { cancelTranslation() }
         persistCurrent()
         let region = captureRect
-        if draftImage != nil { discardDraft() }
+        if draftImage != nil { discardDraft(restoreFocus: false) }
         beginRecording?(format, region)
     }
 
@@ -1629,8 +1632,9 @@ final class AppModel: ObservableObject {
     }
 
     func capture(translate: Bool = false) {
-        guard !isBusy || isRecognizing || isTranslatingImage else { return }
+        guard !isBusy || isRecognizing || isTranslatingImage || translationJob != nil else { return }
         if isRecognizing { cancelRecognition() }
+        if translationJob != nil { cancelTranslation() }
         stopImageTranslation()
         // Legacy preflight can report false even when the System Settings switch is on.
         // Let ScreenCaptureKit attempt the user-requested capture and report actual denial.
@@ -1642,8 +1646,9 @@ final class AppModel: ObservableObject {
     }
 
     func captureForOCR() {
-        guard !isBusy || isRecognizing || isTranslatingImage else { return }
+        guard !isBusy || isRecognizing || isTranslatingImage || translationJob != nil else { return }
         if isRecognizing { cancelRecognition() }
+        if translationJob != nil { cancelTranslation() }
         stopImageTranslation()
         persistCurrent()
         errorMessage = nil
@@ -2315,7 +2320,7 @@ final class AppModel: ObservableObject {
         // Read the on-screen area before discarding the draft clears it.
         let pinRect = draftImage != nil ? captureRect : nil
         let wasDraft = draftImage != nil
-        if wasDraft { discardDraft() }
+        if wasDraft { discardDraft(restoreFocus: false) }
         // Create the pinned panel after dismissing the editor so the panel
         // receives key focus and can handle Esc immediately.
         pinImage(output, pinRect)

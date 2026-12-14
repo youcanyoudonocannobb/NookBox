@@ -1078,3 +1078,24 @@ private extension String {
         return first.uppercased() + dropFirst()
     }
 }
+
+enum QuickLauncherTranslation {
+    /// Resolves the translation provider used for launcher variable naming.
+    /// Respects Google / AI / Apple settings and falls back to Google if AI is
+    /// selected without credentials so macOS never prompts to download Apple's
+    /// offline language packs unexpectedly.
+    static func effectiveProvider(
+        configured: TranslationProvider,
+        aiConfigured: Bool,
+        aiHasCredentials: Bool
+    ) -> TranslationProvider {
+        switch configured {
+        case .google:
+            return .google
+        case .ai:
+            return (aiConfigured && aiHasCredentials) ? .ai : .google
+        case .apple:
+            return .apple
+        }
+    }
+}

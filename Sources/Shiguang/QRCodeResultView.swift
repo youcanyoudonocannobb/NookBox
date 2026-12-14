@@ -133,4 +133,53 @@ final class QRCodeResultPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
     }
+
+    override func sendEvent(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard event.type == .leftMouseDown,
+              event.clickCount == 1,
+              flags.intersection([.command, .control, .option]).isEmpty else {
+            super.sendEvent(event)
+            return
+        }
+
+        let startGlobal = ManualWindowDrag.globalLocation(of: event)
+        var drag = ManualWindowDrag()
+        var didStartDrag = false
+        defer {
+            if didStartDrag {
+                drag.end()
+                NSCursor.pop()
+            }
+        }
+
+        while let next = nextEvent(
+            matching: [.leftMouseDragged, .leftMouseUp],
+            until: .distantFuture,
+            inMode: .eventTracking,
+            dequeue: true
+        ) {
+            switch next.type {
+            case .leftMouseDragged:
+                let currentGlobal = ManualWindowDrag.globalLocation(of: next)
+                let distance = hypot(currentGlobal.x - startGlobal.x, currentGlobal.y - startGlobal.y)
+                if !didStartDrag && distance >= 3.5 {
+                    didStartDrag = true
+                    drag.begin(event, window: self)
+                    NSCursor.closedHand.push()
+                }
+                if didStartDrag {
+                    drag.drag(next, window: self, useVisibleFrame: true)
+                }
+            case .leftMouseUp:
+                if !didStartDrag {
+                    NSApp.postEvent(next, atStart: true)
+                    super.sendEvent(event)
+                }
+                return
+            default:
+                break
+            }
+        }
+    }
 }

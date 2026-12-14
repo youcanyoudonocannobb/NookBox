@@ -6,13 +6,13 @@
     <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
   </p>
   <p>
-    <a href="https://github.com/youcanyoudonocannobb/shiguang-screenshot/releases/latest"><img src="https://img.shields.io/github/v/release/youcanyoudonocannobb/shiguang-screenshot?style=flat-square&color=0C6EF3" alt="Latest release"></a>
+    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><img src="https://img.shields.io/github/v/release/youcanyoudonocannobb/NookBox?style=flat-square&color=0C6EF3" alt="Latest release"></a>
     <img src="https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple" alt="macOS 15+ Apple Silicon">
     <img src="https://img.shields.io/badge/Swift%206-AppKit%20%2B%20SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6 AppKit and SwiftUI">
     <img src="https://img.shields.io/badge/Dependencies-Zero%203rd%20Party-10B981?style=flat-square" alt="Zero third-party dependencies">
   </p>
   <p>
-    <a href="https://github.com/youcanyoudonocannobb/shiguang-screenshot/releases/latest"><strong>Download Latest DMG</strong></a> ·
+    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><strong>Download Latest DMG</strong></a> ·
     <a href="#visual-tour">Visual Tour</a> ·
     <a href="#default-global-shortcuts">Shortcuts</a> ·
     <a href="docs/BUILDING.md">Build from Source</a>
@@ -93,7 +93,7 @@ Pin any panel on top, switch between Light / Dark / System themes, choose from *
 
 ## Install & get started
 
-1. Download the DMG from the [latest release](https://github.com/youcanyoudonocannobb/shiguang-screenshot/releases/latest) and drag **NookBox.app** into `/Applications`.
+1. Download the DMG from the [latest release](https://github.com/youcanyoudonocannobb/NookBox/releases/latest) and drag **NookBox.app** into `/Applications`.
 2. Launch NookBox and click its menu bar icon (or press `⌥⇧S`) to capture. Grant **Screen Recording** permission when macOS prompts you.
 3. Grant **Accessibility** permission if you use selection translation, automatic scrolling screenshots, or auto-paste at cursor.
 4. For Finder context menu actions, open **Settings → Tools → Finder Actions**, click **System Settings**, and enable NookBox's Finder Sync extension. Grant **Full Disk Access** only if you want actions inside protected folders across your disk.
@@ -122,4 +122,4 @@ Every shortcut can be recorded or typed manually (including `Shift+Space`), and 
 ## Development & feedback
 
 Built with Swift 6, SwiftUI, and AppKit — zero third-party packages.
-[Build, test & release guide](docs/BUILDING.md) · [Report an issue](https://github.com/youcanyoudonocannobb/shiguang-screenshot/issues)
+[Build, test & release guide](docs/BUILDING.md) · [Report an issue](https://github.com/youcanyoudonocannobb/NookBox/issues)

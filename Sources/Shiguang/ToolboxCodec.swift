@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 // MARK: - JSON
@@ -681,6 +682,26 @@ struct LauncherColorPreview: Equatable {
             Int(((g1 + m) * 255.0).rounded()).clamped(to: 0...255),
             Int(((b1 + m) * 255.0).rounded()).clamped(to: 0...255)
         )
+    }
+}
+
+enum ScreenColorPickerFormatter {
+    static func preview(from color: NSColor) -> LauncherColorPreview? {
+        guard let rgb = color.usingColorSpace(.sRGB) ?? color.usingColorSpace(.deviceRGB) else {
+            return nil
+        }
+        let red = Int((min(max(rgb.redComponent, 0), 1) * 255.0).rounded())
+        let green = Int((min(max(rgb.greenComponent, 0), 1) * 255.0).rounded())
+        let blue = Int((min(max(rgb.blueComponent, 0), 1) * 255.0).rounded())
+        return LauncherColorPreview(red: red, green: green, blue: blue, alpha: 1.0)
+    }
+
+    static func hexString(from color: NSColor) -> String? {
+        preview(from: color)?.hexString
+    }
+
+    static func rgbString(from color: NSColor) -> String? {
+        preview(from: color)?.rgbString
     }
 }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import QuartzCore
 import SwiftUI
 import Translation
 
@@ -14,6 +15,9 @@ final class SelectionCaptureController: NSObject {
     /// Recently hidden NookBox windows (such as an existing editor/overlay)
     /// excluded from the frozen snapshot so they never ghost into a new capture.
     var initiallyExcludedWindowIDs: Set<CGWindowID> = []
+    /// Visible NookBox floating panels (Launcher, Selection Translation, pinned
+    /// windows/images) that should remain hover-selectable during region snap.
+    var capturableOwnFloatingWindowIDs: Set<CGWindowID> = []
     /// Optional instruction badge. Empty by default: like CleanShot X and
     /// Snipaste, the overlay shows only the selection and its size.
     var prompt = ""
@@ -150,11 +154,15 @@ final class SelectionCaptureController: NSObject {
             window.level = .screenSaver
             window.ignoresMouseEvents = false
             window.acceptsMouseMovedEvents = true
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.hidesOnDeactivate = false
             window.animationBehavior = .none
             window.hasShadow = false
             window.isMovable = false
+            window.setFrame(screen.frame, display: false)
+            if frozen != nil {
+                window.displayIfNeeded()
+            }
             // Order the frozen screenSaver-level overlay front before activating
             // so background NookBox windows (e.g. Settings) never flash on top.
             window.orderFrontRegardless()
@@ -164,12 +172,18 @@ final class SelectionCaptureController: NSObject {
         let mouse = NSEvent.mouseLocation
         let keyWindow = windows.first { $0.frame.contains(mouse) } ?? windows.first
         if shouldActivate {
+            CATransaction.flush()
             activatedAppForSelection = true
             NSApp.activate(ignoringOtherApps: true)
         }
         if let keyWindow {
-            keyWindow.makeKeyAndOrderFront(nil)
-            keyWindow.orderFrontRegardless()
+            if shouldActivate {
+                keyWindow.makeKeyAndOrderFront(nil)
+                keyWindow.orderFrontRegardless()
+            } else {
+                keyWindow.orderFrontRegardless()
+                keyWindow.makeKey()
+            }
             if let view = keyWindow.contentView as? SelectionView {
                 keyWindow.makeFirstResponder(view)
                 let localMouse = NSPoint(x: mouse.x - view.screenFrame.minX,
@@ -197,6 +211,14 @@ final class SelectionCaptureController: NSObject {
     }
 
     func cancel() {
+        let oldWindows = detachWindowsForHandoff()
+        for window in oldWindows { window.orderOut(nil) }
+    }
+
+    /// Resets selection state and returns the overlay windows still on screen
+    /// so the caller can keep the frozen cover visible until the editor window
+    /// has drawn and ordered front (zero-gap handoff).
+    private func detachWindowsForHandoff() -> [NSWindow] {
         preparationTask?.cancel()
         preparationTask = nil
         captureTask?.cancel()
@@ -215,9 +237,9 @@ final class SelectionCaptureController: NSObject {
         }
         guard !windows.isEmpty else {
             windowCandidates.removeAll(keepingCapacity: false)
-            return
+            return []
         }
-        for window in windows { window.orderOut(nil) }
+        let detached = windows
         windows.removeAll()
         startPoint = nil
         currentPoint = nil
@@ -225,17 +247,18 @@ final class SelectionCaptureController: NSObject {
         hoveredRect = nil
         hoveredScreen = .zero
         windowCandidates.removeAll(keepingCapacity: false)
+        return detached
     }
 
     func cancelByUser() {
         let shouldRestoreTarget = activatedAppForSelection
-        cancel()
         if shouldRestoreTarget,
            let targetApplication, !targetApplication.isTerminated,
            targetApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             NSApp.yieldActivation(to: targetApplication)
             targetApplication.activate(options: [])
         }
+        cancel()
         onCancel()
     }
 
@@ -271,11 +294,13 @@ final class SelectionCaptureController: NSObject {
                             y: screen.frame.minY + local.minY,
                             width: local.width, height: local.height)
         if let frozenSnapshot = frozenSnapshots[screen.frame] {
-            cancel()
             if let onScreenSelected {
+                let handoffWindows = detachWindowsForHandoff()
                 onScreenSelected(frozenSnapshot, screen, global)
+                for window in handoffWindows { window.orderOut(nil) }
                 return
             }
+            cancel()
             if let image = CaptureSelectionGeometry.crop(
                 frozenSnapshot, rect: local, displaySize: screen.frame.size
             ) {
@@ -355,7 +380,7 @@ final class SelectionCaptureController: NSObject {
         guard onRegionSelected == nil, prefetchTask == nil, let screen,
               frozenSnapshots[screen.frame] == nil else { return }
         let screenFrame = screen.frame
-        let excluded = Set(windows.map { CGWindowID($0.windowNumber) })
+        let excluded = Set(windows.map { CGWindowID($0.windowNumber) }).union(initiallyExcludedWindowIDs)
         prefetchTask = Task { @MainActor in
             do {
                 let image = try await ScreenCaptureService.capture(
@@ -431,6 +456,7 @@ final class SelectionCaptureController: NSObject {
                       ownerName: owner,
                       windowNumber: number,
                       excludedWindowIDs: excluded,
+                      capturableOwnFloatingWindowIDs: capturableOwnFloatingWindowIDs,
                       bounds: rect
                   ) else { return nil }
             return CGRect(

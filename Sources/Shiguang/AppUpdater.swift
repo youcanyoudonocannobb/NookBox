@@ -262,7 +262,7 @@ enum AppUpdateLogic {
 
 @MainActor
 final class AppUpdater: ObservableObject {
-    static let repository = "youcanyoudonocannobb/shiguang-screenshot"
+    static let repository = "youcanyoudonocannobb/NookBox"
     static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let releasesPageURL = URL(string: "https://github.com/\(repository)/releases")!
 
@@ -275,7 +275,7 @@ final class AppUpdater: ObservableObject {
     private var activeTask: Task<Void, Never>?
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.3"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.4"
     }
 
     var currentBuild: String {
@@ -456,7 +456,7 @@ final class AppUpdater: ObservableObject {
     private static func makeGitHubRequest(url: URL, timeout: TimeInterval = 15) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.3"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.4"
         request.setValue("NookBox/\(version)", forHTTPHeaderField: "User-Agent")
         return request
     }
