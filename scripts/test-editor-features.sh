@@ -22,6 +22,9 @@ swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0"
     "$PROJECT_DIR/Sources/Shiguang/AppModel.swift" \
     "$PROJECT_DIR/Sources/Shiguang/OCRTools.swift" \
     "$PROJECT_DIR/Sources/Shiguang/QRCodeTools.swift" \
+    "$PROJECT_DIR/Sources/Shiguang/PDFTools.swift" \
+    "$PROJECT_DIR/Sources/Shiguang/CodeConverter.swift" \
+    "$PROJECT_DIR/Sources/Shiguang/ImageWatermarkTools.swift" \
     "$PROJECT_DIR/Sources/Shiguang/ImageCanvas.swift" \
     "$PROJECT_DIR/Sources/Shiguang/CaptureSelectionGeometry.swift" \
     "$PROJECT_DIR/Sources/Shiguang/ScreenColorPicker.swift" \

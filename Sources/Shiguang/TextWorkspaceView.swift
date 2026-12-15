@@ -101,13 +101,6 @@ struct TextWorkspaceView: View {
                 .accessibilityLabel("翻译设置…")
             }
 
-            PanelPinToggleButton(
-                isPinned: $model.editorPinned,
-                height: 30,
-                cornerRadius: 7.5,
-                showsLabel: showsButtonLabels
-            )
-
             MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
     }
@@ -283,7 +276,7 @@ struct TextWorkspaceView: View {
             }
             if !isRecognition {
                 Button {
-                    model.copyText(model.translatedText, closeAfterCopy: !model.editorPinned)
+                    model.copyText(model.translatedText, closeAfterCopy: true)
                 } label: {
                     Label("复制译文", systemImage: "doc.on.doc")
                 }

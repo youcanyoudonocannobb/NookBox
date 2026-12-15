@@ -159,6 +159,48 @@ enum FinderFiles {
         }
     }
 
+    static func customFilename(name: String, extension rawExtension: String) throws -> String {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedExt = rawExtension
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let combined: String
+        if trimmedName.isEmpty {
+            guard !cleanedExt.isEmpty else { throw FinderFileError.invalidName }
+            combined = "." + cleanedExt
+        } else if cleanedExt.isEmpty {
+            combined = trimmedName
+        } else if trimmedName.lowercased().hasSuffix("." + cleanedExt.lowercased()) {
+            combined = trimmedName
+        } else {
+            combined = "\(trimmedName).\(cleanedExt)"
+        }
+        guard !combined.isEmpty,
+              combined != ".",
+              combined != "..",
+              !combined.contains("/"),
+              !combined.contains(":"),
+              !combined.utf8.contains(0),
+              combined.utf8.count <= 255 else {
+            throw FinderFileError.invalidName
+        }
+        return combined
+    }
+
+    static func createCustom(named name: String, extension rawExtension: String,
+                             at destination: FinderDestination,
+                             in grant: FinderFolderGrant) throws -> URL {
+        guard destination.scopeID == grant.scope.id else { throw FinderFileError.unavailableFolder }
+        let finalName = try customFilename(name: name, extension: rawExtension)
+        return try withDirectory(at: destination.path, in: grant) { descriptor, folder in
+            guard try FinderItemIdentity(descriptor: descriptor) == destination.identity else {
+                throw FinderFileError.unavailableFolder
+            }
+            close(try createExclusiveFile(in: descriptor, name: finalName))
+            return folder.appendingPathComponent(finalName, isDirectory: false)
+        }
+    }
+
     private static func initialContents(for format: FinderFileFormat) throws -> Data {
         switch format {
         case .docx:

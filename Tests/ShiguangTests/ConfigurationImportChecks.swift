@@ -262,8 +262,8 @@ struct ConfigurationImportChecks {
             (["translation", "aiBaseURL"], "https:///", "AI 接口地址"),
             (["translation", "aiBaseURL"], "http://remote.invalid/v1", "AI 接口地址"),
             (["translation", "aiBaseURL"], "https://example.invalid/v1?API_Key=excluded", "AI 接口地址"),
-            (["finderActions", "selectedFolderPath"], "relative/folder", "超级右键"),
-            (["finderActions", "selectedFolderPath"], "/tmp/bad\0path", "超级右键")
+            (["finderActions", "selectedFolderPath"], "relative/folder", "右键增强"),
+            (["finderActions", "selectedFolderPath"], "/tmp/bad\0path", "右键增强")
         ]
         for (path, value, field) in invalid {
             try expectError(.invalidValue(field), "Invalid \(path.joined(separator: "."))") {
@@ -273,12 +273,12 @@ struct ConfigurationImportChecks {
         for path in [["favoriteFolders"], ["openWithApps"]] {
             let item: [String: Any] = path[0] == "favoriteFolders"
                 ? ["path": "relative", "symbol": "folder"] : ["path": "relative.app"]
-            try expectError(.invalidValue("超级右键"), "Relative Finder item path") {
+            try expectError(.invalidValue("右键增强"), "Relative Finder item path") {
                 _ = try ConfigurationImport(configuration: changed(root, ["settings", "finderActions"] + path, [item]))
             }
         }
         let manyFolders = Array(repeating: ["path": "/no-such-folder", "symbol": "folder"], count: 1_001)
-        try expectError(.invalidValue("超级右键"), "Oversized Finder list") {
+        try expectError(.invalidValue("右键增强"), "Oversized Finder list") {
             _ = try ConfigurationImport(configuration: changed(root, ["settings", "finderActions", "favoriteFolders"], manyFolders))
         }
         for invalidIcon in [Data("not-an-image".utf8), Data(repeating: 0, count: 1_024 * 1_024 + 1), try png(side: 513)] {

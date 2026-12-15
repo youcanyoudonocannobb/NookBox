@@ -10,6 +10,7 @@ struct QRCodeResultView: View {
     @ObservedObject var model: AppModel
     let payloads: [String]
     let onClose: () -> Void
+    var onCopy: ((String) -> Void)? = nil
     var onOpenLink: ((URL) -> Void)? = nil
 
     var body: some View {
@@ -23,12 +24,6 @@ struct QRCodeResultView: View {
                 Text("识别到二维码")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 8)
-                PanelPinToggleButton(
-                    isPinned: $model.qrCodePinned,
-                    height: 24,
-                    cornerRadius: 6,
-                    showsLabel: false
-                )
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
@@ -43,7 +38,7 @@ struct QRCodeResultView: View {
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(Array(payloads.enumerated()), id: \.offset) { _, payload in
-                        QRCodePayloadRow(payload: payload, onOpenLink: onOpenLink)
+                        QRCodePayloadRow(payload: payload, onCopy: onCopy, onOpenLink: onOpenLink)
                     }
                 }
             }
@@ -61,8 +56,10 @@ struct QRCodeResultView: View {
 
 private struct QRCodePayloadRow: View {
     let payload: String
+    var onCopy: ((String) -> Void)? = nil
     var onOpenLink: ((URL) -> Void)? = nil
     @StoredState private var hovered = false
+    @StoredState private var linkHovered = false
 
     private var link: URL? { QRCodeTools.link(for: payload) }
 
@@ -76,17 +73,29 @@ private struct QRCodePayloadRow: View {
                         NSWorkspace.shared.open(link)
                     }
                 } label: {
-                    row(symbol: "safari", title: payload)
+                    row(symbol: "safari", title: payload, isLink: true)
                 }
                 .buttonStyle(.plain)
+                .onHover { isHovering in
+                    linkHovered = isHovering
+                    if isHovering {
+                        NSCursor.pointingHand.push()
+                    } else {
+                        NSCursor.pop()
+                    }
+                }
                 .help(L("在浏览器中打开"))
                 .accessibilityLabel(L("在浏览器中打开") + " " + payload)
             } else {
-                row(symbol: "text.alignleft", title: payload)
+                row(symbol: "text.alignleft", title: payload, isLink: false)
             }
             Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(payload, forType: .string)
+                if let onCopy {
+                    onCopy(payload)
+                } else {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(payload, forType: .string)
+                }
             } label: {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 11, weight: .semibold))
@@ -105,18 +114,27 @@ private struct QRCodePayloadRow: View {
         .onHover { hovered = $0 }
     }
 
-    private func row(symbol: String, title: String) -> some View {
+    private func row(symbol: String, title: String, isLink: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.accent)
                 .frame(width: 24, height: 24)
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(link == nil ? Palette.ink : Palette.accent)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
-                .textSelection(.enabled)
+            if isLink {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.accent)
+                    .underline(linkHovered)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            } else {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

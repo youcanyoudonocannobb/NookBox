@@ -56,7 +56,8 @@ final class PawShotFinderSync: FIFinderSync {
         }, uniquingKeysWith: { first, _ in first })
         let menuIDs = Set(favorites.map(\.id) + apps.map(\.id))
         menuTags = menuTags.filter { menuIDs.contains($0.key) }
-        let keys = ["新建文件", "复制路径", "复制文件名", "在终端中打开", "复制到", "复制到…", "移动到", "移动到…",
+        let keys = ["新建文件", "自定义后缀名…", "新建自定义后缀文件…", "显示隐藏文件", "隐藏隐藏文件",
+                    "复制路径", "复制文件名", "在终端中打开", "复制到", "复制到…", "移动到", "移动到…",
                     "选择文件夹…", "常用目录", "打开「%@」", "压缩为", "解压到此处", "用应用打开", "用「%@」打开", "彻底删除"] +
             FinderFileFormat.allCases.flatMap { [$0.menuTitle, $0.windowTitle] } +
             FinderArchiveFormat.allCases.flatMap { [$0.menuTitle, $0.flatTitle] }
@@ -94,6 +95,7 @@ final class PawShotFinderSync: FIFinderSync {
             addApps(to: actions, action: #selector(openFolderWithApp(_:)))
             add("复制路径", icon: "link", #selector(copyFolderPath(_:)), to: actions)
             add("在终端中打开", icon: "terminal", #selector(openFolderTerminal(_:)), to: actions)
+            addToggleHiddenFiles(to: actions)
         case .contextualMenuForItems:
             let selected = selection()
             guard let request = scope.request(.copyPaths, for: selected) else { return nil }
@@ -140,6 +142,33 @@ final class PawShotFinderSync: FIFinderSync {
             item.tag = Self.fileFormatTagBase + index
             setImage(format.iconKey, on: item)
         }
+        if depth == .two {
+            formats.addItem(.separator())
+        }
+        add(depth == .one ? "新建自定义后缀文件…" : "自定义后缀名…",
+            icon: "doc.badge.gearshape",
+            #selector(createCustomFile(_:)),
+            to: formats)
+    }
+
+    private func addToggleHiddenFiles(to menu: NSMenu) {
+        let showing = isShowingHiddenFiles()
+        add(showing ? "隐藏隐藏文件" : "显示隐藏文件",
+            icon: showing ? "eye.slash" : "eye",
+            #selector(toggleHiddenFiles(_:)),
+            to: menu)
+    }
+
+    private func isShowingHiddenFiles() -> Bool {
+        guard let value = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "AppleShowAllFiles") else {
+            return false
+        }
+        if let bool = value as? Bool { return bool }
+        if let number = value as? NSNumber { return number.boolValue }
+        if let text = value as? String {
+            return ["true", "yes", "1"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        return false
     }
 
     private func addCompress(to menu: NSMenu) {
@@ -260,6 +289,12 @@ final class PawShotFinderSync: FIFinderSync {
         switch key {
         case "doc.badge.plus":
             return BadgeStyle("doc.fill.badge.plus", top: (0.37, 0.44, 0.96), bottom: (0.25, 0.31, 0.85))
+        case "doc.badge.gearshape":
+            return BadgeStyle("doc.badge.gearshape", top: (0.93, 0.45, 0.16), bottom: (0.80, 0.31, 0.08))
+        case "eye":
+            return BadgeStyle("eye.fill", top: (0.14, 0.68, 0.84), bottom: (0.06, 0.52, 0.70))
+        case "eye.slash":
+            return BadgeStyle("eye.slash.fill", top: (0.48, 0.53, 0.62), bottom: (0.35, 0.40, 0.49))
         case "doc.text":
             return BadgeStyle("doc.text.fill", top: (0.24, 0.62, 0.99), bottom: (0.08, 0.46, 0.92))
         case "doc.richtext":
@@ -401,6 +436,8 @@ final class PawShotFinderSync: FIFinderSync {
         guard all.indices.contains(index) else { return }
         send(.create(all[index]), for: targetedFolder())
     }
+    @objc func createCustomFile(_ sender: Any?) { send(.createCustom, for: targetedFolder()) }
+    @objc func toggleHiddenFiles(_ sender: Any?) { send(.toggleHiddenFiles, for: targetedFolder()) }
     @objc func permanentDelete(_ sender: Any?) { send(.permanentDelete, for: selection()) }
     @objc func copyFolderPath(_ sender: Any?) { send(.copyPaths, for: targetedFolder()) }
     @objc func copySelectedPaths(_ sender: Any?) { send(.copyPaths, for: selection()) }

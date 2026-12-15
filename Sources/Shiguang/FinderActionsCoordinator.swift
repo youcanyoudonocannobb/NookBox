@@ -94,14 +94,25 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
         if fullDiskAccessGranted != diskAccess { fullDiskAccessGranted = diskAccess }
     }
 
+    nonisolated static var fullDiskAccessProbePaths: [String] {
+        let home = NSHomeDirectory() as NSString
+        return [
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db"),
+            home.appendingPathComponent("Library/Safari/Bookmarks.plist"),
+            home.appendingPathComponent("Library/Mail")
+        ]
+    }
+
     /// Passive read-only probe for macOS Full Disk Access without triggering any TCC prompt.
-    private static func probeFullDiskAccess() -> Bool {
-        let tccPath = (NSHomeDirectory() as NSString)
-            .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
-        let fd = Darwin.open(tccPath, O_RDONLY)
-        if fd >= 0 {
-            Darwin.close(fd)
-            return true
+    /// Checks the system TCC database first because `~/Library/.../TCC.db` may not exist on macOS 15.
+    nonisolated static func probeFullDiskAccess(paths: [String] = fullDiskAccessProbePaths) -> Bool {
+        for path in paths {
+            let fd = Darwin.open(path, O_RDONLY)
+            if fd >= 0 {
+                Darwin.close(fd)
+                return true
+            }
         }
         return false
     }
@@ -230,6 +241,11 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
             case .create(let format):
                 let destination = try FinderFiles.destination(at: request.paths[0], in: grant)
                 presentName(format: format, destination: destination)
+            case .createCustom:
+                let destination = try FinderFiles.destination(at: request.paths[0], in: grant)
+                presentCustomFileName(destination: destination)
+            case .toggleHiddenFiles:
+                toggleFinderHiddenFiles()
             case .copyPaths, .copyNames:
                 let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
                 let lines = items.map { request.action == .copyPaths ? $0.url.path : $0.url.lastPathComponent }
@@ -313,6 +329,67 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
         window = panel
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func presentCustomFileName(destination: FinderDestination) {
+        window?.close()
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 215),
+            styleMask: [.titled, .closable],
+            backing: .buffered, defer: false
+        )
+        panel.title = L("新建自定义后缀文件")
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.delegate = self
+        panel.contentView = NSHostingView(rootView: FinderCustomFileView(
+            directory: destination.url,
+            onCreate: { [weak self] name, ext in
+                guard let self, self.window != nil,
+                      FIFinderSyncController.isExtensionEnabled else {
+                    throw FinderFileError.unavailableFolder
+                }
+                let grant = try self.activeGrant()
+                let file = try FinderFiles.createCustom(named: name, extension: ext, at: destination, in: grant)
+                self.window?.close()
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            },
+            onCancel: { [weak self] in self?.window?.close() }
+        ).environment(\.locale, AppLanguage.stored.locale))
+        panel.center()
+        window = panel
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func toggleFinderHiddenFiles() {
+        let current = Self.isShowingFinderHiddenFiles()
+        let next = !current
+        Task.detached(priority: .userInitiated) {
+            let write = Process()
+            write.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+            write.arguments = ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", next ? "true" : "false"]
+            try? write.run()
+            write.waitUntilExit()
+
+            let restart = Process()
+            restart.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            restart.arguments = ["Finder"]
+            try? restart.run()
+            restart.waitUntilExit()
+        }
+    }
+
+    private static func isShowingFinderHiddenFiles() -> Bool {
+        guard let value = UserDefaults(suiteName: "com.apple.finder")?.object(forKey: "AppleShowAllFiles") else {
+            return false
+        }
+        if let bool = value as? Bool { return bool }
+        if let number = value as? NSNumber { return number.boolValue }
+        if let text = value as? String {
+            return ["true", "yes", "1"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        return false
     }
 
     private func openTerminal(at folder: URL) {
@@ -527,6 +604,89 @@ private struct FinderNameView: View {
         catch {
             errorMessage = error.localizedDescription
             nameFocused = true
+        }
+    }
+}
+
+private struct FinderCustomFileView: View {
+    let directory: URL
+    let onCreate: (String, String) throws -> Void
+    let onCancel: () -> Void
+    @StoredState private var name = ""
+    @StoredState private var fileExtension = ""
+    @StoredState private var errorMessage: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case name, ext }
+
+    private var previewFilename: String? {
+        try? FinderFiles.customFilename(name: name, extension: fileExtension)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(directory.path, systemImage: "folder")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.muted)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .help(directory.path)
+
+            HStack(spacing: 6) {
+                TextField("文件名（可留空建 .env）", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .focused($focusedField, equals: .name)
+                    .onSubmit(create)
+                    .onChange(of: name) { _, _ in errorMessage = nil }
+                Text(".")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Palette.muted)
+                TextField("后缀名，如 toml", text: $fileExtension)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .frame(width: 130)
+                    .focused($focusedField, equals: .ext)
+                    .onSubmit(create)
+                    .onChange(of: fileExtension) { _, _ in errorMessage = nil }
+            }
+
+            if let previewFilename {
+                Text("\(L("将创建"))：\(previewFilename)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Palette.muted)
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.danger)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Spacer()
+                Button("取消", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("创建", action: create)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(previewFilename == nil)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Palette.background)
+        .tint(Palette.accent)
+        .onAppear { focusedField = .name }
+    }
+
+    private func create() {
+        do { try onCreate(name, fileExtension) }
+        catch {
+            errorMessage = error.localizedDescription
+            focusedField = .name
         }
     }
 }

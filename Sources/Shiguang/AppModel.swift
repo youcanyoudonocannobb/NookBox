@@ -162,51 +162,9 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { appearanceChanged?() }
         }
     }
-    @Published var clipboardPinned: Bool {
-        didSet {
-            preferences.set(clipboardPinned, forKey: "panel.clipboard.pinned")
-            if !isApplyingConfiguration { panelPinChanged?() }
-        }
-    }
-    @Published var quickActionsPinned: Bool {
-        didSet {
-            preferences.set(quickActionsPinned, forKey: "panel.quickActions.pinned")
-            if !isApplyingConfiguration { panelPinChanged?() }
-        }
-    }
-    @Published var toolboxPinned: Bool {
-        didSet {
-            preferences.set(toolboxPinned, forKey: "panel.toolbox.pinned")
-            if !isApplyingConfiguration { panelPinChanged?() }
-        }
-    }
-    @Published var quickToolPinned: Bool {
-        didSet {
-            preferences.set(quickToolPinned, forKey: "panel.quickTool.pinned")
-            if !isApplyingConfiguration { panelPinChanged?() }
-        }
-    }
-    @Published var editorPinned: Bool {
-        didSet {
-            preferences.set(editorPinned, forKey: "panel.editor.pinned")
-            if !isApplyingConfiguration { panelPinChanged?() }
-        }
-    }
     @Published var selectionTranslationPinned: Bool {
         didSet {
             preferences.set(selectionTranslationPinned, forKey: "panel.selectionTranslation.pinned")
-            if !isApplyingConfiguration { panelPinChanged?() }
-        }
-    }
-    @Published var qrCodePinned: Bool {
-        didSet {
-            preferences.set(qrCodePinned, forKey: "panel.qrCode.pinned")
-            if !isApplyingConfiguration { panelPinChanged?() }
-        }
-    }
-    @Published var settingsPinned: Bool {
-        didSet {
-            preferences.set(settingsPinned, forKey: "panel.settings.pinned")
             if !isApplyingConfiguration { panelPinChanged?() }
         }
     }
@@ -422,6 +380,7 @@ final class AppModel: ObservableObject {
     var saveRecording: (() -> Void)?
     var beginScrollCapture: ((ScrollCaptureMode, CGRect?) -> Void)?
     var showClipboard: (() -> Void)?
+    var pickClipboardImage: ((@escaping (NSImage, String?) -> Void) -> Void)?
     var showQuickActions: (() -> Void)?
     var pickScreenColor: (() -> Void)?
     /// Payloads of the QR codes found in the current screenshot.
@@ -643,14 +602,7 @@ final class AppModel: ObservableObject {
             rawValue: preferences.string(forKey: "appearanceMode")
                 ?? UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
         ) ?? .system
-        clipboardPinned = preferences.bool(forKey: "panel.clipboard.pinned")
-        quickActionsPinned = preferences.bool(forKey: "panel.quickActions.pinned")
-        toolboxPinned = preferences.bool(forKey: "panel.toolbox.pinned")
-        quickToolPinned = preferences.bool(forKey: "panel.quickTool.pinned")
-        editorPinned = preferences.bool(forKey: "panel.editor.pinned")
         selectionTranslationPinned = preferences.bool(forKey: "panel.selectionTranslation.pinned")
-        qrCodePinned = preferences.bool(forKey: "panel.qrCode.pinned")
-        settingsPinned = preferences.bool(forKey: "panel.settings.pinned")
         let storedMenuBarStyle = MenuBarIconStyle(
             savedValue: preferences.string(forKey: Self.menuBarIconStyleKey) ?? ""
         ) ?? .system

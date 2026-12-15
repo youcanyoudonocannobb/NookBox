@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var variableNameMenuItem: NSMenuItem?
     private var clipboardReturnApplication: NSRunningApplication?
     private weak var clipboardReturnWindow: NSWindow?
+    private var clipboardImagePickHandler: ((NSImage, String?) -> Void)?
     private var quickToolWindow: NSPanel?
     private var quickActionsWindow: NSWindow?
     private var quickToolTopEdge: CGFloat?
@@ -93,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var openManagedWindows: Set<ObjectIdentifier> = []
     private var lastCachePruneAt: Date?
     private var selectionTranslationPanel: SelectionTranslationPanel?
+    private var selectionTranslationGlobalClickMonitor: Any?
+    private var selectionTranslationLocalClickMonitor: Any?
     private var qrCodePanel: QRCodeResultPanel?
     private let screenColorPicker = ScreenColorPickerController()
     private var colorToastPanel: NSPanel?
@@ -142,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.center()
         window.setFrameAutosaveName("ShiguangSettingsV4")
         self.window = window
-        applyWindowPinState(window, pinned: model.settingsPinned)
+        applyWindowPinState(window, pinned: false)
         model.showWindow = { [weak self] in self?.showWorkspace() }
         model.showEditor = { [weak self] in self?.showEditorWindow() }
         model.showWorkspace = { [weak self] in self?.showWorkspace() }
@@ -155,11 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.closeCaptureOverlay = { [weak self] in
             guard let self else { return }
             self.overlayWindow?.orderOut(nil)
-            if self.model.qrCodePinned, let panel = self.qrCodePanel, panel.isVisible {
-                self.applyQRCodePanelLevel(panel)
-            } else {
-                self.closeQRCodeResult()
-            }
+            self.closeQRCodeResult()
         }
         model.pinImage = { [weak self] image, rect in self?.pin(image, at: rect) }
         model.restartApp = { [weak self] in self?.restart() }
@@ -167,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.saveRecording = { [weak self] in self?.copyLastRecording() }
         model.beginScrollCapture = { [weak self] mode, region in self?.beginScrollCapture(mode, region: region) }
         model.showClipboard = { [weak self] in self?.showClipboardWindow() }
+        model.pickClipboardImage = { [weak self] onPick in self?.presentClipboardImagePicker(onPick: onPick) }
         model.showQuickActions = { [weak self] in self?.showQuickActionsWindow() }
         model.pickScreenColor = { [weak self] in self?.startScreenColorPicker() }
         model.showQRCodes = { [weak self] payloads in self?.showQRCodeResult(payloads) }
@@ -290,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             pendingFinderRequest = nil
             handleFinderRequest(request)
         } else if !FinderActionRequest.isFinderLaunch(ProcessInfo.processInfo.arguments), !launchedAtLogin {
-            presentManagedWindow(window, pinned: model.settingsPinned)
+            presentManagedWindow(window, pinned: false)
         }
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             model.useDemo()
@@ -357,6 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for key in hotkeys { UnregisterEventHotKey(key) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        removeSelectionTranslationClickMonitors()
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
     }
 
@@ -410,10 +411,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillResignActive(_ notification: Notification) {
-        // Only an unpinned Spotlight-style launcher dismisses when switching apps.
-        // All other panels and prompts stay open (and float on top when pinned).
-        if !model.quickToolPinned {
-            quickToolWindow?.orderOut(nil)
+        quickToolWindow?.orderOut(nil)
+        if selectionTranslationPanel?.isVisible == true,
+           CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+               isPinned: model.selectionTranslationPinned,
+               isCaptureSessionActive: isCaptureSessionActive
+           ) {
+            closeSelectionTranslation(restorePreviousApp: false)
         }
         if NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible {
             NSColorPanel.shared.close()
@@ -423,12 +427,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         quickToolReturnWindow = nil
         clipboardReturnApplication = nil
         clipboardReturnWindow = nil
+        selectionTranslationReturnApplication = nil
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        if let translationPanel = selectionTranslationPanel,
+           notification.object as? NSWindow === translationPanel {
+            guard CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                isPinned: model.selectionTranslationPinned,
+                isCaptureSessionActive: isCaptureSessionActive
+            ) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      let panel = self.selectionTranslationPanel, panel.isVisible,
+                      let key = NSApp.keyWindow else { return }
+                let insidePanel = Self.window(key, belongsTo: panel)
+                let isPopupMenu = key.level.rawValue >= NSWindow.Level.popUpMenu.rawValue
+                guard CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                    isPinned: self.model.selectionTranslationPinned,
+                    isCaptureSessionActive: self.isCaptureSessionActive,
+                    clickedInsidePanel: insidePanel,
+                    clickedPopupMenu: isPopupMenu
+                ) else { return }
+                self.closeSelectionTranslation(restorePreviousApp: false)
+            }
+            return
+        }
         guard let launcher = quickToolWindow, notification.object as? NSWindow === launcher else { return }
         guard CaptureSelectionGeometry.shouldDismissLauncherOnResignKey(
-            isPinned: model.quickToolPinned,
+            isPinned: false,
             isCaptureSessionActive: isCaptureSessionActive
         ) else { return }
         // Like Spotlight, an unpinned launcher only lives while it has focus: once
@@ -438,7 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.main.async { [weak self] in
             guard let self,
                   CaptureSelectionGeometry.shouldDismissLauncherOnResignKey(
-                      isPinned: self.model.quickToolPinned,
+                      isPinned: false,
                       isCaptureSessionActive: self.isCaptureSessionActive
                   ),
                   let launcher = self.quickToolWindow, launcher.isVisible,
@@ -479,11 +506,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func showWorkspace() {
-        presentManagedWindow(window, pinned: model.settingsPinned)
+        presentManagedWindow(window, pinned: false)
     }
 
     private func hideSettingsWindowIfUnpinned() {
-        if !model.settingsPinned { dismissManagedWindow(window) }
+        dismissManagedWindow(window)
     }
 
     private func syncActivationPolicy() {
@@ -561,7 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         } else {
-            applyPanelPinState(panel, pinned: model.qrCodePinned)
+            applyPanelPinState(panel, pinned: false)
         }
     }
 
@@ -582,14 +609,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func applyPanelPinStates() {
-        applyWindowPinState(clipboardWindow, pinned: model.clipboardPinned)
-        applyWindowPinState(quickActionsWindow, pinned: model.quickActionsPinned)
-        applyWindowPinState(toolboxWindow, pinned: model.toolboxPinned)
+        applyWindowPinState(clipboardWindow, pinned: false)
+        applyWindowPinState(quickActionsWindow, pinned: false)
+        applyWindowPinState(toolboxWindow, pinned: false)
         applyPanelPinState(selectionTranslationPanel, pinned: model.selectionTranslationPinned)
         applyQRCodePanelLevel(qrCodePanel)
-        applyQuickToolPinState(quickToolWindow, pinned: model.quickToolPinned)
-        applyWindowPinState(editorWindow, pinned: model.editorPinned)
-        applyWindowPinState(window, pinned: model.settingsPinned)
+        applyQuickToolPinState(quickToolWindow, pinned: false)
+        applyWindowPinState(editorWindow, pinned: false)
+        applyWindowPinState(window, pinned: false)
     }
 
     @objc func capture() { model.capture() }
@@ -656,7 +683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func presentSelectionTranslation(_ selection: SelectedTextSelection, from source: NSRunningApplication?) {
         dismissActiveCaptureForPanel()
-        selectionTranslationPanel?.orderOut(nil)
+        closeSelectionTranslation(restorePreviousApp: false)
         selectionTranslationReturnApplication = source
 
         let panel = SelectionTranslationPanel(
@@ -675,6 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = true
+        panel.delegate = self
         applyPanelPinState(panel, pinned: model.selectionTranslationPinned)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.appearance = model.appearanceMode.nsAppearance
@@ -689,6 +717,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
         selectionTranslationPanel = panel
+        installSelectionTranslationClickMonitors(for: panel)
+    }
+
+    private func installSelectionTranslationClickMonitors(for panel: SelectionTranslationPanel) {
+        removeSelectionTranslationClickMonitors()
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        selectionTranslationGlobalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self, weak panel] _ in
+            Task { @MainActor in
+                guard let self, let panel,
+                      self.selectionTranslationPanel === panel,
+                      panel.isVisible else { return }
+                let insidePanel = panel.frame.contains(NSEvent.mouseLocation)
+                guard CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                    isPinned: self.model.selectionTranslationPinned,
+                    isCaptureSessionActive: self.isCaptureSessionActive,
+                    clickedInsidePanel: insidePanel
+                ) else { return }
+                self.closeSelectionTranslation(restorePreviousApp: false)
+            }
+        }
+        selectionTranslationLocalClickMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self, weak panel] event in
+            guard let self, let panel,
+                  self.selectionTranslationPanel === panel,
+                  panel.isVisible else { return event }
+            let targetWindow = event.window
+            let insidePanel = targetWindow.map { $0 === panel || Self.window($0, belongsTo: panel) } ?? false
+            let isPopupMenu = (targetWindow?.level.rawValue ?? 0) >= NSWindow.Level.popUpMenu.rawValue
+            if CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                isPinned: self.model.selectionTranslationPinned,
+                isCaptureSessionActive: self.isCaptureSessionActive,
+                clickedInsidePanel: insidePanel,
+                clickedPopupMenu: isPopupMenu
+            ) {
+                self.closeSelectionTranslation(restorePreviousApp: false)
+            }
+            return event
+        }
+    }
+
+    private func removeSelectionTranslationClickMonitors() {
+        if let monitor = selectionTranslationGlobalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            selectionTranslationGlobalClickMonitor = nil
+        }
+        if let monitor = selectionTranslationLocalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            selectionTranslationLocalClickMonitor = nil
+        }
     }
 
     private func positionSelectionTranslation(_ panel: NSPanel, relativeTo accessibilityBounds: CGRect?) {
@@ -711,11 +787,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
-    private func closeSelectionTranslation() {
+    private func closeSelectionTranslation(restorePreviousApp: Bool = true) {
+        removeSelectionTranslationClickMonitors()
+        selectionTranslationPanel?.delegate = nil
         selectionTranslationPanel?.orderOut(nil)
         selectionTranslationPanel?.contentView = nil
         selectionTranslationPanel = nil
-        if let app = selectionTranslationReturnApplication,
+        if restorePreviousApp,
+           let app = selectionTranslationReturnApplication,
            app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             app.activate(options: [])
         }
@@ -745,6 +824,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model: model,
             payloads: payloads,
             onClose: { [weak self] in self?.closeQRCodeResult() },
+            onCopy: { [weak self] payload in
+                guard let self else { return }
+                do {
+                    try self.clipboard.copyText(payload, successMessage: "已复制二维码内容")
+                } catch {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(payload, forType: .string)
+                }
+                self.closeQRCodeResult()
+                self.showCopyConfirmationToast(title: L("复制成功"), detail: String(payload.prefix(48)))
+            },
             onOpenLink: { [weak self] link in
                 guard let self else { return }
                 self.closeQRCodeResult()
@@ -815,7 +905,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         quickToolReturnApplication = front?.processIdentifier == ownPID ? lastExternalApplication : front
         quickToolReturnWindow = focusReturnWindow(frontmost: front)
         if let existing = quickToolWindow, existing.isVisible {
-            applyQuickToolPinState(existing, pinned: model.quickToolPinned)
+            applyQuickToolPinState(existing, pinned: false)
             if let mouseScreen, existing.screen?.frame != mouseScreen.frame {
                 positionQuickToolWindowAtTop(existing, on: mouseScreen)
             }
@@ -859,7 +949,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
 
         quickToolPendingHeight = nil
-        applyQuickToolPinState(panel, pinned: model.quickToolPinned)
+        applyQuickToolPinState(panel, pinned: false)
         positionQuickToolWindowAtTop(
             panel,
             on: mouseScreen,
@@ -892,7 +982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel = existing
         } else {
             let created = ToolboxPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
+                contentRect: NSRect(x: 0, y: 0, width: 980, height: 650),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
@@ -906,10 +996,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             created.delegate = self
             created.appearance = model.appearanceMode.nsAppearance
             created.backgroundColor = Palette.nsWindowBackground
-            created.minSize = NSSize(width: 640, height: 460)
+            created.minSize = NSSize(width: 760, height: 500)
             created.contentView = NSHostingView(
-                rootView: ToolboxView(model: model, onCopySuccess: { [weak self, weak created] in
-                    if self?.model.toolboxPinned != true { created?.close() }
+                rootView: ToolboxView(model: model, onCopySuccess: { [weak created] in
+                    created?.close()
                 })
                     .environment(\.locale, model.appLanguage.locale)
             )
@@ -917,7 +1007,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             toolboxWindow = created
             panel = created
         }
-        presentManagedWindow(panel, pinned: model.toolboxPinned)
+        presentManagedWindow(panel, pinned: false)
     }
 
     private func positionQuickToolWindowAtTop(_ panel: NSPanel,
@@ -1001,7 +1091,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } catch {
             return error.localizedDescription
         }
-        if model.quickToolPinned { return nil }
         let returnWindow = quickToolReturnWindow
         let returnApplication = quickToolReturnApplication
         closeQuickToolWindow(restoringFocus: true)
@@ -1130,8 +1219,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func presentClipboardWindow(section: ClipboardSection) {
+        presentClipboardWindow(section: section, initialFilter: nil, imagePickerMode: false)
+    }
+
+    private func presentClipboardImagePicker(onPick: @escaping (NSImage, String?) -> Void) {
+        clipboardImagePickHandler = onPick
+        presentClipboardWindow(section: .history, initialFilter: .image, imagePickerMode: true)
+    }
+
+    private func presentClipboardWindow(
+        section: ClipboardSection,
+        initialFilter: ClipboardEntry.Kind?,
+        imagePickerMode: Bool
+    ) {
         dismissActiveCaptureForPanel()
         pendingAutoPasteTask?.cancel()
+        if !imagePickerMode {
+            clipboardImagePickHandler = nil
+        }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let front = NSWorkspace.shared.frontmostApplication
         clipboardReturnApplication = front?.processIdentifier == ownPID
@@ -1139,13 +1244,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             : front
         clipboardReturnWindow = focusReturnWindow(frontmost: front) ?? quickToolReturnWindow
         if let existing = clipboardWindow, existing.isVisible {
-            clipboard.section = section
-            presentManagedWindow(existing, pinned: model.clipboardPinned)
+            if section == .tools {
+                clipboard.prepareForTools()
+            } else {
+                clipboard.prepareForDisplay(initialFilter: initialFilter, imagePickerMode: imagePickerMode)
+            }
+            presentManagedWindow(existing, pinned: false)
             return
         }
         hideSettingsWindowIfUnpinned()
         if section == .tools { clipboard.prepareForTools() }
-        else { clipboard.prepareForDisplay() }
+        else { clipboard.prepareForDisplay(initialFilter: initialFilter, imagePickerMode: imagePickerMode) }
         if clipboardWindow == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 650),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -1163,7 +1272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             clipboardWindow = panel
         }
         if let panel = clipboardWindow {
-            presentManagedWindow(panel, pinned: model.clipboardPinned)
+            presentManagedWindow(panel, pinned: false)
         }
         hideSettingsWindowIfUnpinned()
     }
@@ -1203,7 +1312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel = created
         }
         hideSettingsWindowIfUnpinned()
-        presentManagedWindow(panel, pinned: model.quickActionsPinned)
+        presentManagedWindow(panel, pinned: false)
     }
 
     private func copySelectedClipboardEntry() {
@@ -1212,6 +1321,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func copyClipboardEntry(_ entry: ClipboardEntry) {
+        if let pickHandler = clipboardImagePickHandler {
+            if let (image, name) = clipboard.loadImage(for: entry) {
+                clipboardImagePickHandler = nil
+                clipboard.isImagePickerMode = false
+                pickHandler(image, name)
+                closeClipboardWindow()
+            } else {
+                clipboard.report(L("请选择图片类型的剪贴板内容"))
+            }
+            return
+        }
         let returnWindow = clipboardReturnWindow
         let returnApplication = clipboardReturnApplication
         do {
@@ -1220,7 +1340,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             clipboard.reportCopyError(error)
             return
         }
-        if model.clipboardPinned { return }
         closeClipboardWindow()
         pasteAfterReturningFocus(
             source: "clipboard",
@@ -1238,6 +1357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func closeClipboardWindow() {
+        clipboardImagePickHandler = nil
+        clipboard.isImagePickerMode = false
         let returnWindow = clipboardReturnWindow
         let returnApplication = clipboardReturnApplication
         clipboardReturnApplication = nil
@@ -1762,7 +1883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                                   height: model.editorMode == .recognition ? 620 : 520) :
             NSSize(width: 980, height: 760))
         editorWindow.center()
-        presentManagedWindow(editorWindow, pinned: model.editorPinned)
+        presentManagedWindow(editorWindow, pinned: false)
     }
 
     @objc private func showFloatingEditor() {
@@ -1804,7 +1925,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let restoreWindows = { [weak self] in
             guard let self else { return }
             if wasEditorVisible, let editor = self.editorWindow {
-                self.presentManagedWindow(editor, pinned: self.model.editorPinned)
+                self.presentManagedWindow(editor, pinned: false)
             }
             if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
             if !wasEditorVisible && !wasOverlayVisible,
@@ -1998,7 +2119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let restore = { [weak self] in
             guard let self else { return }
             if wasEditorVisible, let editor = self.editorWindow {
-                self.presentManagedWindow(editor, pinned: self.model.editorPinned)
+                self.presentManagedWindow(editor, pinned: false)
             }
             if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
             if !wasEditorVisible && !wasOverlayVisible,
@@ -2071,7 +2192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let restore = { [weak self] in
             guard let self else { return }
             if wasEditorVisible, let editor = self.editorWindow {
-                self.presentManagedWindow(editor, pinned: self.model.editorPinned)
+                self.presentManagedWindow(editor, pinned: false)
             }
             if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
             if !wasEditorVisible && !wasOverlayVisible,
@@ -2527,6 +2648,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let closed = notification.object as? NSWindow else { return }
         pinnedWindows.removeAll { $0 === closed }
         if closed === editorWindow { model.closeEditor() }
+        if closed === clipboardWindow {
+            clipboardImagePickHandler = nil
+            clipboard.isImagePickerMode = false
+        }
         if closed === toolboxWindow,
            NSColorPanel.sharedColorPanelExists,
            NSColorPanel.shared.isVisible {
@@ -2897,6 +3022,97 @@ extension AppDelegate {
             panel.alphaValue = 1
             self?.colorToastTask = nil
         }
+    }
+
+    func showCopyConfirmationToast(title: String, detail: String?) {
+        colorToastTask?.cancel()
+        let panel: NSPanel
+        if let existing = colorToastPanel {
+            panel = existing
+        } else {
+            let created = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 260, height: 60),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            created.isOpaque = false
+            created.backgroundColor = .clear
+            created.hasShadow = false
+            created.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
+            created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            created.ignoresMouseEvents = true
+            created.isReleasedWhenClosed = false
+            colorToastPanel = created
+            panel = created
+        }
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
+        panel.appearance = model.appearanceMode.nsAppearance
+        let hostingView = NSHostingView(rootView: SimpleStatusToastView(title: title, detail: detail))
+        hostingView.layoutSubtreeIfNeeded()
+        let fitted = hostingView.fittingSize
+        panel.contentView = hostingView
+        panel.setContentSize(fitted)
+
+        let targetScreen = LauncherWindowGeometry.screen(containing: NSEvent.mouseLocation, in: NSScreen.screens)
+            ?? NSScreen.main
+        let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let originX = (visible.midX - fitted.width / 2).rounded()
+        let originY = (visible.maxY - fitted.height - 28).rounded()
+        panel.setFrameOrigin(NSPoint(x: originX, y: originY))
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+
+        colorToastTask = Task { @MainActor [weak self, weak panel] in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled, let panel else { return }
+            await NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                panel.animator().alphaValue = 0
+            }
+            guard !Task.isCancelled else { return }
+            panel.orderOut(nil)
+            panel.alphaValue = 1
+            self?.colorToastTask = nil
+        }
+    }
+}
+
+private struct SimpleStatusToastView: View {
+    let title: String
+    let detail: String?
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.success)
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 260, alignment: .leading)
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Palette.panel)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Palette.line, lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 5)
+        )
+        .padding(16)
     }
 }
 

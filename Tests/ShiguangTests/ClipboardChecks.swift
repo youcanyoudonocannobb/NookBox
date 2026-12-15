@@ -209,6 +209,28 @@ struct ClipboardChecks {
                     "A newer clipboard change must win")
     }
 
+    static func imagePickerFilterAndLoadChecks() throws {
+        let f = Fixture(); defer { f.clean() }
+        try f.history.copyImage(image())
+        try f.history.copyText("plain text item")
+        f.history.prepareForDisplay(initialFilter: .image, imagePickerMode: true)
+        try require(f.history.filter == .image && f.history.isImagePickerMode,
+                    "Opening clipboard for watermark image selection must default to image filter and picker mode")
+        try require(f.history.filteredEntries.count == 1 && f.history.filteredEntries[0].kind == .image,
+                    "Filtered entries must show only image items")
+        try require(f.history.selectedID == f.history.filteredEntries[0].id,
+                    "First image entry must be selected automatically")
+        let loaded = f.history.loadImage(for: f.history.filteredEntries[0])
+        try require(loaded?.0.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width == 64,
+                    "loadImage(for:) must return full-resolution clipboard image")
+        let textEntry = f.history.entries.first { $0.kind == .text }!
+        try require(f.history.loadImage(for: textEntry) == nil,
+                    "loadImage(for:) must return nil for plain text entries")
+        f.history.prepareForDisplay()
+        try require(f.history.filter == nil && !f.history.isImagePickerMode,
+                    "Normal clipboard display must clear image filter and picker mode")
+    }
+
     static func main() async {
         let unchanged = NSPasteboard.general.changeCount
         let checks: [(String, () async throws -> Void)] = [
@@ -219,7 +241,8 @@ struct ClipboardChecks {
             ("current_and_in_flight_media_lifetime", retentionAndInFlightMedia),
             ("concealed_content_and_corrupt_index", concealedAndCorruptData),
             ("missing_file_preserves_clipboard_and_keyboard_navigation", missingFilesAndNavigation),
-            ("remove_single_entry_keeps_selection_and_clipboard", removeSingleEntry)
+            ("remove_single_entry_keeps_selection_and_clipboard", removeSingleEntry),
+            ("image_picker_filter_and_load_checks", imagePickerFilterAndLoadChecks)
         ]
         var failures = 0
         for (name, run) in checks {

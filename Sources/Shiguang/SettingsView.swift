@@ -84,7 +84,7 @@ enum ToolsSubtab: String, CaseIterable, Identifiable {
         switch self {
         case .clipboard: return "剪贴板"
         case .launcher: return "启动台"
-        case .finderActions: return "超级右键"
+        case .finderActions: return "右键增强"
         }
     }
 
@@ -107,7 +107,6 @@ struct SettingsView: View {
     @StoredState private var captureSubtab: CaptureSubtab
     @StoredState private var toolsSubtab: ToolsSubtab
     @StoredState private var githubHovered = false
-    @StoredState private var folderHovered = false
 
     init(model: AppModel, clipboard: ClipboardHistory, finderActions: FinderActionsCoordinator,
          updater: AppUpdater) {
@@ -120,14 +119,6 @@ struct SettingsView: View {
         _selectedTab = StoredState(initialValue: resolved.tab)
         _captureSubtab = StoredState(initialValue: resolved.captureSubtab ?? .settings)
         _toolsSubtab = StoredState(initialValue: resolved.toolsSubtab ?? .clipboard)
-    }
-
-    private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.4"
-    }
-
-    private var appBuild: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
     }
 
     private var tabOptions: [MSnipSegmentOption<ShiguangSettingsTab>] {
@@ -149,8 +140,6 @@ struct SettingsView: View {
                 captureSubtab: $captureSubtab,
                 toolsSubtab: $toolsSubtab
             )
-            Rectangle().fill(Palette.line).frame(height: 1)
-            footerBar
         }
         .ignoresSafeArea(.container, edges: .top)
         .id(model.appLanguage)
@@ -238,8 +227,6 @@ struct SettingsView: View {
 
     private func headerTrailingCluster(showsThemeLabel: Bool) -> some View {
         HStack(spacing: 8) {
-            PanelPinToggleButton(isPinned: $model.settingsPinned, height: 30, cornerRadius: 7.5, showsLabel: false)
-
             MSnipThemeToggleButton(model: model, showsLabel: showsThemeLabel)
 
             Button {
@@ -265,65 +252,6 @@ struct SettingsView: View {
             .accessibilityLabel("GitHub")
         }
         .padding(.trailing, 18)
-    }
-
-    private var footerBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                openConfigDirectory()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Text("打开配置目录")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(Palette.secondaryInk)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(folderHovered ? Palette.controlHover : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .onHover { folderHovered = $0 }
-
-            Spacer(minLength: 8)
-
-            if let release = updater.availableRelease {
-                Button {
-                    selectedTab = .general
-                } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(Palette.accent)
-                            .frame(width: 6, height: 6)
-                        Text("\(L("发现新版本")) v\(release.version)")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(Palette.accent)
-                    .padding(.horizontal, 9)
-                    .frame(height: 23)
-                    .background(Palette.accentSoft, in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-
-            Text(verbatim: "NookBox \(appVersion) (\(appBuild))")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(Palette.muted)
-        }
-        .padding(.horizontal, 18)
-        .frame(height: 38)
-        .background(Palette.barBg)
-    }
-
-    private func openConfigDirectory() {
-        let dir = model.store?.directory
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("Shiguang", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(dir)
     }
 
     private var permissionHelp: some View {
@@ -390,6 +318,8 @@ private struct SettingsDetailView: View {
     @StoredState private var configurationImportError: String?
     @StoredState private var configurationImportNotes: [String]?
     @StoredState private var accessibilityTrusted = SelectedTextReader.isTrusted
+    @StoredState private var isOpenWithAppsExpanded = false
+    @StoredState private var isFavoritesExpanded = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -440,18 +370,6 @@ private struct SettingsDetailView: View {
 
     // MARK: - General
 
-    private var appearanceOptions: [MSnipSegmentOption<AppAppearanceMode>] {
-        AppAppearanceMode.allCases.map {
-            MSnipSegmentOption(id: $0, title: $0.titleKey, symbol: $0.symbol)
-        }
-    }
-
-    private var languageOptions: [MSnipSegmentOption<AppLanguage>] {
-        AppLanguage.allCases.map {
-            MSnipSegmentOption(id: $0, title: $0.nativeTitle, localized: false)
-        }
-    }
-
     private var generalContent: some View {
         Group {
             SettingsSection("系统权限") {
@@ -477,11 +395,23 @@ private struct SettingsDetailView: View {
             SettingsSection("基础",
                             status: model.launchAtLoginRequiresApproval ? nil : model.launchAtLoginMessage) {
                 SettingsRow("外观模式") {
-                    MSnipSegmentedControl(options: appearanceOptions, selection: $model.appearanceMode, compact: true)
+                    Picker("外观模式", selection: $model.appearanceMode) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            Text(LocalizedStringKey(mode.titleKey)).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
                 }
                 SettingsSeparator()
                 SettingsRow("界面语言") {
-                    MSnipSegmentedControl(options: languageOptions, selection: $model.appLanguage, compact: true)
+                    Picker("界面语言", selection: $model.appLanguage) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(verbatim: lang.nativeTitle).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
                 }
                 SettingsSeparator()
                 SettingsToggle(
@@ -523,7 +453,7 @@ private struct SettingsDetailView: View {
                         Text("当前版本")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Palette.ink)
-                        Text(verbatim: "v\(updater.currentVersion) (\(updater.currentBuild))")
+                        Text(verbatim: "NookBox \(updater.currentVersion) (\(updater.currentBuild))")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(Palette.secondaryInk)
                             .padding(.horizontal, 7)
@@ -741,6 +671,15 @@ private struct SettingsDetailView: View {
                 Button("导入配置") { importConfiguration() }
                     .buttonStyle(QuietButton())
                     .disabled(isExportingConfiguration || isImportingConfiguration || pendingConfigurationImport != nil || model.isBusy)
+            }
+            SettingsSeparator()
+            SettingsRow("配置目录", detail: "查看本机保存的偏好设置、历史记录与数据文件") {
+                Button {
+                    openConfigDirectory()
+                } label: {
+                    Label("打开配置目录", systemImage: "folder")
+                }
+                .buttonStyle(QuietButton())
             }
             if let error = configurationImportError {
                 SettingsSeparator()
@@ -1687,7 +1626,7 @@ private struct SettingsDetailView: View {
                         .fill(finderActions.extensionEnabled ? Palette.success : Palette.inactiveDot)
                         .frame(width: 8, height: 8)
                     SettingsRowLabel(
-                        title: "超级右键",
+                        title: "右键增强",
                         detail: finderActions.extensionEnabled ? "已启用" : "未启用"
                     )
                     Spacer(minLength: 12)
@@ -1758,31 +1697,73 @@ private struct SettingsDetailView: View {
                     }
                 }
             }
-            SettingsSection("用应用打开") {
-                ForEach(finderActions.apps) { app in
-                    FinderAppRow(app: app) { finderActions.removeApp(app.id) }
-                    SettingsSeparator()
-                }
-                SettingsActionRow(title: "添加应用", symbol: "plus.app") {
+            CollapsibleSettingsSection(
+                "用应用打开",
+                summary: finderActions.apps.isEmpty
+                    ? L("尚未添加应用")
+                    : finderActions.apps.map(\.title).joined(separator: "、"),
+                count: finderActions.apps.count,
+                isExpanded: $isOpenWithAppsExpanded
+            ) {
+                Button {
                     finderActions.addApps()
+                    if !finderActions.apps.isEmpty { isOpenWithAppsExpanded = true }
+                } label: {
+                    Label("添加应用", systemImage: "plus.app")
+                }
+                .buttonStyle(QuietButton())
+            } content: {
+                if finderActions.apps.isEmpty {
+                    Text("点击右上角「添加应用」，即可在访达右键菜单中用指定软件打开文件")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                } else {
+                    ForEach(Array(finderActions.apps.enumerated()), id: \.element.id) { index, app in
+                        if index > 0 { SettingsSeparator() }
+                        FinderAppRow(app: app) { finderActions.removeApp(app.id) }
+                    }
                 }
             }
-            SettingsSection("常用目录") {
-                ForEach(finderActions.favorites) { favorite in
-                    SettingsRow(favorite.title, detail: favorite.directory.path) {
-                        Button {
-                            finderActions.removeFavorite(favorite.id)
-                        } label: {
-                            Image(systemName: "minus.circle")
-                                .foregroundStyle(Palette.muted)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("移除常用目录"))
-                    }
-                    SettingsSeparator()
-                }
-                SettingsActionRow(title: "添加目录", symbol: "folder.badge.plus") {
+            CollapsibleSettingsSection(
+                "常用目录",
+                summary: finderActions.favorites.isEmpty
+                    ? L("尚未添加目录")
+                    : finderActions.favorites.map(\.title).joined(separator: "、"),
+                count: finderActions.favorites.count,
+                isExpanded: $isFavoritesExpanded
+            ) {
+                Button {
                     finderActions.addFavorite()
+                    if !finderActions.favorites.isEmpty { isFavoritesExpanded = true }
+                } label: {
+                    Label("添加目录", systemImage: "folder.badge.plus")
+                }
+                .buttonStyle(QuietButton())
+            } content: {
+                if finderActions.favorites.isEmpty {
+                    Text("点击右上角「添加目录」，即可在访达右键快速移动、复制或直达常用文件夹")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                } else {
+                    ForEach(Array(finderActions.favorites.enumerated()), id: \.element.id) { index, favorite in
+                        if index > 0 { SettingsSeparator() }
+                        SettingsRow(favorite.title, detail: favorite.directory.path) {
+                            Button {
+                                finderActions.removeFavorite(favorite.id)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                                    .foregroundStyle(Palette.muted)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text("移除常用目录"))
+                        }
+                    }
                 }
             }
             if let error = finderActions.settingsError {
@@ -1790,10 +1771,21 @@ private struct SettingsDetailView: View {
             }
         }
         .onAppear { finderActions.refreshExtensionStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            finderActions.refreshExtensionStatus()
+        }
     }
 
     private func openDataDirectory() {
         if let directory = model.store?.directory { NSWorkspace.shared.open(directory) }
+    }
+
+    private func openConfigDirectory() {
+        let dir = model.store?.directory
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Shiguang", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
     }
 }
 
@@ -1832,12 +1824,12 @@ private struct ConfigurationImportConfirmation: View {
                         }
                     }
                     Divider()
-                    Text("将恢复通用、截图、翻译、剪贴板、六组快捷键、启动台和超级右键设置。")
+                    Text("将恢复通用、截图、翻译、剪贴板、六组快捷键、启动台和右键增强设置。")
                     Text("历史保留策略会立即生效，过期的截图或剪贴板记录可能被清理。")
                         .foregroundStyle(Palette.danger)
-                    Text("系统授权保留本机状态；操作文件夹需在超级右键中重新选择并授权。")
+                    Text("系统授权保留本机状态；操作文件夹需在右键增强中重新选择并授权。")
                     if pending.plan.coverage == .allFolders {
-                        Text("备份将启用所有文件夹范围，超级右键菜单会出现在本机有权访问的所有目录中。")
+                        Text("备份将启用所有文件夹范围，右键增强菜单会出现在本机有权访问的所有目录中。")
                     }
                     if pending.plan.changesAIEndpoint(in: model) {
                         Text("AI 接口已更改，请重新填写 API Key；本机保存的密钥未删除。")
@@ -2080,6 +2072,87 @@ private struct SettingsSection<Content: View>: View {
                 .foregroundStyle(Palette.warning)
                 .padding(.horizontal, 4)
             }
+        }
+    }
+}
+
+private struct CollapsibleSettingsSection<HeaderAction: View, Content: View>: View {
+    let title: String
+    let summary: String
+    let count: Int
+    @Binding var isExpanded: Bool
+    @ViewBuilder var headerAction: HeaderAction
+    @ViewBuilder var content: Content
+    @StoredState private var headerHovered = false
+
+    init(
+        _ title: String,
+        summary: String,
+        count: Int,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder headerAction: () -> HeaderAction,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.summary = summary
+        self.count = count
+        self._isExpanded = isExpanded
+        self.headerAction = headerAction()
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text(LocalizedStringKey(title))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .padding(.leading, 4)
+                Spacer(minLength: 8)
+                headerAction
+            }
+
+            VStack(spacing: 0) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(summary)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(count == 0 ? Palette.muted : Palette.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 8)
+                        Text("\(count) \(L("项"))")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .padding(.horizontal, 7)
+                            .frame(height: 20)
+                            .background(Palette.badgeBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(headerHovered ? Palette.controlHover.opacity(0.6) : Color.clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { headerHovered = $0 }
+
+                if isExpanded {
+                    SettingsSeparator()
+                    content
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Palette.line, lineWidth: 1))
         }
     }
 }

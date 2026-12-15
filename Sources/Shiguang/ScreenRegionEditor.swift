@@ -65,6 +65,8 @@ private final class ScreenRegionEditorView: NSView {
     private var startPoint = CGPoint.zero
     private var dragHandle: SelectionHandle?
     private var selecting = false
+    private var isLiveDraggingSelection = false
+    private var dragStartCommittedSelection = CGRect.zero
     private var subscription: AnyCancellable?
     private var refreshScheduled = false
     private var cachedToolbarSize = CGSize.zero
@@ -73,6 +75,8 @@ private final class ScreenRegionEditorView: NSView {
     private var toolbarDragStartOrigin = CGPoint.zero
     private var holdingSpacePreview = false
     private var spaceReleaseMonitor: Any?
+    private let snapshotLayer = CALayer()
+    private let shadeView = SelectionShadeView()
     private let decoration = SelectionDecorationView()
     private var toolbar: NSHostingView<AnyView>!
 
@@ -89,9 +93,21 @@ private final class ScreenRegionEditorView: NSView {
     init(snapshot: NSImage, screen: NSScreen, selection: CGRect, model: AppModel) {
         self.snapshot = snapshot
         self.screen = screen
-        self.selection = selection
+        let viewBounds = CGRect(origin: .zero, size: screen.frame.size)
+        self.selection = CaptureSelectionGeometry.pixelAligned(
+            selection, scale: screen.backingScaleFactor, bounds: viewBounds
+        )
         self.model = model
-        super.init(frame: CGRect(origin: .zero, size: screen.frame.size))
+        super.init(frame: viewBounds)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        snapshotLayer.frame = viewBounds
+        snapshotLayer.contentsScale = screen.backingScaleFactor
+        snapshotLayer.contentsGravity = .resize
+        snapshotLayer.zPosition = -10
+        snapshotLayer.contents = snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        layer?.addSublayer(snapshotLayer)
+
         toolbar = NSHostingView(rootView: AnyView(
             ScreenCaptureToolbar(model: model) { [weak self] mouseInWindow, phase in
                 self?.dragToolbar(mouseInWindow: mouseInWindow, phase: phase)
@@ -99,6 +115,7 @@ private final class ScreenRegionEditorView: NSView {
             .environment(\.locale, model.appLanguage.locale)
         ))
         addSubview(canvas)
+        addSubview(shadeView)
         addSubview(decoration)
         addSubview(toolbar)
         // Moving, deleting, re-editing and restyling marks all go through the
@@ -109,9 +126,26 @@ private final class ScreenRegionEditorView: NSView {
         canvas.onZoom = { [weak model] in model?.zoomFactor = $0 }
         canvas.onSelectionDrag = { [weak self] event, phase in
             guard let self, !model.isBusy else { return }
-            if phase == .began { self.startRect = self.selection; self.startPoint = event.locationInWindow }
-            let delta = CGSize(width: event.locationInWindow.x - self.startPoint.x, height: event.locationInWindow.y - self.startPoint.y)
-            self.changeSelection(CaptureSelectionGeometry.clamped(self.startRect.offsetBy(dx: delta.width, dy: delta.height), to: self.bounds))
+            switch phase {
+            case .began:
+                self.startRect = self.selection
+                self.startPoint = event.locationInWindow
+                self.beginInteractiveSelectionDrag()
+            case .changed:
+                let delta = CGSize(width: event.locationInWindow.x - self.startPoint.x,
+                                   height: event.locationInWindow.y - self.startPoint.y)
+                let moved = CaptureSelectionGeometry.clamped(
+                    self.startRect.offsetBy(dx: delta.width, dy: delta.height), to: self.bounds
+                )
+                self.updateInteractiveSelection(moved)
+            case .ended:
+                let delta = CGSize(width: event.locationInWindow.x - self.startPoint.x,
+                                   height: event.locationInWindow.y - self.startPoint.y)
+                let moved = CaptureSelectionGeometry.clamped(
+                    self.startRect.offsetBy(dx: delta.width, dy: delta.height), to: self.bounds
+                )
+                self.finishInteractiveSelectionDrag(finalRect: moved)
+            }
         }
         // ✓, pin, OCR and translate also take a size still being typed.
         model.finishPendingAnnotation = { [weak canvas] in
@@ -147,18 +181,34 @@ private final class ScreenRegionEditorView: NSView {
 
     private func refresh() {
         guard let image = model.image else { return }
-        canvas.frame = selection
-        canvas.configure(image: image, marks: model.marks, tool: model.tool, color: model.markColor,
-            zoom: model.zoomFactor, resetID: model.viewportResetID, movesWindow: false,
-            enabled: !model.isBusy, inPlace: true, filledShapes: model.fillShapes,
-            lineWidthPoints: model.markLineWidthPoints, numberSizePoints: model.numberSizePoints,
-            arrowDoubleHeaded: model.arrowDoubleHeaded,
-            textFontSize: model.textFontSize, textPresentation: model.textPresentation,
-            maskStyle: model.maskStyle, maskSizePoints: model.maskSizePoints,
-            spotlightStrength: model.spotlightStrength)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        snapshotLayer.frame = bounds
+        if !isLiveDraggingSelection {
+            canvas.alphaValue = 1
+            canvas.frame = selection
+            canvas.configure(image: image, marks: model.marks, tool: model.tool, color: model.markColor,
+                zoom: model.zoomFactor, resetID: model.viewportResetID, movesWindow: false,
+                enabled: !model.isBusy, inPlace: true, filledShapes: model.fillShapes,
+                lineWidthPoints: model.markLineWidthPoints, numberSizePoints: model.numberSizePoints,
+                arrowDoubleHeaded: model.arrowDoubleHeaded,
+                textFontSize: model.textFontSize, textPresentation: model.textPresentation,
+                maskStyle: model.maskStyle, maskSizePoints: model.maskSizePoints,
+                spotlightStrength: model.spotlightStrength)
+        }
+        syncSelectionChrome()
+        CATransaction.commit()
+    }
+
+    /// Updates shade cutout, border/handles, and floating toolbar synchronously
+    /// inside the caller's CATransaction so every visual layer moves in lockstep.
+    private func syncSelectionChrome() {
+        let scale = max(1, screen.backingScaleFactor)
+        shadeView.frame = bounds
+        shadeView.update(selection: selection)
         decoration.frame = bounds
         decoration.selection = selection
-        decoration.scale = screen.backingScaleFactor
+        decoration.scale = scale
         decoration.needsDisplay = true
         if cachedToolbarSize.width <= 100 || cachedToolbarSize.height <= 20 {
             toolbar.layoutSubtreeIfNeeded()
@@ -181,8 +231,9 @@ private final class ScreenRegionEditorView: NSView {
                 y: min(max(safe.minY, manualOrigin.y), max(safe.minY, safe.maxY - frame.height))
             )
         }
+        frame.origin.x = (frame.origin.x * scale).rounded() / scale
+        frame.origin.y = (frame.origin.y * scale).rounded() / scale
         toolbar.frame = frame
-        needsDisplay = true
     }
 
     private func dragToolbar(mouseInWindow: CGPoint, phase: NSEvent.Phase) {
@@ -201,15 +252,6 @@ private final class ScreenRegionEditorView: NSView {
         )
         toolbarManualOrigin = clamped
         toolbar.frame.origin = clamped
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        snapshot.draw(in: bounds)
-        let shade = NSBezierPath(rect: bounds)
-        shade.appendRect(selection)
-        shade.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.42).setFill()
-        shade.fill()
     }
 
     private func handle(at point: CGPoint) -> SelectionHandle? {
@@ -255,41 +297,117 @@ private final class ScreenRegionEditorView: NSView {
         startRect = selection
         dragHandle = handle(at: startPoint)
         selecting = dragHandle == nil
+        beginInteractiveSelectionDrag()
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard !model.isBusy else { return }
         let point = event.locationInWindow
         if let dragHandle {
-            changeSelection(CaptureSelectionGeometry.resized(startRect, handle: dragHandle,
+            updateInteractiveSelection(CaptureSelectionGeometry.resized(startRect, handle: dragHandle,
                 delta: CGSize(width: point.x - startPoint.x, height: point.y - startPoint.y),
                 bounds: bounds))
         } else if selecting {
             let rect = CaptureSelectionGeometry.selectionRect(
                 from: startPoint, to: point, bounds: bounds
             )
-            if rect.width >= 8 && rect.height >= 8 { changeSelection(rect) }
+            if rect.width >= 8 && rect.height >= 8 { updateInteractiveSelection(rect) }
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        mouseDragged(with: event)
+        let point = event.locationInWindow
+        var finalRect = selection
+        if let dragHandle {
+            finalRect = CaptureSelectionGeometry.resized(
+                startRect, handle: dragHandle,
+                delta: CGSize(width: point.x - startPoint.x, height: point.y - startPoint.y),
+                bounds: bounds
+            )
+        } else if selecting {
+            let rect = CaptureSelectionGeometry.selectionRect(from: startPoint, to: point, bounds: bounds)
+            if rect.width >= 8 && rect.height >= 8 { finalRect = rect }
+        }
         selecting = false
         dragHandle = nil
+        finishInteractiveSelectionDrag(finalRect: finalRect)
         window?.makeFirstResponder(canvas)
         window?.invalidateCursorRects(for: self)
     }
 
+    private func beginInteractiveSelectionDrag() {
+        guard !isLiveDraggingSelection else { return }
+        isLiveDraggingSelection = true
+        dragStartCommittedSelection = selection
+        // When there are no marks or translation overlays, hide the canvas so
+        // the GPU-backed full-screen snapshot shows through directly with zero
+        // per-frame cropping or sub-pixel stretch jitter.
+        if model.marks.isEmpty && model.imageTranslation == nil {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            canvas.alphaValue = 0
+            CATransaction.commit()
+        }
+    }
+
+    private func updateInteractiveSelection(_ rawRect: CGRect) {
+        let aligned = CaptureSelectionGeometry.pixelAligned(
+            rawRect, scale: screen.backingScaleFactor, bounds: bounds
+        )
+        guard aligned != selection else { return }
+        selection = aligned
+        toolbarManualOrigin = nil
+        endSpacePreview(restoreVisibility: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        syncSelectionChrome()
+        CATransaction.commit()
+    }
+
+    private func finishInteractiveSelectionDrag(finalRect rawRect: CGRect) {
+        let aligned = CaptureSelectionGeometry.pixelAligned(
+            rawRect, scale: screen.backingScaleFactor, bounds: bounds
+        )
+        let previous = dragStartCommittedSelection
+        isLiveDraggingSelection = false
+        selection = aligned
+        if aligned == previous {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            canvas.alphaValue = 1
+            syncSelectionChrome()
+            CATransaction.commit()
+            return
+        }
+        commitSelection(aligned, from: previous)
+    }
+
     private func changeSelection(_ rect: CGRect) {
-        guard rect != selection, let image = CaptureSelectionGeometry.crop(snapshot, rect: rect, displaySize: bounds.size) else { return }
+        let aligned = CaptureSelectionGeometry.pixelAligned(
+            rect, scale: screen.backingScaleFactor, bounds: bounds
+        )
+        guard aligned != selection else { return }
         let previous = selection
-        selection = rect
+        selection = aligned
+        commitSelection(aligned, from: previous)
+    }
+
+    private func commitSelection(_ rect: CGRect, from previous: CGRect) {
+        guard let image = CaptureSelectionGeometry.crop(snapshot, rect: rect, displaySize: bounds.size) else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            canvas.alphaValue = 1
+            syncSelectionChrome()
+            CATransaction.commit()
+            return
+        }
         toolbarManualOrigin = nil
         endSpacePreview(restoreVisibility: false)
         let global = rect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
         model.updateCaptureRegion(image, rect: global) { CaptureSelectionGeometry.remap($0, from: previous, to: rect) }
-        // objectWillChange schedules one coalesced refresh for all published
-        // values that updateCaptureRegion changes.
+        // Apply synchronously right now so canvas, shade, border, and toolbar
+        // never spend a single frame out of sync.
+        refresh()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -385,6 +503,40 @@ private struct ScreenCaptureToolbar: View {
                               onDragToolbar: onDragToolbar)
         }
         .fixedSize()
+    }
+}
+
+/// GPU-backed dimming veil using an even-odd CAShapeLayer cutout so resizing
+/// the selection updates in sub-millisecond time without CPU full-screen draws.
+private final class SelectionShadeView: NSView {
+    private let maskLayer = CAShapeLayer()
+    private var currentSelection = CGRect.zero
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        maskLayer.fillRule = .evenOdd
+        maskLayer.fillColor = NSColor.black.withAlphaComponent(0.42).cgColor
+        layer?.addSublayer(maskLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        update(selection: currentSelection)
+    }
+
+    func update(selection: CGRect) {
+        currentSelection = selection
+        maskLayer.frame = bounds
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        if !selection.isEmpty {
+            path.addRect(selection)
+        }
+        maskLayer.path = path
     }
 }
 

@@ -100,13 +100,6 @@ struct OCRWorkspaceView: View {
             )
             .disabled(model.isBusy)
 
-            PanelPinToggleButton(
-                isPinned: $model.editorPinned,
-                height: 30,
-                cornerRadius: 7.5,
-                showsLabel: showsButtonLabels
-            )
-
             MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
     }

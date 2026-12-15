@@ -194,6 +194,7 @@ final class ClipboardHistory: ObservableObject {
     @Published var filter: ClipboardEntry.Kind?
     @Published var selectedID: UUID?
     @Published var section: ClipboardSection = .history
+    @Published var isImagePickerMode = false
     @Published var retentionDays: Int {
         didSet {
             preferences.set(retentionDays, forKey: "clipboard.retentionDays")
@@ -229,12 +230,13 @@ final class ClipboardHistory: ObservableObject {
         }
     }
 
-    func prepareForDisplay() {
+    func prepareForDisplay(initialFilter: ClipboardEntry.Kind? = nil, imagePickerMode: Bool = false) {
         captureCurrent()
         section = .history
         search = ""
-        filter = nil
-        selectedID = entries.first?.id
+        filter = initialFilter
+        isImagePickerMode = imagePickerMode
+        selectedID = filteredEntries.first?.id
     }
 
     func prepareForTools() {
@@ -242,6 +244,7 @@ final class ClipboardHistory: ObservableObject {
         section = .tools
         search = ""
         filter = nil
+        isImagePickerMode = false
     }
 
     func moveSelection(_ delta: Int) {
@@ -419,6 +422,22 @@ final class ClipboardHistory: ObservableObject {
         let image = NSImage(cgImage: thumbnail, size: CGSize(width: thumbnail.width, height: thumbnail.height))
         previews[entry.id] = image
         return image
+    }
+
+    /// Loads the full-resolution image (and optional display filename) from a
+    /// clipboard history entry for image tools such as the watermark editor.
+    func loadImage(for entry: ClipboardEntry) -> (NSImage, String?)? {
+        guard let snapshot = try? load(entry) else { return nil }
+        if let data = snapshot.imageData, let image = NSImage(data: data) {
+            let name = snapshot.fileURLs.first?.lastPathComponent ?? L("剪贴板图片")
+            return (image, name)
+        }
+        for url in snapshot.fileURLs {
+            if let image = NSImage(contentsOf: url) {
+                return (image, url.lastPathComponent)
+            }
+        }
+        return nil
     }
 
     func clear() {

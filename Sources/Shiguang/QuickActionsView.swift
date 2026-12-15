@@ -21,12 +21,6 @@ struct QuickActionsView: View {
                     sectionTitle(L("自定义快捷操作"), detail: "用 ${变量} 拼模板，复制按钮直接取当前值")
                     Spacer(minLength: 12)
                     HStack(spacing: 8) {
-                        PanelPinToggleButton(
-                            isPinned: $model.quickActionsPinned,
-                            height: 28,
-                            cornerRadius: 7,
-                            showsLabel: true
-                        )
                         Button {
                             editing = nil
                             isCreating = true

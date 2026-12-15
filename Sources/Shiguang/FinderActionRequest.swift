@@ -210,6 +210,8 @@ enum FinderArchiveOperation: Equatable, Sendable {
 
 enum FinderAction: Equatable {
     case create(FinderFileFormat)
+    case createCustom
+    case toggleHiddenFiles
     case copyPaths, copyNames, openTerminal
     case transfer(FinderTransfer)
     /// Copies or moves the selection directly into a user-configured favorite folder.
@@ -222,7 +224,7 @@ enum FinderAction: Equatable {
 
     var needsInteraction: Bool {
         switch self {
-        case .create, .transfer, .permanentDelete: return true
+        case .create, .createCustom, .transfer, .permanentDelete: return true
         default: return false
         }
     }
@@ -230,6 +232,8 @@ enum FinderAction: Equatable {
     fileprivate var route: String {
         switch self {
         case .create(let format): return "new-" + format.rawValue
+        case .createCustom: return "new-custom-file"
+        case .toggleHiddenFiles: return "toggle-hidden-files"
         case .copyPaths: return "copy-paths"
         case .copyNames: return "copy-names"
         case .openTerminal: return "open-terminal"
@@ -246,6 +250,8 @@ enum FinderAction: Equatable {
     fileprivate init?(route: String) {
         switch route {
         case "new-markdown": self = .create(.markdown)
+        case "new-custom-file": self = .createCustom
+        case "toggle-hidden-files": self = .toggleHiddenFiles
         case "copy-paths": self = .copyPaths
         case "copy-names": self = .copyNames
         case "open-terminal": self = .openTerminal

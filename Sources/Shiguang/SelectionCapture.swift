@@ -505,9 +505,16 @@ final class SelectionCaptureController: NSObject {
         if startPoint == nil, view.screenFrame == hoveredScreen { return hoveredRect }
         guard let start = startPoint, let current = currentPoint,
               view.screenFrame == activeScreen?.frame else { return nil }
-        return NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
-                      width: abs(current.x - start.x), height: abs(current.y - start.y))
+        let raw = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
+                         width: abs(current.x - start.x), height: abs(current.y - start.y))
             .intersection(view.bounds)
+        guard raw.width > 0, raw.height > 0 else { return raw }
+        let s = max(1, view.backingScale)
+        let minX = (raw.minX * s).rounded() / s
+        let minY = (raw.minY * s).rounded() / s
+        let maxX = (raw.maxX * s).rounded() / s
+        let maxY = (raw.maxY * s).rounded() / s
+        return NSRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
     }
 }
 
@@ -531,8 +538,54 @@ final class SelectionWindow: NSPanel {
 final class SelectionView: NSView {
     var controller: SelectionCaptureController?
     var screenFrame = CGRect.zero
-    var backingScale: CGFloat = 1
-    var frozenSnapshot: NSImage?
+    var backingScale: CGFloat = 1 {
+        didSet { snapshotLayer.contentsScale = max(1, backingScale) }
+    }
+    var frozenSnapshot: NSImage? {
+        didSet { updateSnapshotLayer() }
+    }
+    private let snapshotLayer = CALayer()
+    private let chromeOverlay = SelectionChromeOverlayView()
+
+    override var needsDisplay: Bool {
+        didSet {
+            if needsDisplay {
+                chromeOverlay.needsDisplay = true
+            }
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        snapshotLayer.contentsGravity = .resize
+        snapshotLayer.zPosition = -10
+        layer?.addSublayer(snapshotLayer)
+        chromeOverlay.owner = self
+        chromeOverlay.frame = bounds
+        chromeOverlay.autoresizingMask = [.width, .height]
+        addSubview(chromeOverlay)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        snapshotLayer.frame = bounds
+        chromeOverlay.frame = bounds
+        CATransaction.commit()
+    }
+
+    private func updateSnapshotLayer() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        snapshotLayer.frame = bounds
+        snapshotLayer.contentsScale = max(1, backingScale)
+        snapshotLayer.contents = frozenSnapshot?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        CATransaction.commit()
+    }
 
     override var acceptsFirstResponder: Bool { true }
     // The overlay is a nonactivating panel: without this the first click is swallowed
@@ -562,11 +615,8 @@ final class SelectionView: NSView {
         controller?.hover(at: convert(event.locationInWindow, from: nil), screenFrame: screenFrame)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        if let frozenSnapshot {
-            frozenSnapshot.draw(in: bounds)
-        }
-        let mask = NSBezierPath(rect: bounds)
+    fileprivate func drawChrome(in rectBounds: NSRect) {
+        let mask = NSBezierPath(rect: rectBounds)
         if let rect = controller?.selection(in: self) {
             mask.appendRect(rect)
             mask.windingRule = .evenOdd
@@ -579,7 +629,7 @@ final class SelectionView: NSView {
                 .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold), .foregroundColor: NSColor.white
             ]
             let size = prompt.size(withAttributes: attributes)
-            let badge = CGRect(x: (bounds.width - size.width) / 2 - 15, y: bounds.height - 78,
+            let badge = CGRect(x: (rectBounds.width - size.width) / 2 - 15, y: rectBounds.height - 78,
                                width: size.width + 30, height: 34)
             NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 0.92).setFill()
             NSBezierPath(roundedRect: badge, xRadius: 17, yRadius: 17).fill()
@@ -617,6 +667,14 @@ final class SelectionView: NSView {
                                       y: badgeRect.minY + (badgeRect.height - textSize.height) / 2),
                           withAttributes: attrs)
             }
+        }
+    }
+
+    private final class SelectionChromeOverlayView: NSView {
+        weak var owner: SelectionView?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func draw(_ dirtyRect: NSRect) {
+            owner?.drawChrome(in: bounds)
         }
     }
 

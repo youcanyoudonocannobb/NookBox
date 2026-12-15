@@ -182,6 +182,75 @@ enum JSONTool {
         }
         return result
     }
+
+    /// Strips surrounding markdown code fences (e.g. ```json ... ```) from AI output.
+    static func stripCodeFences(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("```") else { return trimmed }
+        var lines = trimmed.components(separatedBy: .newlines)
+        if !lines.isEmpty, lines[0].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+            lines.removeFirst()
+        }
+        if let last = lines.last, last.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+            lines.removeLast()
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Fast local heuristic repair for common JSON typos (BOM, code fences,
+    /// comments, trailing commas, smart punctuation).
+    static func localRepair(_ input: String) -> String? {
+        var text = stripCodeFences(input)
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .replacingOccurrences(of: "“", with: "\"")
+            .replacingOccurrences(of: "”", with: "\"")
+            .replacingOccurrences(of: "，", with: ",")
+            .replacingOccurrences(of: "：", with: ":")
+        text = stripComments(text)
+        text = removeTrailingCommas(text)
+        return try? format(text)
+    }
+
+    private static func removeTrailingCommas(_ input: String) -> String {
+        let chars = Array(input)
+        var output = ""
+        output.reserveCapacity(chars.count)
+        var inString = false
+        var escaped = false
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if inString {
+                output.append(ch)
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+                i += 1
+                continue
+            }
+            if ch == "\"" {
+                inString = true
+                output.append(ch)
+                i += 1
+                continue
+            }
+            if ch == "," {
+                var j = i + 1
+                while j < chars.count, chars[j].isWhitespace { j += 1 }
+                if j < chars.count, chars[j] == "}" || chars[j] == "]" {
+                    i += 1
+                    continue
+                }
+            }
+            output.append(ch)
+            i += 1
+        }
+        return output
+    }
 }
 
 // MARK: - JSON Syntax Highlighting & Search
@@ -702,6 +771,172 @@ enum ScreenColorPickerFormatter {
 
     static func rgbString(from color: NSColor) -> String? {
         preview(from: color)?.rgbString
+    }
+}
+
+// MARK: - Line-by-Line Code & Text Diff
+
+struct TextDiffLine: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case unchanged
+        case added
+        case removed
+    }
+
+    let id: Int
+    let kind: Kind
+    let leftLineNumber: Int?
+    let rightLineNumber: Int?
+    let text: String
+}
+
+struct TextDiffSummary: Equatable {
+    let lines: [TextDiffLine]
+    let addedCount: Int
+    let removedCount: Int
+    let unchangedCount: Int
+
+    var hasDifferences: Bool { addedCount > 0 || removedCount > 0 }
+}
+
+enum TextDiffTool {
+    static func diff(left: String, right: String, ignoreWhitespace: Bool = false) -> TextDiffSummary {
+        let leftLines = left.isEmpty ? [] : left.components(separatedBy: .newlines)
+        let rightLines = right.isEmpty ? [] : right.components(separatedBy: .newlines)
+
+        let normLeft = ignoreWhitespace ? leftLines.map { $0.trimmingCharacters(in: .whitespaces) } : leftLines
+        let normRight = ignoreWhitespace ? rightLines.map { $0.trimmingCharacters(in: .whitespaces) } : rightLines
+
+        let m = normLeft.count
+        let n = normRight.count
+
+        var prefix = 0
+        while prefix < m && prefix < n && normLeft[prefix] == normRight[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < (m - prefix) && suffix < (n - prefix) &&
+              normLeft[m - 1 - suffix] == normRight[n - 1 - suffix] {
+            suffix += 1
+        }
+
+        var output: [TextDiffLine] = []
+        output.reserveCapacity(max(m, n) + 16)
+        var nextID = 0
+        var added = 0
+        var removed = 0
+        var unchanged = 0
+
+        for i in 0..<prefix {
+            output.append(TextDiffLine(id: nextID, kind: .unchanged, leftLineNumber: i + 1, rightLineNumber: i + 1, text: leftLines[i]))
+            nextID += 1
+            unchanged += 1
+        }
+
+        let midLeftCount = m - prefix - suffix
+        let midRightCount = n - prefix - suffix
+
+        if midLeftCount > 0 && midRightCount > 0 && midLeftCount * midRightCount <= 250_000 {
+            var dp = Array(repeating: Array(repeating: 0, count: midRightCount + 1), count: midLeftCount + 1)
+            for i in stride(from: midLeftCount - 1, through: 0, by: -1) {
+                for j in stride(from: midRightCount - 1, through: 0, by: -1) {
+                    if normLeft[prefix + i] == normRight[prefix + j] {
+                        dp[i][j] = dp[i + 1][j + 1] + 1
+                    } else {
+                        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                    }
+                }
+            }
+            var i = 0
+            var j = 0
+            while i < midLeftCount && j < midRightCount {
+                if normLeft[prefix + i] == normRight[prefix + j] {
+                    output.append(TextDiffLine(
+                        id: nextID, kind: .unchanged,
+                        leftLineNumber: prefix + i + 1,
+                        rightLineNumber: prefix + j + 1,
+                        text: leftLines[prefix + i]
+                    ))
+                    nextID += 1
+                    unchanged += 1
+                    i += 1
+                    j += 1
+                } else if dp[i + 1][j] >= dp[i][j + 1] {
+                    output.append(TextDiffLine(
+                        id: nextID, kind: .removed,
+                        leftLineNumber: prefix + i + 1,
+                        rightLineNumber: nil,
+                        text: leftLines[prefix + i]
+                    ))
+                    nextID += 1
+                    removed += 1
+                    i += 1
+                } else {
+                    output.append(TextDiffLine(
+                        id: nextID, kind: .added,
+                        leftLineNumber: nil,
+                        rightLineNumber: prefix + j + 1,
+                        text: rightLines[prefix + j]
+                    ))
+                    nextID += 1
+                    added += 1
+                    j += 1
+                }
+            }
+            while i < midLeftCount {
+                output.append(TextDiffLine(
+                    id: nextID, kind: .removed,
+                    leftLineNumber: prefix + i + 1, rightLineNumber: nil,
+                    text: leftLines[prefix + i]
+                ))
+                nextID += 1
+                removed += 1
+                i += 1
+            }
+            while j < midRightCount {
+                output.append(TextDiffLine(
+                    id: nextID, kind: .added,
+                    leftLineNumber: nil, rightLineNumber: prefix + j + 1,
+                    text: rightLines[prefix + j]
+                ))
+                nextID += 1
+                added += 1
+                j += 1
+            }
+        } else {
+            for i in 0..<midLeftCount {
+                output.append(TextDiffLine(
+                    id: nextID, kind: .removed,
+                    leftLineNumber: prefix + i + 1, rightLineNumber: nil,
+                    text: leftLines[prefix + i]
+                ))
+                nextID += 1
+                removed += 1
+            }
+            for j in 0..<midRightCount {
+                output.append(TextDiffLine(
+                    id: nextID, kind: .added,
+                    leftLineNumber: nil, rightLineNumber: prefix + j + 1,
+                    text: rightLines[prefix + j]
+                ))
+                nextID += 1
+                added += 1
+            }
+        }
+
+        for s in 0..<suffix {
+            let li = m - suffix + s
+            let ri = n - suffix + s
+            output.append(TextDiffLine(
+                id: nextID, kind: .unchanged,
+                leftLineNumber: li + 1, rightLineNumber: ri + 1,
+                text: leftLines[li]
+            ))
+            nextID += 1
+            unchanged += 1
+        }
+
+        return TextDiffSummary(lines: output, addedCount: added, removedCount: removed, unchangedCount: unchanged)
     }
 }
 

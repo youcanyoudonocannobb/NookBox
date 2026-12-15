@@ -498,7 +498,7 @@
 "30 天自动清理" = "Auto-clean after 30 days";
 "自动删除超过 30 天的截图、标注、识别文字和译文" = "Delete screenshots, annotations, recognized text, and translations older than 30 days.";
 "30 天" = "30 days";
-"超级右键" = "Finder Actions";
+"右键增强" = "Finder Actions";
 "访达菜单、压缩和常用目录" = "Finder menus, archives, and favorite folders";
 "菜单层数" = "Menu Depth";
 "一层" = "One level";
@@ -518,7 +518,7 @@
 "选择应用" = "Choose Apps";
 "添加" = "Add";
 "找不到应用" = "App not found";
-"找不到该应用，请在「超级右键」设置中重新添加。" = "The app could not be found. Add it again in Finder Actions settings.";
+"找不到该应用，请在「右键增强」设置中重新添加。" = "The app could not be found. Add it again in Finder Actions settings.";
 "桌面" = "Desktop";
 "文稿" = "Documents";
 "下载" = "Downloads";
@@ -618,13 +618,13 @@
 "备份版本" = "Backup version";
 "备份操作文件夹" = "Backup action folder";
 "剪贴板保留天数" = "Clipboard retention (days)";
-"将恢复通用、截图、翻译、剪贴板、六组快捷键、启动台和超级右键设置。" = "Restores general, screenshot, translation, clipboard, all six shortcuts, launcher, and Finder action settings.";
+"将恢复通用、截图、翻译、剪贴板、六组快捷键、启动台和右键增强设置。" = "Restores general, screenshot, translation, clipboard, all six shortcuts, launcher, and Finder action settings.";
 "历史保留策略会立即生效，过期的截图或剪贴板记录可能被清理。" = "Retention policies take effect immediately and may delete expired screenshot or clipboard history.";
-"系统授权保留本机状态；操作文件夹需在超级右键中重新选择并授权。" = "System permissions stay local. To use a different action folder, select and authorize it in Finder actions.";
-"备份将启用所有文件夹范围，超级右键菜单会出现在本机有权访问的所有目录中。" = "This backup enables all-folder coverage. Finder action menus will appear in every folder this Mac can access.";
+"系统授权保留本机状态；操作文件夹需在右键增强中重新选择并授权。" = "System permissions stay local. To use a different action folder, select and authorize it in Finder actions.";
+"备份将启用所有文件夹范围，右键增强菜单会出现在本机有权访问的所有目录中。" = "This backup enables all-folder coverage. Finder action menus will appear in every folder this Mac can access.";
 "AI 接口已更改，请重新填写 API Key；本机保存的密钥未删除。" = "The AI endpoint changed. Enter the API key again; locally saved keys have not been deleted.";
 "未找到的目录或应用已跳过；整组都不可用时保留本机列表。" = "Missing folders or apps are skipped. If an entire list is unavailable, the current local list is kept.";
-"操作文件夹保留本机授权；如需使用备份中的目录，请在超级右键中重新选择。" = "The local folder authorization is kept. To use the folder in the backup, select it again in Finder actions.";
+"操作文件夹保留本机授权；如需使用备份中的目录，请在右键增强中重新选择。" = "The local folder authorization is kept. To use the folder in the backup, select it again in Finder actions.";
 "部分快捷键无法注册，请在快捷键设置中检查。" = "Some shortcuts could not be registered. Check shortcut settings.";
 "确认导入" = "Confirm import";
 "配置文件超过 8 MB，请选择 NookBox 导出的 JSON 文件。" = "The configuration file exceeds 8 MB. Choose a JSON file exported by NookBox.";
@@ -747,7 +747,7 @@
 "搜索并粘贴最近的剪贴板记录" = "Search and copy recent clipboard items";
 "管理自定义快捷操作与测试数据" = "Manage custom quick actions and test data";
 "打开双栏文本翻译窗口" = "Open side-by-side text translation window";
-"配置快捷键、翻译服务与超级右键" = "Configure shortcuts, translation, and Finder menu";
+"配置快捷键、翻译服务与右键增强" = "Configure shortcuts, translation, and Finder menu";
 "颜色、时间戳与内置指令" = "Colors, Timestamps & Built-in Commands";
 "输入 xt、dt、xh、hx 或 cl 加空格进入子输入框，同时展示 5 种命名并支持 ⌘1~⌘5 复制。" = "Type xt, dt, xh, hx, or cl + Space to enter sub-input mode and copy any of the 5 naming styles with ⌘1–⌘5.";
 "输入 random 查看全部 12 种测试数据，或直接输入姓名、身份证、银行卡、公司、网址、时间戳。" = "Type random to list all 12 fake data generators, or type name, idcard, bank, company, domain, or ts directly.";

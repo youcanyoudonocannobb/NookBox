@@ -91,7 +91,7 @@ struct ConfigurationImport {
               finder.selectedFolderPath.map(isAbsolutePath) ?? true,
               finder.favoriteFolders.allSatisfy({ isAbsolutePath($0.path) }),
               finder.openWithApps.allSatisfy({ isAbsolutePath($0.path) }) else {
-            throw ConfigurationFileError.invalidValue("超级右键")
+            throw ConfigurationFileError.invalidValue("右键增强")
         }
         var skipped = 0
         var directories = Set<String>()
@@ -174,7 +174,7 @@ struct ConfigurationImport {
         if unavailableItemCount > 0 { notes.append(L("未找到的目录或应用已跳过；整组都不可用时保留本机列表。")) }
         if coverage == .selectedFolder, let path = settings.finderActions.selectedFolderPath,
            finderActions.selectedFolder?.standardizedFileURL.path != URL(fileURLWithPath: path).standardizedFileURL.path {
-            notes.append(L("操作文件夹保留本机授权；如需使用备份中的目录，请在超级右键中重新选择。"))
+            notes.append(L("操作文件夹保留本机授权；如需使用备份中的目录，请在右键增强中重新选择。"))
         }
         model.refreshLaunchAtLoginState()
         let loginEnabled = model.launchAtLoginEnabled || model.launchAtLoginRequiresApproval

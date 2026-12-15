@@ -63,13 +63,6 @@ struct ClipboardPanelView: View {
                 .stroke(searchFocused ? Palette.accent.opacity(0.75) : Palette.line,
                         lineWidth: searchFocused ? 1.25 : 1))
 
-            PanelPinToggleButton(
-                isPinned: $model.clipboardPinned,
-                height: 36,
-                cornerRadius: 8.5,
-                showsLabel: false
-            )
-
             Menu {
                 Toggle("记录系统剪贴板", isOn: $history.monitorsSystem)
                 Divider()
@@ -197,7 +190,7 @@ struct ClipboardPanelView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { onCopy(entry) } label: {
-                Image(systemName: "doc.on.doc")
+                Image(systemName: history.isImagePickerMode ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(selected ? Palette.accent : Palette.muted)
                     .frame(width: 28, height: 28)
@@ -205,8 +198,8 @@ struct ClipboardPanelView: View {
                     .overlay(Circle().stroke(selected ? Palette.accent.opacity(0.4) : Palette.line))
             }
             .buttonStyle(.plain)
-            .help("复制此内容")
-            .accessibilityLabel("复制此内容")
+            .help(history.isImagePickerMode ? "选择此图片" : "复制此内容")
+            .accessibilityLabel(history.isImagePickerMode ? "选择此图片" : "复制此内容")
         }
         .padding(8)
         .contentShape(RoundedRectangle(cornerRadius: 9))
@@ -216,9 +209,14 @@ struct ClipboardPanelView: View {
             .stroke(selected ? Palette.accent.opacity(0.45) : Palette.line,
                     lineWidth: selected ? 1.2 : 1))
         .onTapGesture(count: 2) { onCopy(entry) }
-        .onTapGesture { history.selectedID = entry.id }
+        .onTapGesture {
+            history.selectedID = entry.id
+            if history.isImagePickerMode {
+                onCopy(entry)
+            }
+        }
         .contextMenu {
-            Button("复制") { onCopy(entry) }
+            Button(history.isImagePickerMode ? "选择图片" : "复制") { onCopy(entry) }
             Divider()
             Button("删除", role: .destructive) { history.remove(entry) }
         }

@@ -117,6 +117,26 @@ enum CaptureSelectionGeometry {
                       width: abs(end.x - start.x), height: abs(end.y - start.y)).intersection(bounds)
     }
 
+    /// Snaps every edge of a selection rect to physical display pixels so the
+    /// cutout mask, selection border, and cropped CGImage never drift or shimmer
+    /// by sub-pixel rounding during interactive resizing.
+    static func pixelAligned(_ rect: CGRect, scale: CGFloat, bounds: CGRect,
+                             minimumSize: CGFloat = 8) -> CGRect {
+        guard bounds.width > 0, bounds.height > 0 else { return rect }
+        let s = max(1, scale)
+        let minW = min(minimumSize, bounds.width)
+        let minH = min(minimumSize, bounds.height)
+        var minX = (rect.minX * s).rounded() / s
+        var minY = (rect.minY * s).rounded() / s
+        var maxX = (rect.maxX * s).rounded() / s
+        var maxY = (rect.maxY * s).rounded() / s
+        minX = min(max(bounds.minX, minX), bounds.maxX - minW)
+        minY = min(max(bounds.minY, minY), bounds.maxY - minH)
+        maxX = max(minX + minW, min(bounds.maxX, maxX))
+        maxY = max(minY + minH, min(bounds.maxY, maxY))
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
     static func fittedToAspect(_ rect: CGRect, aspectRatio: CGFloat, bounds: CGRect) -> CGRect {
         guard aspectRatio > 0, bounds.width >= 8, bounds.height >= 8 else { return rect }
         var width = max(8, rect.width)
@@ -355,6 +375,20 @@ enum CaptureSelectionGeometry {
         isCaptureSessionActive: Bool
     ) -> Bool {
         !isPinned && !isCaptureSessionActive
+    }
+
+    /// An unpinned selection-translation popup dismisses as soon as the user
+    /// clicks empty space or focuses another window/app, unless a capture
+    /// session is actively running (so the popup can still be screenshotted)
+    /// or the click landed inside the popup itself / its own dropdown menu.
+    static func shouldDismissSelectionTranslation(
+        isPinned: Bool,
+        isCaptureSessionActive: Bool,
+        clickedInsidePanel: Bool = false,
+        clickedPopupMenu: Bool = false
+    ) -> Bool {
+        guard !isPinned, !isCaptureSessionActive else { return false }
+        return !clickedInsidePanel && !clickedPopupMenu
     }
 
     /// Screenshot, OCR, and translate flows freeze displays before presenting

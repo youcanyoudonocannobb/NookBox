@@ -174,6 +174,9 @@ enum LauncherActiveMode: Equatable, Hashable {
 enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     case toolbox
     case qrGenerator
+    case pdfTools
+    case imageWatermark
+    case codeConverter
     case colorPicker
     case regionCapture
     case ocrCapture
@@ -192,6 +195,9 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return L("工具箱")
         case .qrGenerator: return L("二维码生成")
+        case .pdfTools: return L("PDF 工具")
+        case .imageWatermark: return L("图片去水印 / 加水印")
+        case .codeConverter: return L("代码语言转换")
         case .colorPicker: return L("屏幕取色")
         case .regionCapture: return L("区域截图")
         case .ocrCapture: return L("截图识别文字")
@@ -210,6 +216,9 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return L("JSON、Base64、URL 与编码转换")
         case .qrGenerator: return L("输入链接或文本，自定义样式生成二维码")
+        case .pdfTools: return L("文件转 PDF（图片/Word/Markdown/文本）与修改 PDF 页面/批注/水印")
+        case .imageWatermark: return L("涂抹或框选去除图片水印，或添加文字与 Logo 水印")
+        case .codeConverter: return L("JS ↔ TS、Java ↔ Go、Python、Swift 等编程语言互转")
         case .colorPicker: return L("在屏幕任意位置吸取颜色，自动复制 HEX 色值到剪贴板")
         case .regionCapture: return L("框选屏幕区域进行标注、OCR 或原图翻译")
         case .ocrCapture: return L("框选屏幕区域直接识别提取文字")
@@ -220,7 +229,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         case .clipboard: return L("搜索并粘贴最近的剪贴板记录")
         case .quickActions: return L("管理自定义快捷操作与测试数据")
         case .textTranslate: return L("打开双栏文本翻译窗口")
-        case .settings: return L("配置快捷键、翻译服务与超级右键")
+        case .settings: return L("配置快捷键、翻译服务与右键增强")
         }
     }
 
@@ -228,6 +237,9 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox: return "wrench.and.screwdriver"
         case .qrGenerator: return "qrcode"
+        case .pdfTools: return "doc.richtext"
+        case .imageWatermark: return "drop.halffull"
+        case .codeConverter: return "chevron.left.forwardslash.chevron.right"
         case .colorPicker: return "eyedropper"
         case .regionCapture: return "viewfinder"
         case .ocrCapture: return "text.viewfinder"
@@ -245,9 +257,15 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .toolbox:
-            return ["json", "工具箱", "编码", "解码", "toolbox", "gjx"]
+            return ["json", "工具箱", "编码", "解码", "diff", "比对", "文本比对", "代码比对", "toolbox", "gjx"]
         case .qrGenerator:
             return ["qr", "qrcode", "二维码", "生成二维码", "链接转二维码", "ewm", "草料"]
+        case .pdfTools:
+            return ["pdf", "转pdf", "文件转pdf", "编辑pdf", "修改pdf", "合并pdf", "pdf工具"]
+        case .imageWatermark:
+            return ["watermark", "水印", "去水印", "加水印", "图片去水印", "图片加水印", "qsy", "jsy"]
+        case .codeConverter:
+            return ["语言转换", "代码转换", "js转ts", "ts转js", "java转go", "go转java", "js2ts", "java2go", "convert"]
         case .colorPicker:
             return ["color", "pick", "picker", "eyedropper", "取色", "吸色", "屏幕取色", "页面取色", "qs"]
         case .regionCapture:
@@ -313,8 +331,6 @@ struct QuickToolView: View {
     @StoredState private var generatedValues: [RandomDataType: String] = [:]
     @StoredState private var customValues: [UUID: String] = [:]
     @StoredState private var errorMessage: String?
-    @StoredState private var copiedFeedback = false
-    @StoredState private var copiedFeedbackTask: Task<Void, Never>?
     @StoredState private var translatedChinese = ""
     @StoredState private var translatedEnglish = ""
     @StoredState private var requestedChinese = ""
@@ -556,6 +572,9 @@ struct QuickToolView: View {
 
         let builtins = LauncherBuiltinAction.matching(trimmedQuery)
         let exactQR = builtins.first == .qrGenerator && LauncherBuiltinAction.qrGenerator.keywords.contains(lower)
+        let exactPDF = builtins.contains(.pdfTools) && LauncherBuiltinAction.pdfTools.keywords.contains(lower)
+        let exactWatermark = builtins.contains(.imageWatermark) && LauncherBuiltinAction.imageWatermark.keywords.contains(lower)
+        let exactCodeConvert = builtins.contains(.codeConverter) && LauncherBuiltinAction.codeConverter.keywords.contains(lower)
         let exactColorPicker = builtins.contains(.colorPicker) && LauncherBuiltinAction.colorPicker.keywords.contains(lower)
         let systemMatches = SystemPowerAction.matches(for: trimmedQuery)
         let highPrioritySystem = systemMatches.filter(\.isHighPriority)
@@ -564,6 +583,15 @@ struct QuickToolView: View {
         var result: [Row] = []
         if exactColorPicker {
             result.append(.builtin(.colorPicker))
+        }
+        if exactPDF {
+            result.append(.builtin(.pdfTools))
+        }
+        if exactWatermark {
+            result.append(.builtin(.imageWatermark))
+        }
+        if exactCodeConvert {
+            result.append(.builtin(.codeConverter))
         }
         if exactQR {
             result.append(.builtin(.qrGenerator))
@@ -576,7 +604,13 @@ struct QuickToolView: View {
         result += appMatches.map(Row.entry)
         result += otherSystem.prefix(2).map { .system($0.action) }
         let promotedBuiltins: Set<LauncherBuiltinAction> = Set(
-            [exactColorPicker ? .colorPicker : nil, exactQR ? .qrGenerator : nil].compactMap { $0 }
+            [
+                exactColorPicker ? .colorPicker : nil,
+                exactPDF ? .pdfTools : nil,
+                exactWatermark ? .imageWatermark : nil,
+                exactCodeConvert ? .codeConverter : nil,
+                exactQR ? .qrGenerator : nil
+            ].compactMap { $0 }
         )
         let remainingBuiltins = promotedBuiltins.isEmpty
             ? builtins
@@ -993,19 +1027,6 @@ struct QuickToolView: View {
                 .help(L("重新生成随机数据 (⌘R)"))
             }
 
-            if copiedFeedback {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                    Text("已复制")
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                .foregroundStyle(Palette.success)
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(Palette.emeraldSoft, in: Capsule())
-            }
-
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -1018,13 +1039,6 @@ struct QuickToolView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("清除输入")
             }
-
-            PanelPinToggleButton(
-                isPinned: $model.quickToolPinned,
-                height: 28,
-                cornerRadius: 7,
-                showsLabel: false
-            )
         }
         .padding(.horizontal, 10)
         .frame(height: 54)
@@ -1642,6 +1656,18 @@ struct QuickToolView: View {
             model.requestedToolboxTab = "qrcode"
             model.showToolbox?()
             onClose(false)
+        case .pdfTools:
+            model.requestedToolboxTab = "pdf"
+            model.showToolbox?()
+            onClose(false)
+        case .imageWatermark:
+            model.requestedToolboxTab = "watermark"
+            model.showToolbox?()
+            onClose(false)
+        case .codeConverter:
+            model.requestedToolboxTab = "codeConvert"
+            model.showToolbox?()
+            onClose(false)
         case .colorPicker:
             onClose(true)
             Task { @MainActor in
@@ -1719,17 +1745,7 @@ struct QuickToolView: View {
             return
         }
         errorMessage = nil
-        if model.quickToolPinned {
-            copiedFeedbackTask?.cancel()
-            copiedFeedback = true
-            copiedFeedbackTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(1200))
-                guard !Task.isCancelled else { return }
-                copiedFeedback = false
-            }
-        } else {
-            onClose(true)
-        }
+        onClose(true)
     }
 
     private func moveSelection(_ delta: Int) {

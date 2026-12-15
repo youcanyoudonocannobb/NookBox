@@ -3,7 +3,7 @@ import AppKit
 enum FinderAppError: LocalizedError, Equatable {
     case unavailable
 
-    var errorDescription: String? { L("找不到该应用，请在「超级右键」设置中重新添加。") }
+    var errorDescription: String? { L("找不到该应用，请在「右键增强」设置中重新添加。") }
 }
 
 /// An app the user added in Settings to open Finder items with.

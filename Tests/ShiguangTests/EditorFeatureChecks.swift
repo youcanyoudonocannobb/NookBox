@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreText
 import ImageIO
+import PDFKit
 
 private struct FeatureFailure: LocalizedError {
     let message: String
@@ -4328,6 +4329,71 @@ struct EditorFeatureChecks {
                     "QR popover should flip left when selection is near right edge (got \(leftRect))")
     }
 
+    static func pdfToolboxConvertAndEditChecks() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nookbox-pdf-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Convert Markdown + PNG image into a multi-page PDF.
+        let mdURL = tempDir.appendingPathComponent("notes.md")
+        try "# NookBox PDF\n\n- 文件转 PDF\n- 修改 PDF\n".write(to: mdURL, atomically: true, encoding: .utf8)
+
+        let pngURL = tempDir.appendingPathComponent("sample.png")
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 320, pixelsHigh: 200,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: 320, height: 200).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        try rep.representation(using: .png, properties: [:])!.write(to: pngURL)
+
+        let combined = try PDFToolbox.convertFiles([mdURL, pngURL], pageSize: .a4Portrait)
+        try require(combined.pageCount == 2, "Markdown + PNG should produce 2 pages (got \(combined.pageCount))")
+        try require((combined.page(at: 0)?.string ?? "").contains("NookBox PDF"),
+                    "Converted Markdown PDF should keep searchable text")
+
+        // 2. Rotate, reorder, text annotation, watermark, metadata.
+        PDFToolbox.rotatePage(in: combined, at: 0, deltaDegrees: 90)
+        try require(combined.page(at: 0)?.rotation == 90, "Page 0 should rotate to 90 degrees")
+        PDFToolbox.movePage(in: combined, from: 0, to: 1)
+        try require(combined.page(at: 1)?.rotation == 90, "Moved page should carry its 90-degree rotation")
+
+        let note = PDFToolbox.addTextAnnotation(
+            to: combined, pageIndex: 0, text: "已审阅", fontSize: 18,
+            color: .systemRed, anchor: .topRight
+        )
+        try require(note != nil && (combined.page(at: 0)?.annotations.count ?? 0) >= 1,
+                    "FreeText annotation should attach to target page")
+
+        let watermarked = try PDFToolbox.applyWatermark(
+            to: combined, text: "CONFIDENTIAL", pageIndices: [0, 1]
+        )
+        try require(watermarked.pageCount == 2, "Watermarking must preserve page count")
+
+        PDFToolbox.updateMetadata(of: watermarked, title: "Demo Title", author: "NookBox", subject: "Testing")
+        let attrs = watermarked.documentAttributes ?? [:]
+        try require(attrs[PDFDocumentAttribute.titleAttribute] as? String == "Demo Title",
+                    "Metadata title should persist on PDFDocument")
+
+        // 3. Page range parsing + extraction + delete protection.
+        let indices = try PDFToolbox.parsePageRanges("1-2, 2", totalPages: 2)
+        try require(indices == [0, 1], "Page range parser should deduplicate and convert to 0-based indices")
+        let extracted = try PDFToolbox.extractPages(from: watermarked, zeroBasedIndices: [1])
+        try require(extracted.pageCount == 1, "Extracting page 2 should yield a 1-page PDF")
+        var threwLastPageError = false
+        do {
+            try PDFToolbox.deletePage(in: extracted, at: 0)
+        } catch PDFToolboxError.cannotDeleteLastPage {
+            threwLastPageError = true
+        }
+        try require(threwLastPageError, "Deleting the only remaining page must fail safely")
+    }
+
     static func main() async {
         var checks: [(String, () async throws -> Void)] = [
             ("legacy_history_and_text_roundtrip", legacyMarks),
@@ -4399,7 +4465,13 @@ struct EditorFeatureChecks {
             ("launcher_multi_monitor_placement_checks", launcherMultiMonitorPlacementChecks),
             ("launcher_system_power_action_checks", launcherSystemPowerActionChecks),
             ("screen_color_picker_formatter_checks", screenColorPickerFormatterChecks),
-            ("qr_result_popover_placement_checks", qrResultPopoverPlacementChecks)
+            ("qr_result_popover_placement_checks", qrResultPopoverPlacementChecks),
+            ("pdf_toolbox_convert_and_edit_checks", pdfToolboxConvertAndEditChecks),
+            ("text_diff_and_json_repair_checks", textDiffAndJSONRepairChecks),
+            ("code_converter_and_json_model_checks", codeConverterAndJSONModelChecks),
+            ("image_watermark_add_and_remove_checks", imageWatermarkAddAndRemoveChecks),
+            ("selection_pixel_alignment_checks", selectionPixelAlignmentChecks),
+            ("selection_translation_outside_dismiss_checks", selectionTranslationOutsideDismissChecks)
         ]
         if !ProcessInfo.processInfo.arguments.contains("--skip-video") { checks.append(("playable_mp4_and_animated_gif_export", movieAndGIF)) }
         var failures = 0
@@ -4409,5 +4481,473 @@ struct EditorFeatureChecks {
         }
         print("\(checks.count - failures)/\(checks.count) editor feature checks passed")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    static func textDiffAndJSONRepairChecks() async throws {
+        let diff = TextDiffTool.diff(left: "line1\nline2\nline3", right: "line1\nline2-edited\nline3\nline4")
+        try require(diff.hasDifferences, "Diff must detect line changes")
+        try require(diff.removedCount == 1 && diff.addedCount == 2 && diff.unchangedCount == 2,
+                    "Diff counts mismatch: +\(diff.addedCount) -\(diff.removedCount) =\(diff.unchangedCount)")
+
+        let wsDiff = TextDiffTool.diff(left: "  foo  \nbar", right: "foo\nbar", ignoreWhitespace: true)
+        try require(!wsDiff.hasDifferences, "ignoreWhitespace should treat trimmed equal lines as unchanged")
+
+        let fenced = "```json\n{\n  // trailing comma and smart quotes\n  “name”: \"NookBox\",\n  \"items\": [1, 2,],\n}\n```"
+        let repaired = try requireValue(JSONTool.localRepair(fenced), "localRepair should fix fenced/commented/trailing-comma JSON")
+        _ = try JSONTool.parse(repaired)
+        try require(repaired.contains("\"NookBox\""), "Repaired JSON must preserve values")
+    }
+
+    static func codeConverterAndJSONModelChecks() async throws {
+        let sample = """
+        {
+          "user_name": "Ada",
+          "age": 30,
+          "active": true,
+          "tags": ["swift", "go"],
+          "profile": { "score": 9.5 }
+        }
+        """
+        let ts = try JSONToCodeGenerator.generate(json: sample, target: .typescript)
+        try require(ts.contains("export interface Root") && ts.contains("tags: string[];") && ts.contains("export interface Profile"),
+                    "TypeScript model generation failed: \(ts)")
+
+        let go = try JSONToCodeGenerator.generate(json: sample, target: .go)
+        try require(go.contains("type Root struct") && go.contains("UserName string `json:\"user_name\"`") && go.contains("Tags []string"),
+                    "Go struct generation failed: \(go)")
+
+        let java = try JSONToCodeGenerator.generate(json: sample, target: .java)
+        try require(java.contains("public class Root") && java.contains("private String userName;") && java.contains("List<String>"),
+                    "Java class generation failed: \(java)")
+
+        let offline = try await CodeConverterService.convert(
+            code: sample,
+            from: .json,
+            to: .typescript,
+            configuration: AITranslationConfiguration(),
+            apiKey: ""
+        )
+        try require(!offline.usedAI && offline.code.contains("export interface Root"),
+                    "JSON -> TS should succeed offline without AI key")
+    }
+
+    static func imageWatermarkAddAndRemoveChecks() async throws {
+        // Build a 120x120 uniform blue image with a bright red watermark patch in the center.
+        let width = 120
+        let height = 120
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let idx = (y * width + x) * 4
+                let isMark = (x >= 48 && x < 72 && y >= 48 && y < 72)
+                rgba[idx] = isMark ? 245 : 30
+                rgba[idx + 1] = isMark ? 20 : 120
+                rgba[idx + 2] = isMark ? 20 : 220
+                rgba[idx + 3] = 255
+            }
+        }
+        let builtCG: CGImage? = rgba.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                    data: base,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return nil }
+            return ctx.makeImage()
+        }
+        let cgImage = try requireValue(builtCG, "Failed to build test CGImage")
+        let source = NSImage(cgImage: cgImage, size: NSSize(width: width, height: height))
+
+        // 1. Opaque sticker inpaint mode removes a solid red box and restores surrounding blue.
+        let mask = WatermarkMaskShape.rect(rect: CGRect(x: 44.0 / 120.0, y: 44.0 / 120.0, width: 32.0 / 120.0, height: 32.0 / 120.0))
+        let cleaned = try requireValue(ImageWatermarkEngine.removeWatermark(from: source, shapes: [mask], mode: .inpaint),
+                                       "removeWatermark returned nil")
+        let cleanedCG = try requireValue(cleaned.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                                         "cleaned CGImage missing")
+        var outPixels = [UInt8](repeating: 0, count: width * height * 4)
+        _ = outPixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                    data: base,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            ctx.draw(cleanedCG, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        let centerIdx = (60 * width + 60) * 4
+        try require(outPixels[centerIdx] < 60 && outPixels[centerIdx + 2] > 180,
+                    "Center pixel was not repaired toward blue background: R=\(outPixels[centerIdx]) G=\(outPixels[centerIdx + 1]) B=\(outPixels[centerIdx + 2])")
+
+        // 2. Apply tiled text watermark and verify output differs from clean image.
+        var cfg = ImageWatermarkConfig()
+        cfg.text = "TEST"
+        cfg.opacity = 0.85
+        cfg.placement = .center
+        let marked = try requireValue(ImageWatermarkEngine.applyWatermark(to: cleaned, config: cfg),
+                                      "applyWatermark returned nil")
+        try require(marked.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width == width,
+                    "Watermarked output dimensions changed")
+
+        // 3. Smart lossless mode removes semi-transparent tiled watermark while preserving
+        //    sharp blue/white window edges, crisp dark original text, and colored icons.
+        let w2 = 240, h2 = 200
+        var docRGBA = [UInt8](repeating: 0, count: w2 * h2 * 4)
+        for y in 0..<h2 {
+            for x in 0..<w2 {
+                let idx = (y * w2 + x) * 4
+                if y < 50 {
+                    // Top blue wallpaper
+                    docRGBA[idx] = 95; docRGBA[idx + 1] = 165; docRGBA[idx + 2] = 205; docRGBA[idx + 3] = 255
+                } else {
+                    // White document window
+                    docRGBA[idx] = 255; docRGBA[idx + 1] = 255; docRGBA[idx + 2] = 255; docRGBA[idx + 3] = 255
+                }
+                // Crisp original dark text bar inside white window (x: 30..<140, y: 120..<126)
+                if x >= 30 && x < 140 && y >= 120 && y < 126 {
+                    docRGBA[idx] = 25; docRGBA[idx + 1] = 25; docRGBA[idx + 2] = 30; docRGBA[idx + 3] = 255
+                }
+                // Red macOS traffic light dot (center (24, 66), radius 6)
+                let dx = x - 24, dy = y - 66
+                if dx * dx + dy * dy <= 36 {
+                    docRGBA[idx] = 245; docRGBA[idx + 1] = 80; docRGBA[idx + 2] = 75; docRGBA[idx + 3] = 255
+                }
+            }
+        }
+        let docCG: CGImage? = docRGBA.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                    data: base, width: w2, height: h2, bitsPerComponent: 8, bytesPerRow: w2 * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return nil }
+            return ctx.makeImage()
+        }
+        let docImage = NSImage(cgImage: try requireValue(docCG, "docCG"), size: NSSize(width: w2, height: h2))
+
+        var wmCfg = ImageWatermarkConfig()
+        wmCfg.text = "NookBox"
+        wmCfg.colorHex = "111827"
+        wmCfg.opacity = 0.28
+        wmCfg.fontSize = 24
+        wmCfg.tileSpacing = 90
+        wmCfg.placement = .tiled
+        let watermarkedDoc = try requireValue(ImageWatermarkEngine.applyWatermark(to: docImage, config: wmCfg),
+                                              "watermarkedDoc")
+
+        let fullMask = WatermarkMaskShape.rect(rect: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let restoredDoc = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: watermarkedDoc, shapes: [fullMask], mode: .smartAlpha),
+            "restoredDoc"
+        )
+        let restoredCG = try requireValue(restoredDoc.cgImage(forProposedRect: nil, context: nil, hints: nil), "restoredCG")
+        var restoredPixels = [UInt8](repeating: 0, count: w2 * h2 * 4)
+        _ = restoredPixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                    data: base, width: w2, height: h2, bitsPerComponent: 8, bytesPerRow: w2 * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            ctx.draw(restoredCG, in: CGRect(x: 0, y: 0, width: w2, height: h2))
+            return true
+        }
+
+        // Verify sharp blue/white boundary (no blue smear into white window at y = 52)
+        let edgeWhiteIdx = (52 * w2 + 120) * 4
+        try require(restoredPixels[edgeWhiteIdx] > 240 && restoredPixels[edgeWhiteIdx + 1] > 240 && restoredPixels[edgeWhiteIdx + 2] > 240,
+                    "Window boundary smeared: R=\(restoredPixels[edgeWhiteIdx]) G=\(restoredPixels[edgeWhiteIdx + 1]) B=\(restoredPixels[edgeWhiteIdx + 2])")
+        // Verify original dark text preserved at (80, 122)
+        let textIdx = (122 * w2 + 80) * 4
+        try require(restoredPixels[textIdx] < 60 && restoredPixels[textIdx + 1] < 60 && restoredPixels[textIdx + 2] < 65,
+                    "Original dark text was damaged: R=\(restoredPixels[textIdx]) G=\(restoredPixels[textIdx + 1]) B=\(restoredPixels[textIdx + 2])")
+        // Verify red traffic light dot preserved at (24, 66)
+        let dotIdx = (66 * w2 + 24) * 4
+        try require(restoredPixels[dotIdx] > 200 && restoredPixels[dotIdx + 1] < 110 && restoredPixels[dotIdx + 2] < 110,
+                    "Colored UI icon was damaged: R=\(restoredPixels[dotIdx]) G=\(restoredPixels[dotIdx + 1]) B=\(restoredPixels[dotIdx + 2])")
+        // Verify watermark pixels on white area were genuinely cleaned (>= 95% of clean white area is > 245)
+        var whiteTotal = 0, whiteClean = 0
+        for y in 85..<112 {
+            for x in 40..<210 {
+                let i = (y * w2 + x) * 4
+                whiteTotal += 1
+                if restoredPixels[i] > 245 && restoredPixels[i + 1] > 245 && restoredPixels[i + 2] > 245 {
+                    whiteClean += 1
+                }
+            }
+        }
+        try require(Double(whiteClean) / Double(whiteTotal) > 0.95,
+                    "Semi-transparent watermark was not cleanly removed: \(whiteClean)/\(whiteTotal) clean white pixels")
+
+        // 4. High-res Retina (ds >= 2) dark-mode UI with white tiled watermark verifies
+        //    full-resolution lattice refinement and clean-envelope clamp with zero halo.
+        let w3 = 1000, h3 = 700
+        var darkRGBA = [UInt8](repeating: 0, count: w3 * h3 * 4)
+        for y in 0..<h3 {
+            for x in 0..<w3 {
+                let idx = (y * w3 + x) * 4
+                if x < 200 {
+                    darkRGBA[idx] = 24; darkRGBA[idx + 1] = 27; darkRGBA[idx + 2] = 35; darkRGBA[idx + 3] = 255
+                } else {
+                    darkRGBA[idx] = 32; darkRGBA[idx + 1] = 36; darkRGBA[idx + 2] = 46; darkRGBA[idx + 3] = 255
+                }
+                if x >= 260 && x < 760 && (y % 64) >= 24 && (y % 64) < 32 {
+                    darkRGBA[idx] = 240; darkRGBA[idx + 1] = 242; darkRGBA[idx + 2] = 246; darkRGBA[idx + 3] = 255
+                }
+                if x >= 260 && x < 440 && y >= 50 && y < 92 {
+                    darkRGBA[idx] = 56; darkRGBA[idx + 1] = 130; darkRGBA[idx + 2] = 246; darkRGBA[idx + 3] = 255
+                }
+            }
+        }
+        let darkCG: CGImage? = darkRGBA.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                    data: base, width: w3, height: h3, bitsPerComponent: 8, bytesPerRow: w3 * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return nil }
+            return ctx.makeImage()
+        }
+        let darkImage = NSImage(cgImage: try requireValue(darkCG, "darkCG"), size: NSSize(width: w3, height: h3))
+        var lightWmCfg = ImageWatermarkConfig()
+        lightWmCfg.text = "NookBox"
+        lightWmCfg.colorHex = "FFFFFF"
+        lightWmCfg.opacity = 0.28
+        lightWmCfg.fontSize = 34
+        lightWmCfg.tileSpacing = 150
+        lightWmCfg.placement = .tiled
+        let markedDark = try requireValue(ImageWatermarkEngine.applyWatermark(to: darkImage, config: lightWmCfg), "markedDark")
+        let restoredDark = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: markedDark, shapes: [fullMask], mode: .smartAlpha),
+            "restoredDark"
+        )
+        let markedDarkCG = try requireValue(markedDark.cgImage(forProposedRect: nil, context: nil, hints: nil), "markedDarkCG")
+        let restoredDarkCG = try requireValue(restoredDark.cgImage(forProposedRect: nil, context: nil, hints: nil), "restoredDarkCG")
+        var markedDarkPx = [UInt8](repeating: 0, count: w3 * h3 * 4)
+        var restoredDarkPx = [UInt8](repeating: 0, count: w3 * h3 * 4)
+        for (srcCG, dst) in [(markedDarkCG, 0), (restoredDarkCG, 1)] {
+            if dst == 0 {
+                _ = markedDarkPx.withUnsafeMutableBytes { raw -> Bool in
+                    guard let base = raw.baseAddress,
+                          let ctx = CGContext(data: base, width: w3, height: h3, bitsPerComponent: 8, bytesPerRow: w3 * 4,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                    else { return false }
+                    ctx.draw(srcCG, in: CGRect(x: 0, y: 0, width: w3, height: h3))
+                    return true
+                }
+            } else {
+                _ = restoredDarkPx.withUnsafeMutableBytes { raw -> Bool in
+                    guard let base = raw.baseAddress,
+                          let ctx = CGContext(data: base, width: w3, height: h3, bitsPerComponent: 8, bytesPerRow: w3 * 4,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                    else { return false }
+                    ctx.draw(srcCG, in: CGRect(x: 0, y: 0, width: w3, height: h3))
+                    return true
+                }
+            }
+        }
+        var wmCount = 0, wmCleaned = 0, nonWmCount = 0, nonWmDamaged = 0
+        for i in 0..<(w3 * h3) {
+            let b = i * 4
+            let diffM = abs(Int(markedDarkPx[b]) - Int(darkRGBA[b])) +
+                        abs(Int(markedDarkPx[b + 1]) - Int(darkRGBA[b + 1])) +
+                        abs(Int(markedDarkPx[b + 2]) - Int(darkRGBA[b + 2]))
+            let diffR = abs(Int(restoredDarkPx[b]) - Int(darkRGBA[b])) +
+                        abs(Int(restoredDarkPx[b + 1]) - Int(darkRGBA[b + 1])) +
+                        abs(Int(restoredDarkPx[b + 2]) - Int(darkRGBA[b + 2]))
+            if diffM > 15 {
+                wmCount += 1
+                if diffR <= 18 { wmCleaned += 1 }
+            } else {
+                nonWmCount += 1
+                if diffR > 12 { nonWmDamaged += 1 }
+            }
+        }
+        try require(wmCount > 1000, "Expected tiled watermark pixels on high-res dark UI")
+        try require(Double(wmCleaned) / Double(wmCount) > 0.94,
+                    "High-res tiled watermark not cleanly removed: \(wmCleaned)/\(wmCount)")
+        try require(Double(nonWmDamaged) / Double(max(1, nonWmCount)) < 0.005,
+                    "Non-watermark pixels damaged on high-res dark UI: \(nonWmDamaged)/\(nonWmCount)")
+
+        // 5. Bold single center semi-transparent watermark overlapping text rows must be
+        // removed cleanly without leaving a hollow stroke outline or eroding real text.
+        let w4 = 640, h4 = 420
+        let singleBaseCtx = try requireValue(
+            CGContext(data: nil, width: w4, height: h4, bitsPerComponent: 8, bytesPerRow: w4 * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            "singleBaseCtx"
+        )
+        singleBaseCtx.setFillColor(red: 252.0 / 255.0, green: 252.0 / 255.0, blue: 253.0 / 255.0, alpha: 1)
+        singleBaseCtx.fill(CGRect(x: 0, y: 0, width: w4, height: h4))
+        singleBaseCtx.setFillColor(red: 56.0 / 255.0, green: 130.0 / 255.0, blue: 246.0 / 255.0, alpha: 1)
+        singleBaseCtx.fill(CGRect(x: 40, y: h4 - 74, width: 160, height: 36))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: singleBaseCtx, flipped: false)
+        let rowAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 16, weight: .medium),
+            .foregroundColor: NSColor(calibratedWhite: 0.12, alpha: 1)
+        ]
+        for r in 0..<6 {
+            NSAttributedString(string: "Row \(r + 1): Keep crisp text intact Codex NookBox 2026", attributes: rowAttrs)
+                .draw(at: NSPoint(x: 64, y: CGFloat(44 + r * 52)))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let singleBaseCG = try requireValue(singleBaseCtx.makeImage(), "singleBaseCG")
+        let singleCleanImg = NSImage(cgImage: singleBaseCG, size: NSSize(width: w4, height: h4))
+
+        func readRGBA(_ img: NSImage, w: Int, h: Int) throws -> [UInt8] {
+            let cg = try requireValue(img.cgImage(forProposedRect: nil, context: nil, hints: nil), "cg")
+            var buf = [UInt8](repeating: 0, count: w * h * 4)
+            _ = buf.withUnsafeMutableBytes { raw -> Bool in
+                guard let base = raw.baseAddress,
+                      let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return false }
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return true
+            }
+            return buf
+        }
+        let singleCleanPx = try readRGBA(singleCleanImg, w: w4, h: h4)
+
+        var singleCfg = ImageWatermarkConfig()
+        singleCfg.text = "NookBox"
+        singleCfg.fontSize = 48
+        singleCfg.opacity = 0.28
+        singleCfg.colorHex = "111827"
+        singleCfg.placement = .center
+        singleCfg.angleDegrees = -28
+        let markedSingle = try requireValue(ImageWatermarkEngine.applyWatermark(to: singleCleanImg, config: singleCfg), "markedSingle")
+        let centerMask = WatermarkMaskShape.rect(rect: CGRect(x: 0.22, y: 0.28, width: 0.56, height: 0.44))
+        let restoredSingle = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: markedSingle, shapes: [centerMask], mode: .smartAlpha),
+            "restoredSingle"
+        )
+        let markedSinglePx = try readRGBA(markedSingle, w: w4, h: h4)
+        let restoredSinglePx = try readRGBA(restoredSingle, w: w4, h: h4)
+        var sWmCount = 0, sWmCleaned = 0, sNonWm = 0, sNonWmDmg = 0
+        for i in 0..<(w4 * h4) {
+            let b = i * 4
+            let dM = max(abs(Int(markedSinglePx[b]) - Int(singleCleanPx[b])),
+                         max(abs(Int(markedSinglePx[b + 1]) - Int(singleCleanPx[b + 1])),
+                             abs(Int(markedSinglePx[b + 2]) - Int(singleCleanPx[b + 2]))))
+            let dR = max(abs(Int(restoredSinglePx[b]) - Int(singleCleanPx[b])),
+                         max(abs(Int(restoredSinglePx[b + 1]) - Int(singleCleanPx[b + 1])),
+                             abs(Int(restoredSinglePx[b + 2]) - Int(singleCleanPx[b + 2]))))
+            if dM > 8 {
+                sWmCount += 1
+                if dR <= 12 { sWmCleaned += 1 }
+            } else {
+                sNonWm += 1
+                if dR > 8 { sNonWmDmg += 1 }
+            }
+        }
+        try require(sWmCount > 400, "Expected bold single watermark pixels, got \(sWmCount)")
+        try require(Double(sWmCleaned) / Double(sWmCount) > 0.90,
+                    "Single bold watermark left hollow outline or residue: \(sWmCleaned)/\(sWmCount)")
+        try require(Double(sNonWmDmg) / Double(max(1, sNonWm)) < 0.002,
+                    "Single watermark removal damaged non-watermark content: \(sNonWmDmg)/\(sNonWm)")
+
+        // 6. Colored (#EF4444) tiled watermark alongside repeating 1D text rows must still
+        // lock onto the true 2D watermark lattice (not the 1D text-row period) and unblend cleanly.
+        var redCfg = ImageWatermarkConfig()
+        redCfg.text = "NookBox"
+        redCfg.fontSize = 24
+        redCfg.opacity = 0.26
+        redCfg.colorHex = "EF4444"
+        redCfg.placement = .tiled
+        redCfg.angleDegrees = -30
+        redCfg.tileSpacing = 90
+        let markedRed = try requireValue(ImageWatermarkEngine.applyWatermark(to: singleCleanImg, config: redCfg), "markedRed")
+        let restoredRed = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: markedRed, shapes: [fullMask], mode: .smartAlpha),
+            "restoredRed"
+        )
+        let markedRedPx = try readRGBA(markedRed, w: w4, h: h4)
+        let restoredRedPx = try readRGBA(restoredRed, w: w4, h: h4)
+        var rWmCount = 0, rWmCleaned = 0, rNonWm = 0, rNonWmDmg = 0
+        for i in 0..<(w4 * h4) {
+            let b = i * 4
+            let dM = max(abs(Int(markedRedPx[b]) - Int(singleCleanPx[b])),
+                         max(abs(Int(markedRedPx[b + 1]) - Int(singleCleanPx[b + 1])),
+                             abs(Int(markedRedPx[b + 2]) - Int(singleCleanPx[b + 2]))))
+            let dR = max(abs(Int(restoredRedPx[b]) - Int(singleCleanPx[b])),
+                         max(abs(Int(restoredRedPx[b + 1]) - Int(singleCleanPx[b + 1])),
+                             abs(Int(restoredRedPx[b + 2]) - Int(singleCleanPx[b + 2]))))
+            if dM > 8 {
+                rWmCount += 1
+                if dR <= 15 { rWmCleaned += 1 }
+            } else {
+                rNonWm += 1
+                if dR > 8 { rNonWmDmg += 1 }
+            }
+        }
+        try require(rWmCount > 1000, "Expected colored tiled watermark pixels")
+        try require(Double(rWmCleaned) / Double(rWmCount) > 0.90,
+                    "Colored tiled watermark not cleanly removed: \(rWmCleaned)/\(rWmCount)")
+        try require(Double(rNonWmDmg) / Double(max(1, rNonWm)) < 0.005,
+                    "Colored tiled watermark removal damaged clean content: \(rNonWmDmg)/\(rNonWm)")
+    }
+
+    static func selectionPixelAlignmentChecks() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let fractional = CGRect(x: 100.37, y: 200.68, width: 320.29, height: 180.44)
+        let aligned = CaptureSelectionGeometry.pixelAligned(fractional, scale: 2.0, bounds: bounds)
+        try require((aligned.minX * 2.0).rounded() == aligned.minX * 2.0, "minX must align to 0.5pt display pixel")
+        try require((aligned.minY * 2.0).rounded() == aligned.minY * 2.0, "minY must align to 0.5pt display pixel")
+        try require((aligned.width * 2.0).rounded() == aligned.width * 2.0, "width must align to display pixels")
+        try require((aligned.height * 2.0).rounded() == aligned.height * 2.0, "height must align to display pixels")
+        try require(bounds.contains(aligned), "Aligned rect must stay inside bounds")
+
+        let tiny = CaptureSelectionGeometry.pixelAligned(CGRect(x: 1438, y: 898, width: 2, height: 2), scale: 2.0, bounds: bounds)
+        try require(tiny.width >= 8 && tiny.height >= 8 && bounds.contains(tiny), "Tiny edge rect must clamp to minimum size inside bounds")
+    }
+
+    static func selectionTranslationOutsideDismissChecks() async throws {
+        try require(
+            CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                isPinned: false,
+                isCaptureSessionActive: false
+            ),
+            "Unpinned selection translation must dismiss on outside click or app switch"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                isPinned: true,
+                isCaptureSessionActive: false
+            ),
+            "Pinned selection translation must stay open on outside click"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                isPinned: false,
+                isCaptureSessionActive: true
+            ),
+            "Selection translation must stay visible while a screenshot capture is active"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                isPinned: false,
+                isCaptureSessionActive: false,
+                clickedInsidePanel: true
+            ),
+            "Clicking inside the translation panel must not dismiss it"
+        )
+        try require(
+            !CaptureSelectionGeometry.shouldDismissSelectionTranslation(
+                isPinned: false,
+                isCaptureSessionActive: false,
+                clickedPopupMenu: true
+            ),
+            "Clicking the language picker popup menu must not dismiss the translation panel"
+        )
     }
 }

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/brand/nookbox.png" alt="NookBox 标志" width="104">
   <h1>NookBox</h1>
-  <p><strong>原生 macOS 菜单栏全能工具箱：集截图标注、录屏与长截图、本机 OCR、多引擎翻译、剪贴板历史、智能启动台、开发工具箱与访达超级右键于一身。</strong></p>
+  <p><strong>原生 macOS 菜单栏全能工具箱：集截图标注、录屏与长截图、本机 OCR、多引擎翻译、剪贴板历史、智能启动台、开发工具箱与访达右键增强于一身。</strong></p>
   <p>
     <a href="README.md">English</a> · <strong>简体中文</strong>
   </p>
@@ -37,7 +37,7 @@
 | **多引擎与原图翻译** | 默认使用**谷歌翻译**，同时内置本机 **Apple 翻译** 与 **AI 翻译**（兼容 `OpenAI Chat`、`OpenAI Responses`、`Claude Messages`、`Claude Messages Bearer`、`Gemini`，支持一键读取 **Magpie** / **Claude Code（CC Switch）** 配置并自动拉取模型列表）。支持**原图翻译**、截图/剪贴板/文本翻译及**划词翻译小窗**（兼容 Electron 应用）。 |
 | **智能启动台（`⌥⇧X`）** | 可拖动、可置顶的效率入口，内置**空格触发模式标签**：搜本地应用（支持中文、英文、拼音、首字母，如 `wx` 秒搜微信）、`/` 搜本地文件或跳转路径、变量命名 5 种风格（`xt`/`dt`/`snake`/`kebab`/`const`，中文自动译英）、色值互转（`#HEX`/`rgb`/`hsl`）、时间戳互转（`ts`）、编解码（`b64`/`url`/`uni`/`hex`）、随机测试数据（`random`）、本机 `ip` 查询，回车直接粘贴到当前光标处。 |
 | **工具箱、快捷操作与剪贴板** | **开发工具箱**内置 JSON 语法高亮、格式化/压缩/键值排序/去注释/转义及 `⌘F`/`⌘G` 搜索，以及 Base64（含 URL-safe / JWT）、URL、Unicode、Hex 双向编解码。**快捷操作**提供 12 项随机数据生成与自定义 `${var}` 模板。**剪贴板历史（`⌥⇧V`）**支持搜索、分类型筛选、光标自动粘贴与 30 天自动清理。 |
-| **访达超级右键** | 原生 Finder 扩展（`PawShotFinder`），彩色圆角图标、支持 1/2 层菜单深度：**17 种新建文件模板**（纯文本/Markdown/RTF、标准 `.docx`/`.xlsx`/`.pptx`、JSON/YAML/XML/CSV/SQL、HTML/CSS/JS/TS/Python/Shell）、**6 种压缩格式**（`ZIP`/`TAR.GZ`/`7Z`/`TAR.XZ`/`TAR.BZ2`/`TAR`）与安全解压、常用目录二级「复制到 / 移动到」、彻底删除（含确认与系统路径保护）、用自定义软件打开、复制路径/文件名、在终端打开。 |
+| **访达右键增强** | 原生 Finder 扩展（`PawShotFinder`），彩色圆角图标、支持 1/2 层菜单深度：**17 种新建文件模板**（纯文本/Markdown/RTF、标准 `.docx`/`.xlsx`/`.pptx`、JSON/YAML/XML/CSV/SQL、HTML/CSS/JS/TS/Python/Shell）、**6 种压缩格式**（`ZIP`/`TAR.GZ`/`7Z`/`TAR.XZ`/`TAR.BZ2`/`TAR`）与安全解压、常用目录二级「复制到 / 移动到」、彻底删除（含确认与系统路径保护）、用自定义软件打开、复制路径/文件名、在终端打开。 |
 
 ## 界面与动图演示
 
@@ -96,7 +96,7 @@
 1. 前往 [最新版发布页](https://github.com/youcanyoudonocannobb/NookBox/releases/latest) 下载 DMG，将 **NookBox.app** 拖入「应用程序」。
 2. 打开应用，点击菜单栏图标或按 `⌥⇧S` 开始截图，首次按 macOS 提示授予「屏幕录制」权限。
 3. 如需使用划词翻译、自动长截图或启动台/剪贴板光标自动粘贴，请一并开启「辅助功能」权限。
-4. 如需使用访达超级右键，在「偏好设置 → 效率工具 → 超级右键」点击「系统设置」启用 NookBox 的访达扩展；需要跨系统目录操作时可按需开启「完整磁盘访问」。
+4. 如需使用访达右键增强，在「偏好设置 → 效率工具 → 右键增强」点击「系统设置」启用 NookBox 的访达扩展；需要跨系统目录操作时可按需开启「完整磁盘访问」。
 
 ## 默认全局快捷键
 

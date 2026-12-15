@@ -301,6 +301,102 @@ struct AITranslationService {
         return content
     }
 
+    /// General-purpose text completion reusing the user's configured AI provider
+    /// (OpenAI Chat, OpenAI Responses, Claude Messages, or Gemini).
+    func complete(systemPrompt: String,
+                  userPrompt: String,
+                  temperature: Double = 0.15,
+                  configuration: AITranslationConfiguration,
+                  apiKey: String) async throws -> String {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty || configuration.allowsEmptyAPIKey else {
+            throw AITranslationError.aiMissingAPIKey
+        }
+        guard let endpoint = Self.endpoint(for: configuration) else {
+            throw AITranslationError.aiInvalidEndpoint
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let model = configuration.model.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        Self.authenticate(&request, api: configuration.api, key: key)
+        switch configuration.api {
+        case .openAIChat:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "messages": [
+                    ["role": "system", "content": systemPrompt],
+                    ["role": "user", "content": userPrompt]
+                ],
+                "temperature": temperature
+            ])
+        case .openAIResponses:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "instructions": systemPrompt,
+                "input": userPrompt
+            ])
+        case .anthropicMessages, .anthropicBearer:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "max_tokens": 8192,
+                "temperature": temperature,
+                "system": systemPrompt,
+                "messages": [["role": "user", "content": userPrompt]]
+            ])
+        case .gemini:
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "systemInstruction": ["parts": [["text": systemPrompt]]],
+                "contents": [["role": "user", "parts": [["text": userPrompt]]]],
+                "generationConfig": ["temperature": temperature]
+            ])
+        }
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw AITranslationError.aiInvalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw AITranslationError.aiServer(http.statusCode, Self.errorMessage(from: data))
+        }
+        guard let content = Self.content(from: data, api: configuration.api)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty else {
+            throw AITranslationError.aiEmptyResponse
+        }
+        return content
+    }
+
+    func completeWithProtocolFallback(systemPrompt: String,
+                                      userPrompt: String,
+                                      temperature: Double = 0.15,
+                                      configuration: AITranslationConfiguration,
+                                      apiKey: String) async throws -> AITranslationResult {
+        var current = configuration
+        var tried: Set<AITranslationAPI> = []
+        while true {
+            tried.insert(current.api)
+            do {
+                let text = try await complete(
+                    systemPrompt: systemPrompt,
+                    userPrompt: userPrompt,
+                    temperature: temperature,
+                    configuration: current,
+                    apiKey: apiKey
+                )
+                return AITranslationResult(text: text, api: current.api, usedFallback: current.api != configuration.api)
+            } catch {
+                guard let next = Self.fallbackAPI(for: current.api, after: error), !tried.contains(next) else {
+                    throw error
+                }
+                current.api = next
+            }
+        }
+    }
+
     /// Streams translation output token-by-token over SSE when the provider
     /// supports it, falling back seamlessly to a standard JSON response when
     /// the server replies with `application/json`.

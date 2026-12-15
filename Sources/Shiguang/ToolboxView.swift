@@ -85,13 +85,19 @@ struct ToolboxView: View {
         case json
         case encoding
         case qrcode
+        case pdf
+        case watermark
+        case codeConvert
 
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .json: return "JSON 转换"
-            case .encoding: return "编码转换"
+            case .json: return "JSON"
+            case .encoding: return "编码"
             case .qrcode: return "二维码"
+            case .pdf: return "PDF"
+            case .watermark: return "图片水印"
+            case .codeConvert: return "语言转换"
             }
         }
         var symbol: String {
@@ -99,14 +105,42 @@ struct ToolboxView: View {
             case .json: return "curlybraces"
             case .encoding: return "arrow.left.arrow.right"
             case .qrcode: return "qrcode"
+            case .pdf: return "doc.richtext"
+            case .watermark: return "drop.halffull"
+            case .codeConvert: return "chevron.left.forwardslash.chevron.right"
+            }
+        }
+    }
+
+    enum JSONSubMode: String, CaseIterable, Identifiable {
+        case editor
+        case diff
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .editor: return "JSON 编辑"
+            case .diff: return "代码/文本比对"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .editor: return "curlybraces"
+            case .diff: return "square.split.2x1"
             }
         }
     }
 
     @StoredState private var tab: Tab = .json
+    @StoredState private var jsonSubMode: JSONSubMode = .editor
     @StoredState private var jsonText = ""
     @StoredState private var jsonStatus: String?
     @StoredState private var jsonStatusIsError = false
+    @StoredState private var isRepairingJSON = false
+    @StoredState private var diffLeft = ""
+    @StoredState private var diffRight = ""
+    @StoredState private var diffIgnoreWhitespace = false
+    @StoredState private var diffStatus: String?
     @StoredState private var isSearchVisible = false
     @StoredState private var searchQuery = ""
     @StoredState private var searchMatchCase = false
@@ -140,6 +174,10 @@ struct ToolboxView: View {
 
     private var tabOptions: [MSnipSegmentOption<Tab>] {
         Tab.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
+    }
+
+    private var jsonSubModeOptions: [MSnipSegmentOption<JSONSubMode>] {
+        JSONSubMode.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
     }
 
     private var encodingOptions: [MSnipSegmentOption<EncodingMode>] {
@@ -201,10 +239,13 @@ struct ToolboxView: View {
             case .json: jsonPane
             case .encoding: encodingPane
             case .qrcode: qrCodePane
+            case .pdf: PDFToolboxView(model: model)
+            case .watermark: ImageWatermarkView(model: model)
+            case .codeConvert: CodeConverterView(model: model, onCopySuccess: onCopySuccess)
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 680, minHeight: 500)
+        .frame(minWidth: 760, minHeight: 500)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
@@ -271,13 +312,6 @@ struct ToolboxView: View {
 
             MSnipSegmentedControl(options: tabOptions, selection: $tab, compact: true)
 
-            PanelPinToggleButton(
-                isPinned: $model.toolboxPinned,
-                height: 30,
-                cornerRadius: 7.5,
-                showsLabel: showsButtonLabels
-            )
-
             MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
     }
@@ -286,9 +320,36 @@ struct ToolboxView: View {
 
     private var jsonPane: some View {
         VStack(spacing: 0) {
-            toolbar
+            HStack(spacing: 10) {
+                MSnipSegmentedControl(options: jsonSubModeOptions, selection: $jsonSubMode, compact: true)
+                Spacer(minLength: 8)
+                if jsonSubMode == .editor {
+                    Button {
+                        runAIRepairJSON()
+                    } label: {
+                        if isRepairingJSON {
+                            HStack(spacing: 5) {
+                                ProgressView().controlSize(.small)
+                                Text(L("修复中…"))
+                            }
+                        } else {
+                            Label(L("AI 修复 JSON"), systemImage: "sparkles")
+                        }
+                    }
+                    .buttonStyle(ToolboxSecondaryAccentStyle())
+                    .disabled(jsonText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isRepairingJSON)
+                    .help(L("使用已配置的 AI 自动修复缺少引号、尾随逗号、注释等 JSON 语法错误"))
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(Palette.barBg)
             Rectangle().fill(Palette.line).frame(height: 1)
-            ZStack(alignment: .topTrailing) {
+
+            if jsonSubMode == .editor {
+                toolbar
+                Rectangle().fill(Palette.line).frame(height: 1)
+                ZStack(alignment: .topTrailing) {
                 JSONCodeEditor(
                     text: Binding(get: { jsonText }, set: { value in
                         jsonText = value
@@ -325,8 +386,11 @@ struct ToolboxView: View {
                         .transition(.opacity)
                 }
             }
-            Rectangle().fill(Palette.line).frame(height: 1)
-            statusBar
+                Rectangle().fill(Palette.line).frame(height: 1)
+                statusBar
+            } else {
+                diffSubPane
+            }
         }
         .onChange(of: jsonText) { _, _ in
             if isSearchVisible {
@@ -350,6 +414,263 @@ struct ToolboxView: View {
             guard !Task.isCancelled, input == jsonText, jsonStatus == nil else { return }
             jsonStatusIsError = error != nil
             jsonStatus = error ?? L("JSON 有效")
+        }
+    }
+
+    private var diffSubPane: some View {
+        let summary = TextDiffTool.diff(
+            left: diffLeft,
+            right: diffRight,
+            ignoreWhitespace: diffIgnoreWhitespace
+        )
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    normalizeDiffJSON()
+                } label: {
+                    Label(L("格式化 JSON 后比对"), systemImage: "wand.and.stars")
+                }
+                .buttonStyle(ToolboxChipStyle())
+                .disabled(diffLeft.isEmpty && diffRight.isEmpty)
+
+                Button {
+                    diffIgnoreWhitespace.toggle()
+                } label: {
+                    Label(L("忽略空白"), systemImage: diffIgnoreWhitespace ? "checkmark.square.fill" : "square")
+                }
+                .buttonStyle(ToolboxChipStyle(active: diffIgnoreWhitespace))
+
+                Button {
+                    let tmp = diffLeft
+                    diffLeft = diffRight
+                    diffRight = tmp
+                    diffStatus = L("已交换左右内容")
+                } label: {
+                    Label(L("交换两侧"), systemImage: "arrow.left.arrow.right")
+                }
+                .buttonStyle(ToolboxChipStyle())
+                .disabled(diffLeft.isEmpty && diffRight.isEmpty)
+
+                Button {
+                    diffLeft = ""
+                    diffRight = ""
+                    diffStatus = nil
+                } label: {
+                    Label(L("清空"), systemImage: "xmark")
+                }
+                .buttonStyle(ToolboxChipStyle())
+                .disabled(diffLeft.isEmpty && diffRight.isEmpty)
+
+                Spacer(minLength: 8)
+
+                if !diffLeft.isEmpty || !diffRight.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("+\(summary.addedCount)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Palette.success)
+                        Text("-\(summary.removedCount)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Palette.danger)
+                        Text("\(L("相同")) \(summary.unchangedCount)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(Palette.panel)
+
+            Rectangle().fill(Palette.line).frame(height: 1)
+
+            VSplitView {
+                HStack(spacing: 0) {
+                    diffInputColumn(title: L("左侧原文（基准）"), text: $diffLeft)
+                    Rectangle().fill(Palette.line).frame(width: 1)
+                    diffInputColumn(title: L("右侧文本（对比）"), text: $diffRight)
+                }
+                .frame(minHeight: 150)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(L("差异结果"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                        Spacer()
+                        if !diffLeft.isEmpty || !diffRight.isEmpty {
+                            Text(summary.hasDifferences ? L("发现差异") : L("两侧完全一致"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(summary.hasDifferences ? Palette.accent : Palette.success)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Palette.barBg)
+
+                    Rectangle().fill(Palette.line).frame(height: 1)
+
+                    if summary.lines.isEmpty {
+                        VStack(spacing: 6) {
+                            Text(L("在上方左右两栏粘贴代码、JSON 或文本即可实时逐行比对"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(Palette.muted)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Palette.panel)
+                    } else {
+                        ScrollView([.vertical, .horizontal]) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(summary.lines) { line in
+                                    diffRow(line)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
+                        }
+                        .background(Palette.panel)
+                    }
+                }
+                .frame(minHeight: 150)
+            }
+
+            Rectangle().fill(Palette.line).frame(height: 1)
+
+            HStack(spacing: 8) {
+                Image(systemName: summary.hasDifferences ? "arrow.left.arrow.right.circle" : "checkmark.circle")
+                    .foregroundStyle(summary.hasDifferences ? Palette.accent : Palette.success)
+                Text(diffStatus ?? (diffLeft.isEmpty && diffRight.isEmpty
+                    ? L("支持 JSON、代码与任意纯文本逐行对比")
+                    : (summary.hasDifferences
+                        ? "\(L("新增")) \(summary.addedCount) \(L("行"))，\(L("删除")) \(summary.removedCount) \(L("行"))"
+                        : L("两侧内容一致"))))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 34)
+            .background(Palette.barBg)
+        }
+    }
+
+    private func diffInputColumn(title: String, text: Binding<String>) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+                Button {
+                    if let str = NSPasteboard.general.string(forType: .string) {
+                        text.wrappedValue = str
+                        diffStatus = nil
+                    }
+                } label: {
+                    Label(L("粘贴"), systemImage: "doc.on.clipboard")
+                        .font(.system(size: 10.5))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.accent)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Palette.barBg)
+
+            Rectangle().fill(Palette.line).frame(height: 1)
+
+            TextEditor(text: text)
+                .font(.system(size: 12, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(Palette.panel)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func diffRow(_ line: TextDiffLine) -> some View {
+        let bg: Color
+        let sign: String
+        let signColor: Color
+        switch line.kind {
+        case .unchanged:
+            bg = .clear
+            sign = " "
+            signColor = Palette.muted
+        case .added:
+            bg = Palette.success.opacity(0.13)
+            sign = "+"
+            signColor = Palette.success
+        case .removed:
+            bg = Palette.danger.opacity(0.13)
+            sign = "-"
+            signColor = Palette.danger
+        }
+
+        return HStack(alignment: .top, spacing: 0) {
+            Text(line.leftLineNumber.map(String.init) ?? "")
+                .frame(width: 38, alignment: .trailing)
+                .foregroundStyle(Palette.muted)
+            Text(line.rightLineNumber.map(String.init) ?? "")
+                .frame(width: 38, alignment: .trailing)
+                .foregroundStyle(Palette.muted)
+                .padding(.trailing, 8)
+            Text(sign)
+                .fontWeight(.bold)
+                .foregroundStyle(signColor)
+                .frame(width: 16, alignment: .center)
+            Text(line.text.isEmpty ? " " : line.text)
+                .foregroundStyle(Palette.ink)
+                .textSelection(.enabled)
+            Spacer(minLength: 16)
+        }
+        .font(.system(size: 12, design: .monospaced))
+        .padding(.vertical, 2)
+        .padding(.horizontal, 8)
+        .background(bg)
+    }
+
+    private func normalizeDiffJSON() {
+        var formattedCount = 0
+        if !diffLeft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let formatted = try? JSONTool.reorder(diffLeft, ascending: true) {
+            diffLeft = formatted
+            formattedCount += 1
+        }
+        if !diffRight.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let formatted = try? JSONTool.reorder(diffRight, ascending: true) {
+            diffRight = formatted
+            formattedCount += 1
+        }
+        diffStatus = formattedCount > 0
+            ? L("已按字段升序格式化 JSON 并更新比对")
+            : L("内容不是标准 JSON，已按纯文本逐行比对")
+    }
+
+    private func runAIRepairJSON() {
+        let source = jsonText
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let cfg = model.aiConfiguration
+        let key = model.aiAPIKey
+        isRepairingJSON = true
+        jsonStatusIsError = false
+        jsonStatus = L("正在修复 JSON…")
+        Task {
+            do {
+                let repaired = try await CodeConverterService.repairJSON(
+                    source,
+                    configuration: cfg,
+                    apiKey: key
+                )
+                await MainActor.run {
+                    isRepairingJSON = false
+                    setJSON(repaired, status: "JSON 修复完成")
+                }
+            } catch {
+                await MainActor.run {
+                    isRepairingJSON = false
+                    fail(error)
+                }
+            }
         }
     }
 
@@ -534,6 +855,9 @@ struct ToolboxView: View {
     private func openSearch() {
         if tab != .json {
             tab = .json
+        }
+        if jsonSubMode != .editor {
+            jsonSubMode = .editor
         }
         let candidate = selectedEditorSnippet.trimmingCharacters(in: .whitespacesAndNewlines)
         if !candidate.isEmpty, !candidate.contains("\n"), candidate.count <= 80 {
@@ -2039,7 +2363,7 @@ struct JSONCodeEditor: NSViewRepresentable {
     }
 }
 
-private struct ToolboxChipStyle: ButtonStyle {
+struct ToolboxChipStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var active = false
     var fixedWidth: CGFloat?
@@ -2067,7 +2391,7 @@ private struct ToolboxChipStyle: ButtonStyle {
     }
 }
 
-private struct ToolboxAccentStyle: ButtonStyle {
+struct ToolboxAccentStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -2083,7 +2407,7 @@ private struct ToolboxAccentStyle: ButtonStyle {
     }
 }
 
-private struct ToolboxSecondaryAccentStyle: ButtonStyle {
+struct ToolboxSecondaryAccentStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @StoredState private var hovered = false
 

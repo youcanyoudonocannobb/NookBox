@@ -555,6 +555,7 @@ struct FinderActionsChecks {
             ("zip_roundtrip_quarantine_and_name_conflicts", zipRoundTrip),
             ("tar_7z_and_failed_extraction", archiveFormatsAndFailedExtraction),
             ("extended_file_formats_and_permanent_delete", extendedFormatsAndPermanentDelete),
+            ("custom_extension_and_hidden_files_actions", customExtensionAndHiddenFiles),
         ]
         var passed = 0
         for (name, run) in cases {
@@ -568,6 +569,43 @@ struct FinderActionsChecks {
         }
         print("\(passed)/\(cases.count) Finder action checks passed")
         exit(passed == cases.count ? 0 : 1)
+    }
+
+    static func customExtensionAndHiddenFiles() async throws {
+        try await withFixture { root in
+            let grant = try FinderFiles.grant(for: root)
+            let dest = try FinderFiles.destination(at: .root, in: grant)
+
+            // Route roundtrip for createCustom & toggleHiddenFiles
+            let customReq = try grant.scope.request(.createCustom, for: [root]).unwrap()
+            try check(try FinderActionRequest(url: customReq.url.unwrap()) == customReq,
+                      "createCustom route must round-trip")
+            try check(FinderAction.createCustom.needsInteraction, "createCustom must request interactive dialog")
+
+            let hiddenReq = try grant.scope.request(.toggleHiddenFiles, for: [root]).unwrap()
+            try check(try FinderActionRequest(url: hiddenReq.url.unwrap()) == hiddenReq,
+                      "toggleHiddenFiles route must round-trip")
+
+            // Filename assembly & creation
+            try check(try FinderFiles.customFilename(name: "config", extension: ".toml") == "config.toml",
+                      "Custom filename should normalize leading dot in extension")
+            try check(try FinderFiles.customFilename(name: "", extension: "env") == ".env",
+                      "Empty stem with extension should produce dotfile")
+            try expect(.invalidName) {
+                _ = try FinderFiles.customFilename(name: "../bad", extension: "txt")
+            }
+            try expect(.invalidName) {
+                _ = try FinderFiles.customFilename(name: "ok", extension: "a/b")
+            }
+
+            let created = try FinderFiles.createCustom(named: "settings", extension: "toml", at: dest, in: grant)
+            try check(created.lastPathComponent == "settings.toml", "Unexpected created custom file: \(created.lastPathComponent)")
+            try check(FileManager.default.fileExists(atPath: created.path), "Custom file must exist on disk")
+
+            let dotfile = try FinderFiles.createCustom(named: "", extension: ".env", at: dest, in: grant)
+            try check(dotfile.lastPathComponent == ".env", "Unexpected created dotfile: \(dotfile.lastPathComponent)")
+            try check(FileManager.default.fileExists(atPath: dotfile.path), "Dotfile must exist on disk")
+        }
     }
 }
 
