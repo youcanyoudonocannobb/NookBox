@@ -54,12 +54,22 @@ struct GitHubReleaseAsset: Decodable, Equatable, Sendable {
     let browserDownloadURL: URL
     let size: Int64?
     let contentType: String?
+    let digest: String?
+
+    init(name: String, browserDownloadURL: URL, size: Int64?, contentType: String?, digest: String? = nil) {
+        self.name = name
+        self.browserDownloadURL = browserDownloadURL
+        self.size = size
+        self.contentType = contentType
+        self.digest = digest
+    }
 
     enum CodingKeys: String, CodingKey {
         case name
         case browserDownloadURL = "browser_download_url"
         case size
         case contentType = "content_type"
+        case digest
     }
 }
 
@@ -190,6 +200,84 @@ enum AppUpdateLogic {
         return checksumAssets.first
     }
 
+    static let releaseMirrorPrefixes: [String] = [
+        "https://hk.gh-proxy.com/",
+        "https://ghfast.top/",
+        "https://cdn.gh-proxy.com/",
+        "https://gh-proxy.com/"
+    ]
+
+    /// Parses GitHub API asset `digest` field such as `"sha256:<64 hex>"`.
+    static func expectedSHA256(fromDigest digest: String?) -> String? {
+        guard let digest else { return nil }
+        var token = digest.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if token.hasPrefix("sha256:") {
+            token = String(token.dropFirst("sha256:".count))
+        }
+        guard token.count == 64, token.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return token
+    }
+
+    /// Builds candidate download URLs (direct GitHub + optional release mirrors).
+    /// Mirrors are only enabled when an authoritative SHA-256 digest is available
+    /// so untrusted proxies can never alter the downloaded archive.
+    static func candidateDownloadURLs(for originalURL: URL, allowMirrors: Bool) -> [URL] {
+        var candidates = [originalURL]
+        guard allowMirrors,
+              originalURL.scheme?.lowercased() == "https",
+              originalURL.host?.lowercased() == "github.com",
+              originalURL.path.contains("/releases/download/") else {
+            return candidates
+        }
+        let raw = originalURL.absoluteString
+        for prefix in releaseMirrorPrefixes {
+            if let mirrored = URL(string: prefix + raw), !candidates.contains(mirrored) {
+                candidates.append(mirrored)
+            }
+        }
+        return candidates
+    }
+
+    /// Parses the total byte size from an HTTP `Content-Range` header such as
+    /// `"bytes 0-65535/5313573"`.
+    static func parseContentRangeTotal(_ header: String?) -> Int64? {
+        guard let header else { return nil }
+        guard let slash = header.lastIndex(of: "/") else { return nil }
+        let totalToken = header[header.index(after: slash)...]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let total = Int64(totalToken), total > 0 else { return nil }
+        return total
+    }
+
+    /// Splits `[initialOffset, totalSize - 1]` into balanced contiguous byte
+    /// ranges for concurrent HTTP Range downloads.
+    static func byteRanges(
+        totalSize: Int64,
+        initialOffset: Int64 = 0,
+        segmentCount: Int = 4,
+        minimumChunkBytes: Int64 = 256 * 1024
+    ) -> [ClosedRange<Int64>] {
+        let start = max(0, initialOffset)
+        guard totalSize > start else { return [] }
+        let remaining = totalSize - start
+        let maxByChunk = max(1, Int(remaining / max(1, minimumChunkBytes)))
+        let count = max(1, min(segmentCount, maxByChunk))
+        let base = remaining / Int64(count)
+        let extra = remaining % Int64(count)
+
+        var ranges: [ClosedRange<Int64>] = []
+        ranges.reserveCapacity(count)
+        var cursor = start
+        for idx in 0..<count {
+            let length = base + (Int64(idx) < extra ? 1 : 0)
+            guard length > 0 else { continue }
+            let end = cursor + length - 1
+            ranges.append(cursor...end)
+            cursor = end + 1
+        }
+        return ranges
+    }
+
     static func expectedSHA256(forFileNamed fileName: String, in checksumText: String) -> String? {
         let target = fileName.lowercased()
         let lines = checksumText.components(separatedBy: .newlines)
@@ -275,7 +363,7 @@ final class AppUpdater: ObservableObject {
     private var activeTask: Task<Void, Never>?
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.6"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.7"
     }
 
     var currentBuild: String {
@@ -347,6 +435,7 @@ final class AppUpdater: ObservableObject {
         let currentBundleURL = Bundle.main.bundleURL.standardizedFileURL
         let expectedBundleID = Bundle.main.bundleIdentifier ?? "dev.shiguang.screenshot"
         let currentExecutableURL = Bundle.main.executableURL
+        let userAgent = "NookBox/\(currentVersion)"
 
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -356,8 +445,23 @@ final class AppUpdater: ObservableObject {
                 try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
                 let archiveURL = stagingRoot.appendingPathComponent(asset.name)
 
-                try await self.downloadFile(from: asset.browserDownloadURL, expectedSize: asset.size, to: archiveURL) { progress in
-                    self.state = .downloading(release, progress: progress)
+                // Prefer the SHA-256 digest embedded directly in the GitHub API response
+                // (zero extra round-trips). Fall back to fetching the .sha256 asset if absent.
+                var expectedDigest = AppUpdateLogic.expectedSHA256(fromDigest: asset.digest)
+                if expectedDigest == nil, let checksumAsset = release.checksumAsset {
+                    if let checksumText = try? await Self.fetchText(from: checksumAsset.browserDownloadURL) {
+                        expectedDigest = AppUpdateLogic.expectedSHA256(forFileNamed: asset.name, in: checksumText)
+                    }
+                }
+
+                try await AppUpdateDownloader.downloadVerifiedArchive(
+                    from: asset.browserDownloadURL,
+                    expectedSize: asset.size,
+                    expectedSHA256: expectedDigest,
+                    userAgent: userAgent,
+                    to: archiveURL
+                ) { [weak self] progress in
+                    self?.state = .downloading(release, progress: progress)
                 }
 
                 guard !Task.isCancelled else {
@@ -365,18 +469,6 @@ final class AppUpdater: ObservableObject {
                     return
                 }
                 self.state = .preparing(release)
-
-                if let checksumAsset = release.checksumAsset {
-                    let checksumText = try await Self.fetchText(from: checksumAsset.browserDownloadURL)
-                    if let expected = AppUpdateLogic.expectedSHA256(forFileNamed: asset.name, in: checksumText) {
-                        let actual = try await Task.detached(priority: .userInitiated) {
-                            try AppUpdateLogic.sha256Hex(of: archiveURL)
-                        }.value
-                        guard actual.lowercased() == expected.lowercased() else {
-                            throw AppUpdateError.checksumMismatch
-                        }
-                    }
-                }
 
                 let extractDir = stagingRoot.appendingPathComponent("extracted", isDirectory: true)
                 try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
@@ -453,17 +545,27 @@ final class AppUpdater: ObservableObject {
 
     // MARK: - Networking & Extraction
 
-    private static func makeGitHubRequest(url: URL, timeout: TimeInterval = 15) -> URLRequest {
+    private static let metadataSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        config.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: config)
+    }()
+
+    private static func makeGitHubRequest(url: URL, timeout: TimeInterval = 12) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.6"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.7"
         request.setValue("NookBox/\(version)", forHTTPHeaderField: "User-Agent")
         return request
     }
 
     private static func fetchLatestUpdate(currentVersion: String) async throws -> AppUpdateRelease? {
-        let request = makeGitHubRequest(url: latestReleaseAPIURL)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let request = makeGitHubRequest(url: latestReleaseAPIURL, timeout: 10)
+        let (data, response) = try await metadataSession.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw AppUpdateError.httpStatus(0)
         }
@@ -482,57 +584,12 @@ final class AppUpdater: ObservableObject {
     }
 
     private static func fetchText(from url: URL) async throws -> String {
-        let request = makeGitHubRequest(url: url, timeout: 20)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let request = makeGitHubRequest(url: url, timeout: 10)
+        let (data, response) = try await metadataSession.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw AppUpdateError.httpStatus(http.statusCode)
         }
         return String(decoding: data, as: UTF8.self)
-    }
-
-    private func downloadFile(
-        from url: URL,
-        expectedSize: Int64?,
-        to destination: URL,
-        onProgress: @escaping @MainActor (Double) -> Void
-    ) async throws {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
-        request.setValue("NookBox/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw AppUpdateError.httpStatus(http.statusCode)
-        }
-        let total = response.expectedContentLength > 0 ? response.expectedContentLength : (expectedSize ?? -1)
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: destination)
-        defer { try? handle.close() }
-
-        var buffer = Data()
-        buffer.reserveCapacity(128 * 1024)
-        var written: Int64 = 0
-        var lastReported: Double = -1
-
-        for try await byte in bytes {
-            try Task.checkCancellation()
-            buffer.append(byte)
-            if buffer.count >= 64 * 1024 {
-                handle.write(buffer)
-                written += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-                if total > 0 {
-                    let progress = min(1, Double(written) / Double(total))
-                    if progress - lastReported >= 0.015 || progress >= 1 {
-                        lastReported = progress
-                        onProgress(progress)
-                    }
-                }
-            }
-        }
-        if !buffer.isEmpty {
-            handle.write(buffer)
-            written += Int64(buffer.count)
-        }
-        onProgress(1)
     }
 
     nonisolated private static func extractAndValidateApp(
@@ -624,5 +681,547 @@ final class AppUpdater: ObservableObject {
             throw AppUpdateError.extractionFailed(errText.isEmpty ? "exit \(process.terminationStatus)" : errText)
         }
         return errText
+    }
+}
+
+/// High-throughput, off-main-actor downloader for GitHub Release archives.
+/// Races direct + mirror routes with a lightweight 64 KB Range probe, downloads
+/// via 4 parallel HTTP Range segments using native chunked `URLSessionDataDelegate`
+/// callbacks and POSIX `pwrite`, verifies SHA-256, and transparently falls back
+/// to direct GitHub if any mirror fails or mismatches.
+enum AppUpdateDownloader {
+    private static let probeBytes: Int64 = 64 * 1024
+    private static let segmentedThresholdBytes: Int64 = 512 * 1024
+    private static let parallelSegmentCount = 4
+
+    private struct RouteProbe: Sendable {
+        let url: URL
+        let supportsRange: Bool
+        let totalSize: Int64?
+        let initialData: Data
+    }
+
+    private final class ProgressTracker: @unchecked Sendable {
+        private let lock = NSLock()
+        private let totalBytes: Int64
+        private let callback: @MainActor (Double) -> Void
+        private var writtenBytes: Int64 = 0
+        private var lastReportedProgress: Double = -1
+        private var lastReportedTime: ContinuousClock.Instant?
+
+        init(totalBytes: Int64, callback: @escaping @MainActor (Double) -> Void) {
+            self.totalBytes = totalBytes
+            self.callback = callback
+        }
+
+        func add(_ delta: Int64) {
+            guard delta > 0, totalBytes > 0 else { return }
+            let now = ContinuousClock.now
+            var progressToEmit: Double?
+            lock.lock()
+            writtenBytes += delta
+            let progress = min(0.999, max(0, Double(writtenBytes) / Double(totalBytes)))
+            let enoughDelta = progress - lastReportedProgress >= 0.01
+            let enoughTime = lastReportedTime.map { $0.duration(to: now) >= .milliseconds(50) } ?? true
+            if enoughDelta || enoughTime {
+                lastReportedProgress = progress
+                lastReportedTime = now
+                progressToEmit = progress
+            }
+            lock.unlock()
+            if let progressToEmit {
+                Task { @MainActor [callback] in
+                    callback(progressToEmit)
+                }
+            }
+        }
+
+        func reset() {
+            lock.lock()
+            writtenBytes = 0
+            lastReportedProgress = -1
+            lastReportedTime = nil
+            lock.unlock()
+            Task { @MainActor [callback] in
+                callback(0)
+            }
+        }
+
+        func finish() {
+            Task { @MainActor [callback] in
+                callback(1)
+            }
+        }
+    }
+
+    private final class ChunkedSession: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private final class TaskState {
+            let expectedStatusCodes: Set<Int>
+            let onResponse: (HTTPURLResponse) throws -> Void
+            let onChunk: (Data) throws -> Void
+            var continuation: CheckedContinuation<HTTPURLResponse, Error>?
+            var response: HTTPURLResponse?
+            var failure: Error?
+
+            init(
+                expectedStatusCodes: Set<Int>,
+                onResponse: @escaping (HTTPURLResponse) throws -> Void,
+                onChunk: @escaping (Data) throws -> Void,
+                continuation: CheckedContinuation<HTTPURLResponse, Error>
+            ) {
+                self.expectedStatusCodes = expectedStatusCodes
+                self.onResponse = onResponse
+                self.onChunk = onChunk
+                self.continuation = continuation
+            }
+        }
+
+        private let lock = NSLock()
+        private var states: [ObjectIdentifier: TaskState] = [:]
+        private var session: URLSession!
+
+        override init() {
+            super.init()
+            let config = URLSessionConfiguration.ephemeral
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.urlCache = nil
+            config.timeoutIntervalForRequest = 15
+            config.timeoutIntervalForResource = 120
+            config.httpMaximumConnectionsPerHost = 8
+            let queue = OperationQueue()
+            queue.name = "dev.shiguang.updater.download"
+            queue.maxConcurrentOperationCount = 6
+            queue.qualityOfService = .userInitiated
+            self.session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+        }
+
+        func invalidate() {
+            session.invalidateAndCancel()
+            lock.lock()
+            var continuations: [CheckedContinuation<HTTPURLResponse, Error>] = []
+            for state in states.values {
+                if let continuation = state.continuation {
+                    state.continuation = nil
+                    continuations.append(continuation)
+                }
+            }
+            states.removeAll()
+            lock.unlock()
+            for continuation in continuations {
+                continuation.resume(throwing: CancellationError())
+            }
+        }
+
+        func stream(
+            request: URLRequest,
+            expectedStatusCodes: Set<Int>,
+            onResponse: @escaping (HTTPURLResponse) throws -> Void = { _ in },
+            onChunk: @escaping (Data) throws -> Void
+        ) async throws -> HTTPURLResponse {
+            try Task.checkCancellation()
+            let task = session.dataTask(with: request)
+            let taskKey = ObjectIdentifier(task)
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let state = TaskState(
+                        expectedStatusCodes: expectedStatusCodes,
+                        onResponse: onResponse,
+                        onChunk: onChunk,
+                        continuation: continuation
+                    )
+                    lock.lock()
+                    let alreadyCancelled = Task.isCancelled
+                    if !alreadyCancelled {
+                        states[taskKey] = state
+                    } else {
+                        state.continuation = nil
+                    }
+                    lock.unlock()
+                    if alreadyCancelled {
+                        task.cancel()
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        task.resume()
+                    }
+                }
+            } onCancel: {
+                task.cancel()
+                self.lock.lock()
+                let state = self.states.removeValue(forKey: taskKey)
+                let continuation = state?.continuation
+                state?.continuation = nil
+                self.lock.unlock()
+                continuation?.resume(throwing: CancellationError())
+            }
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            let taskKey = ObjectIdentifier(dataTask)
+            lock.lock()
+            let state = states[taskKey]
+            lock.unlock()
+            guard let state else {
+                completionHandler(.cancel)
+                return
+            }
+            guard let http = response as? HTTPURLResponse else {
+                state.failure = AppUpdateError.httpStatus(0)
+                completionHandler(.cancel)
+                return
+            }
+            guard state.expectedStatusCodes.contains(http.statusCode) else {
+                state.failure = AppUpdateError.httpStatus(http.statusCode)
+                completionHandler(.cancel)
+                return
+            }
+            if let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+               contentType.contains("text/html") {
+                state.failure = AppUpdateError.httpStatus(502)
+                completionHandler(.cancel)
+                return
+            }
+            do {
+                try state.onResponse(http)
+                state.response = http
+                completionHandler(.allow)
+            } catch {
+                state.failure = error
+                completionHandler(.cancel)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            let taskKey = ObjectIdentifier(dataTask)
+            lock.lock()
+            let state = states[taskKey]
+            lock.unlock()
+            guard let state, state.failure == nil else { return }
+            do {
+                try state.onChunk(data)
+            } catch {
+                state.failure = error
+                dataTask.cancel()
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            let taskKey = ObjectIdentifier(task)
+            lock.lock()
+            let state = states.removeValue(forKey: taskKey)
+            let continuation = state?.continuation
+            state?.continuation = nil
+            lock.unlock()
+            guard let state, let continuation else { return }
+
+            if let explicitFailure = state.failure {
+                continuation.resume(throwing: explicitFailure)
+            } else if let error {
+                if (error as NSError).code == NSURLErrorCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    continuation.resume(throwing: error)
+                }
+            } else if let response = state.response {
+                continuation.resume(returning: response)
+            } else {
+                continuation.resume(throwing: AppUpdateError.httpStatus(0))
+            }
+        }
+    }
+
+    static func downloadVerifiedArchive(
+        from originalURL: URL,
+        expectedSize: Int64?,
+        expectedSHA256: String?,
+        userAgent: String,
+        to destination: URL,
+        onProgress: @escaping @MainActor (Double) -> Void
+    ) async throws {
+        // Only enable third-party GitHub mirrors when we have an authoritative SHA-256.
+        let candidates = AppUpdateLogic.candidateDownloadURLs(
+            for: originalURL,
+            allowMirrors: expectedSHA256 != nil
+        )
+
+        let fastestProbe = await raceFastestProbe(
+            urls: candidates,
+            expectedSize: expectedSize,
+            userAgent: userAgent
+        )
+
+        var orderedRoutes: [(url: URL, probe: RouteProbe?)] = []
+        if let fastestProbe {
+            orderedRoutes.append((fastestProbe.url, fastestProbe))
+        }
+        for url in candidates where url != fastestProbe?.url {
+            orderedRoutes.append((url, nil))
+        }
+        if !orderedRoutes.contains(where: { $0.url == originalURL }) {
+            orderedRoutes.append((originalURL, nil))
+        }
+
+        var lastError: Error = AppUpdateError.httpStatus(0)
+        for route in orderedRoutes {
+            try Task.checkCancellation()
+            try? FileManager.default.removeItem(at: destination)
+            do {
+                try await downloadRoute(
+                    url: route.url,
+                    probe: route.probe,
+                    expectedSize: expectedSize,
+                    userAgent: userAgent,
+                    to: destination,
+                    onProgress: onProgress
+                )
+                if let expectedSHA256 {
+                    let actual = try AppUpdateLogic.sha256Hex(of: destination)
+                    guard actual.lowercased() == expectedSHA256.lowercased() else {
+                        throw AppUpdateError.checksumMismatch
+                    }
+                }
+                return
+            } catch is CancellationError {
+                try? FileManager.default.removeItem(at: destination)
+                throw CancellationError()
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                lastError = error
+                await MainActor.run { onProgress(0) }
+            }
+        }
+        throw lastError
+    }
+
+    private static func raceFastestProbe(
+        urls: [URL],
+        expectedSize: Int64?,
+        userAgent: String
+    ) async -> RouteProbe? {
+        guard !urls.isEmpty else { return nil }
+        let session = ChunkedSession()
+        defer { session.invalidate() }
+
+        return await withTaskGroup(of: RouteProbe?.self) { group in
+            for url in urls {
+                group.addTask {
+                    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+                    request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+                    request.setValue("bytes=0-\(probeBytes - 1)", forHTTPHeaderField: "Range")
+                    var collected = Data()
+                    collected.reserveCapacity(Int(probeBytes))
+                    do {
+                        let response = try await session.stream(
+                            request: request,
+                            expectedStatusCodes: [200, 206],
+                            onResponse: { http in
+                                if http.statusCode == 206,
+                                   let expectedSize,
+                                   let rangeTotal = AppUpdateLogic.parseContentRangeTotal(
+                                       http.value(forHTTPHeaderField: "Content-Range")
+                                   ),
+                                   rangeTotal != expectedSize {
+                                    throw AppUpdateError.httpStatus(502)
+                                }
+                            },
+                            onChunk: { chunk in
+                                collected.append(chunk)
+                                // Guard against a server ignoring Range and streaming the entire file during probe.
+                                if collected.count > Int(probeBytes * 2) {
+                                    throw AppUpdateError.httpStatus(200)
+                                }
+                            }
+                        )
+                        guard !collected.isEmpty else { return nil }
+                        if response.statusCode == 206 {
+                            let total = AppUpdateLogic.parseContentRangeTotal(
+                                response.value(forHTTPHeaderField: "Content-Range")
+                            ) ?? expectedSize
+                            return RouteProbe(url: url, supportsRange: true, totalSize: total, initialData: collected)
+                        }
+                        let total = response.expectedContentLength > 0 ? response.expectedContentLength : expectedSize
+                        return RouteProbe(url: url, supportsRange: false, totalSize: total, initialData: collected)
+                    } catch {
+                        return nil
+                    }
+                }
+            }
+
+            for await result in group {
+                if let winner = result {
+                    group.cancelAll()
+                    return winner
+                }
+            }
+            return nil
+        }
+    }
+
+    private static func downloadRoute(
+        url: URL,
+        probe: RouteProbe?,
+        expectedSize: Int64?,
+        userAgent: String,
+        to destination: URL,
+        onProgress: @escaping @MainActor (Double) -> Void
+    ) async throws {
+        // Fast path: if the probe already retrieved the entire small file cleanly.
+        if let probe, let total = probe.totalSize, Int64(probe.initialData.count) == total {
+            try probe.initialData.write(to: destination, options: .atomic)
+            await MainActor.run { onProgress(1) }
+            return
+        }
+
+        // Parallel 4-segment Range download when supported and worth splitting.
+        if let probe, probe.supportsRange,
+           let total = probe.totalSize,
+           total >= segmentedThresholdBytes {
+            try await downloadSegmented(
+                url: url,
+                initialData: probe.initialData,
+                totalSize: total,
+                userAgent: userAgent,
+                to: destination,
+                onProgress: onProgress
+            )
+            return
+        }
+
+        // Single-stream native chunked download (zero byte-by-byte loop).
+        try await downloadSingleStream(
+            url: url,
+            expectedSize: probe?.totalSize ?? expectedSize,
+            userAgent: userAgent,
+            to: destination,
+            onProgress: onProgress
+        )
+    }
+
+    private static func downloadSegmented(
+        url: URL,
+        initialData: Data,
+        totalSize: Int64,
+        userAgent: String,
+        to destination: URL,
+        onProgress: @escaping @MainActor (Double) -> Void
+    ) async throws {
+        let fd = open(destination.path, O_CREAT | O_TRUNC | O_RDWR, 0o644)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+
+        if ftruncate(fd, off_t(totalSize)) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try pwriteAll(fd: fd, data: initialData, at: 0)
+
+        let tracker = ProgressTracker(totalBytes: totalSize, callback: onProgress)
+        tracker.add(Int64(initialData.count))
+
+        let ranges = AppUpdateLogic.byteRanges(
+            totalSize: totalSize,
+            initialOffset: Int64(initialData.count),
+            segmentCount: parallelSegmentCount
+        )
+        let session = ChunkedSession()
+        defer { session.invalidate() }
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for range in ranges {
+                group.addTask {
+                    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+                    request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+                    request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
+
+                    let expectedLength = range.upperBound - range.lowerBound + 1
+                    var cursor = range.lowerBound
+                    var segmentWritten: Int64 = 0
+
+                    _ = try await session.stream(
+                        request: request,
+                        expectedStatusCodes: [206],
+                        onChunk: { chunk in
+                            let nextWritten = segmentWritten + Int64(chunk.count)
+                            guard nextWritten <= expectedLength else {
+                                throw AppUpdateError.httpStatus(502)
+                            }
+                            try pwriteAll(fd: fd, data: chunk, at: cursor)
+                            cursor += Int64(chunk.count)
+                            segmentWritten = nextWritten
+                            tracker.add(Int64(chunk.count))
+                        }
+                    )
+                    guard segmentWritten == expectedLength else {
+                        throw AppUpdateError.httpStatus(502)
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        tracker.finish()
+    }
+
+    private static func downloadSingleStream(
+        url: URL,
+        expectedSize: Int64?,
+        userAgent: String,
+        to destination: URL,
+        onProgress: @escaping @MainActor (Double) -> Void
+    ) async throws {
+        let fd = open(destination.path, O_CREAT | O_TRUNC | O_RDWR, 0o644)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+
+        let session = ChunkedSession()
+        defer { session.invalidate() }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        var tracker = ProgressTracker(totalBytes: expectedSize ?? -1, callback: onProgress)
+        var offset: Int64 = 0
+
+        _ = try await session.stream(
+            request: request,
+            expectedStatusCodes: Set(200..<300),
+            onResponse: { http in
+                if http.expectedContentLength > 0 {
+                    tracker = ProgressTracker(totalBytes: http.expectedContentLength, callback: onProgress)
+                }
+            },
+            onChunk: { chunk in
+                try pwriteAll(fd: fd, data: chunk, at: offset)
+                offset += Int64(chunk.count)
+                tracker.add(Int64(chunk.count))
+            }
+        )
+        if let expectedSize, expectedSize > 0, offset != expectedSize {
+            throw AppUpdateError.httpStatus(502)
+        }
+        tracker.finish()
+    }
+
+    private static func pwriteAll(fd: Int32, data: Data, at offset: Int64) throws {
+        try data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            var written = 0
+            while written < rawBuffer.count {
+                let result = pwrite(fd, base.advanced(by: written), rawBuffer.count - written, off_t(offset + Int64(written)))
+                if result > 0 {
+                    written += result
+                } else if result < 0 && errno == EINTR {
+                    continue
+                } else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        }
     }
 }

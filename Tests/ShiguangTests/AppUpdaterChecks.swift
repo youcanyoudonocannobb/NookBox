@@ -41,8 +41,9 @@ struct AppUpdaterChecks {
                 },
                 {
                   "name": "NookBox-0.2.0-arm64.zip",
-                  "browser_download_url": "https://example.com/NookBox-0.2.0-arm64.zip",
-                  "size": 9000
+                  "browser_download_url": "https://github.com/youcanyoudonocannobb/NookBox/releases/download/v0.2.0/NookBox-0.2.0-arm64.zip",
+                  "size": 9000,
+                  "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                 },
                 {
                   "name": "NookBox-0.2.0-arm64.sha256",
@@ -106,6 +107,39 @@ struct AppUpdaterChecks {
             let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.path)
                 .filter { $0.contains("update-backup") }
             try expect(leftovers.isEmpty, "backup cleaned up")
+        }
+
+        try check("digest_mirrors_content_range_and_byte_segmentation") {
+            let validDigest = "sha256:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef"
+            try expect(
+                AppUpdateLogic.expectedSHA256(fromDigest: validDigest) == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "parses sha256: API digest"
+            )
+            try expect(AppUpdateLogic.expectedSHA256(fromDigest: "md5:1234") == nil, "rejects non-sha256 digest")
+
+            let ghURL = URL(string: "https://github.com/youcanyoudonocannobb/NookBox/releases/download/v0.1.6/NookBox-0.1.6-arm64.zip")!
+            let withMirrors = AppUpdateLogic.candidateDownloadURLs(for: ghURL, allowMirrors: true)
+            try expect(withMirrors.first == ghURL && withMirrors.count > 1, "builds direct + mirror candidates for GitHub releases")
+            let directOnly = AppUpdateLogic.candidateDownloadURLs(for: ghURL, allowMirrors: false)
+            try expect(directOnly == [ghURL], "disables mirrors when no SHA-256 digest is available")
+            let nonGH = URL(string: "https://example.com/NookBox.zip")!
+            try expect(AppUpdateLogic.candidateDownloadURLs(for: nonGH, allowMirrors: true) == [nonGH], "never wraps non-GitHub URLs")
+
+            try expect(AppUpdateLogic.parseContentRangeTotal("bytes 0-65535/5313573") == 5313573, "parses Content-Range total")
+            try expect(AppUpdateLogic.parseContentRangeTotal("bytes 0-65535/*") == nil, "ignores unknown wildcard total")
+
+            let ranges = AppUpdateLogic.byteRanges(totalSize: 5_313_573, initialOffset: 65_536, segmentCount: 4)
+            try expect(ranges.count == 4, "splits 5.3 MB into 4 segments")
+            try expect(ranges.first?.lowerBound == 65_536 && ranges.last?.upperBound == 5_313_572, "exact start and end bounds")
+            for idx in 1..<ranges.count {
+                try expect(ranges[idx].lowerBound == ranges[idx - 1].upperBound + 1, "contiguous non-overlapping segments")
+            }
+            let covered = ranges.reduce(Int64(0)) { $0 + ($1.upperBound - $1.lowerBound + 1) }
+            try expect(covered == 5_313_573 - 65_536, "covers exact remaining byte count")
+
+            let small = AppUpdateLogic.byteRanges(totalSize: 100_000, initialOffset: 65_536, segmentCount: 4)
+            try expect(small.count == 1 && small[0] == 65_536...99_999, "small remainder uses single segment")
+            try expect(AppUpdateLogic.byteRanges(totalSize: 65_536, initialOffset: 65_536, segmentCount: 4).isEmpty, "zero remainder returns empty")
         }
 
         print("\(passed)/\(passed) updater checks passed")
