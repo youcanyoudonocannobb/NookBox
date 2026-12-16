@@ -36,7 +36,7 @@ Built purely with **SwiftUI and AppKit** (zero third-party Swift dependencies), 
 | **On-Device OCR & QR** | Local Vision-powered **Text OCR**, **Table OCR** (Markdown copy + CSV export), **Formula OCR** (LaTeX), and **QR Code** detection with one-click browser open. |
 | **Multi-Engine Translation** | Default **Google Translate**, on-device **Apple Translation**, or **AI Translation** (`OpenAI Chat`, `OpenAI Responses`, `Claude Messages`, `Claude Messages Bearer`, `Gemini`) with one-click config import from **Magpie** / **Claude Code (CC Switch)** and automatic model fetching. Supports **in-place image translation**, screenshot/clipboard/text translation, and a **selection translation popup** (works across native and Electron apps). |
 | **Smart Launcher (`⌥⇧X`)** | Draggable, pinnable Spotlight-style launcher with **Space-triggered Mode Tags**: search apps (English / Chinese / Pinyin / initials like `wx` → WeChat), search local files with `/`, generate 5 variable-naming styles (`xt`/`dt`/`snake`/`kebab`/`const`, Chinese → English), convert colors (`#HEX`/`rgb`/`hsl`), convert Unix timestamps (`ts`), encode/decode (`b64`/`url`/`uni`/`hex`), generate random test data (`random`), check local `ip`, and auto-paste straight into your active cursor. |
-| **Toolbox, Quick Actions & Clipboard** | **Developer Toolbox** with syntax-highlighted JSON formatting/minifying/sorting/comment-stripping/escaping + `⌘F`/`⌘G` search, plus Base64 (URL-safe & JWT), URL, Unicode, and Hex encode/decode. **Quick Actions** with 12 built-in random generators and custom `${var}` templates. **Clipboard History (`⌥⇧V`)** with text/type filters, cursor auto-paste, and 30-day auto-cleanup. |
+| **Toolbox, Quick Actions & Clipboard** | **Developer Toolbox** with syntax-highlighted JSON formatting/minifying/sorting/comment-stripping/escaping + `⌘F`/`⌘G` search, plus Base64 (URL-safe & JWT), URL, Unicode, and Hex encode/decode. **Quick Actions** with 12 built-in random generators and custom `${var}` templates. **Clipboard History (`⌥V`)** with text/type filters, cursor auto-paste, and 30-day auto-cleanup. |
 | **Finder Super Context Menu** | Native Finder extension (`PawShotFinder`) with colorful tile icons, 1- or 2-level menu depth, **17 new-file templates** (`.txt`, `.md`, `.rtf`, valid `.docx`/`.xlsx`/`.pptx`, `.json`, `.yaml`, `.xml`, `.csv`, `.sql`, `.html`, `.css`, `.js`, `.ts`, `.py`, `.sh`), **6 archive formats** (`ZIP`, `TAR.GZ`, `7Z`, `TAR.XZ`, `TAR.BZ2`, `TAR`) + safe extract, Copy To / Move To favorite folders, Permanent Delete (with protected-path guard), Open With custom apps, Copy Path/Name, and Open in Terminal. |
 
 ## Visual tour
@@ -94,7 +94,7 @@ Pin any panel on top, switch between Light / Dark / System themes, choose from *
 ## Install & get started
 
 1. Download the DMG from the [latest release](https://github.com/youcanyoudonocannobb/NookBox/releases/latest) and drag **NookBox.app** into `/Applications`.
-2. Launch NookBox and click its menu bar icon (or press `⌥⇧S`) to capture. Grant **Screen Recording** permission when macOS prompts you.
+2. Launch NookBox and click its menu bar icon (or press `⌥A`) to capture. Grant **Screen Recording** permission when macOS prompts you.
 3. Grant **Accessibility** permission if you use selection translation, automatic scrolling screenshots, or auto-paste at cursor.
 4. For Finder context menu actions, open **Settings → Tools → Finder Actions**, click **System Settings**, and enable NookBox's Finder Sync extension. Grant **Full Disk Access** only if you want actions inside protected folders across your disk.
 
@@ -102,13 +102,13 @@ Pin any panel on top, switch between Light / Dark / System themes, choose from *
 
 | Action | Default Shortcut |
 | --- | --- |
-| Capture region / window | `⌥⇧S` |
+| Capture region / window | `⌥A` |
 | Capture & OCR | `⌥⇧O` |
-| Capture & translate | `⌥⇧T` |
-| Clipboard history | `⌥⇧V` |
-| Translate clipboard | `⌥⇧C` |
-| Translate selected text | `⌥⇧D` |
-| Smart Launcher | `⌥⇧X` |
+| Capture & translate | `⌥T` |
+| Clipboard history | `⌥V` |
+| Translate clipboard | `⌥C` |
+| Translate selected text | `⌥D` |
+| Smart Launcher | `⇧Space` |
 
 Every shortcut can be recorded or typed manually (including `Shift+Space`), and **11 additional actions** (pin, scroll capture, video/GIF record, toolbox, quick actions, etc.) can be assigned in **Settings → Shortcuts**. Press `Esc` to cancel a capture or dismiss pinned images and floating panels.
 

@@ -307,43 +307,53 @@ final class AppModel: ObservableObject {
             if autoCleanHistory { pruneExpiredHistory() }
         }
     }
-    @Published var captureHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "captureHotkey", defaultKey: "S") {
+    enum DefaultHotkeys {
+        static let capture = HotkeySettings(key: "A", option: true, shift: false)
+        static let ocrCapture = HotkeySettings(key: "O", option: true, shift: true)
+        static let translate = HotkeySettings(key: "T", option: true, shift: false)
+        static let clipboard = HotkeySettings(key: "V", option: true, shift: false)
+        static let clipboardTranslate = HotkeySettings(key: "C", option: true, shift: false)
+        static let selectionTranslate = HotkeySettings(key: "D", option: true, shift: false)
+        static let launcher = HotkeySettings(key: "Space", option: false, shift: true)
+    }
+
+    @Published var captureHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "captureHotkey", defaultValue: AppModel.DefaultHotkeys.capture) {
         didSet {
             AppModel.saveHotkey(captureHotkey, prefix: "captureHotkey")
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
-    @Published var ocrCaptureHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "ocrCaptureHotkey", defaultKey: "O") {
+    @Published var ocrCaptureHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "ocrCaptureHotkey", defaultValue: AppModel.DefaultHotkeys.ocrCapture) {
         didSet {
             AppModel.saveHotkey(ocrCaptureHotkey, prefix: "ocrCaptureHotkey")
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
-    @Published var translateHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "translateHotkey", defaultKey: "T") {
+    @Published var translateHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "translateHotkey", defaultValue: AppModel.DefaultHotkeys.translate) {
         didSet {
             AppModel.saveHotkey(translateHotkey, prefix: "translateHotkey")
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
-    @Published var clipboardHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "clipboardHotkey", defaultKey: "V") {
+    @Published var clipboardHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "clipboardHotkey", defaultValue: AppModel.DefaultHotkeys.clipboard) {
         didSet {
             AppModel.saveHotkey(clipboardHotkey, prefix: "clipboardHotkey")
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
-    @Published var clipboardTranslateHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "clipboardTranslateHotkey", defaultKey: "C") {
+    @Published var clipboardTranslateHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "clipboardTranslateHotkey", defaultValue: AppModel.DefaultHotkeys.clipboardTranslate) {
         didSet {
             AppModel.saveHotkey(clipboardTranslateHotkey, prefix: "clipboardTranslateHotkey")
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
-    @Published var selectionTranslateHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "selectionTranslateHotkey", defaultKey: "D") {
+    @Published var selectionTranslateHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "selectionTranslateHotkey", defaultValue: AppModel.DefaultHotkeys.selectionTranslate) {
         didSet {
             AppModel.saveHotkey(selectionTranslateHotkey, prefix: "selectionTranslateHotkey")
             if !isApplyingConfiguration { hotkeysChanged?() }
         }
     }
-    @Published var variableNamingHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "variableNamingHotkey", defaultKey: "X") {
+    @Published var variableNamingHotkey: HotkeySettings = AppModel.loadHotkey(prefix: "variableNamingHotkey", defaultValue: AppModel.DefaultHotkeys.launcher) {
         didSet {
             AppModel.saveHotkey(variableNamingHotkey, prefix: "variableNamingHotkey")
             if !isApplyingConfiguration { hotkeysChanged?() }
@@ -466,13 +476,13 @@ final class AppModel: ObservableObject {
 
     func resetDefaultHotkeys() {
         isApplyingConfiguration = true
-        captureHotkey = HotkeySettings(key: "S")
-        ocrCaptureHotkey = HotkeySettings(key: "O")
-        translateHotkey = HotkeySettings(key: "T")
-        clipboardHotkey = HotkeySettings(key: "V")
-        clipboardTranslateHotkey = HotkeySettings(key: "C")
-        selectionTranslateHotkey = HotkeySettings(key: "D")
-        variableNamingHotkey = HotkeySettings(key: "X")
+        captureHotkey = DefaultHotkeys.capture
+        ocrCaptureHotkey = DefaultHotkeys.ocrCapture
+        translateHotkey = DefaultHotkeys.translate
+        clipboardHotkey = DefaultHotkeys.clipboard
+        clipboardTranslateHotkey = DefaultHotkeys.clipboardTranslate
+        selectionTranslateHotkey = DefaultHotkeys.selectionTranslate
+        variableNamingHotkey = DefaultHotkeys.launcher
         customHotkeys = [:]
         isApplyingConfiguration = false
         hotkeysChanged?()
@@ -842,12 +852,13 @@ final class AppModel: ObservableObject {
         SMAppService.openSystemSettingsLoginItems()
     }
 
-    private static func loadHotkey(prefix: String, defaultKey: String) -> HotkeySettings {
-        let key = UserDefaults.standard.string(forKey: "\(prefix).key") ?? defaultKey
-        let option = UserDefaults.standard.object(forKey: "\(prefix).option") as? Bool ?? true
-        let shift = UserDefaults.standard.object(forKey: "\(prefix).shift") as? Bool ?? true
-        let control = UserDefaults.standard.object(forKey: "\(prefix).control") as? Bool ?? false
-        let command = UserDefaults.standard.object(forKey: "\(prefix).command") as? Bool ?? false
+    private static func loadHotkey(prefix: String, defaultValue: HotkeySettings) -> HotkeySettings {
+        let defaults = UserDefaults.standard
+        let key = defaults.string(forKey: "\(prefix).key") ?? defaultValue.key
+        let option = defaults.object(forKey: "\(prefix).option") as? Bool ?? defaultValue.option
+        let shift = defaults.object(forKey: "\(prefix).shift") as? Bool ?? defaultValue.shift
+        let control = defaults.object(forKey: "\(prefix).control") as? Bool ?? defaultValue.control
+        let command = defaults.object(forKey: "\(prefix).command") as? Bool ?? defaultValue.command
         return HotkeySettings(key: key, option: option, shift: shift, control: control, command: command)
     }
 

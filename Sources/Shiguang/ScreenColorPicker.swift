@@ -6,6 +6,7 @@ enum ScreenColorLoupeGeometry {
     static let cellSize: CGFloat = 9
     static let lensSide: CGFloat = CGFloat(gridCells) * cellSize
     static let cardSize = CGSize(width: lensSide + 16, height: lensSide + 46)
+    static let overlayStyleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
 
     /// Positions the compact loupe beside the cursor while keeping the whole
     /// card inside `bounds`. Prefers bottom-right, flipping left/up near edges.
@@ -35,6 +36,18 @@ enum ScreenColorLoupeGeometry {
             width: size.width,
             height: size.height
         )
+    }
+
+    /// Returns the minimal view-space dirty rect covering the loupe card and
+    /// its drop shadow so moving the cursor never redraws the full display.
+    static func loupeDirtyRect(
+        for cursor: CGPoint,
+        in bounds: CGRect,
+        padding: CGFloat = 24
+    ) -> CGRect {
+        loupeRect(for: cursor, in: bounds)
+            .insetBy(dx: -padding, dy: -padding)
+            .intersection(bounds)
     }
 
     /// Converts a bottom-left AppKit point inside a fullscreen overlay view
@@ -84,6 +97,9 @@ final class ScreenColorPickerController: NSObject {
             cancel(notify: true)
             return
         }
+
+        let keyID = EventHotKeyID(signature: OSType(0x53484747), id: 7)
+        RegisterEventHotKey(53, 0, keyID, GetApplicationEventTarget(), 0, &escapeHotKey)
 
         preparationTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -145,35 +161,50 @@ final class ScreenColorPickerController: NSObject {
         }
     }
 
+    /// Builds a transparent, non-activating, animation-free overlay panel so
+    /// picking colors never steals focus from external apps, never triggers
+    /// macOS panel pop-in/zoom animations, and never covers or redraws other
+    /// windows on screen.
+    static func makeOverlayPanel(for frame: CGRect) -> NSPanel {
+        let panel = ScreenColorPickerWindow(
+            contentRect: frame,
+            styleMask: ScreenColorLoupeGeometry.overlayStyleMask,
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.animationBehavior = .none
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.acceptsMouseMovedEvents = true
+        panel.hidesOnDeactivate = false
+        panel.setFrame(frame, display: false)
+        return panel
+    }
+
     private func presentOverlays(screens: [NSScreen], snapshots: [CGRect: NSImage]) {
-        let keyID = EventHotKeyID(signature: OSType(0x53484747), id: 7)
-        RegisterEventHotKey(53, 0, keyID, GetApplicationEventTarget(), 0, &escapeHotKey)
+        if escapeHotKey == nil {
+            let keyID = EventHotKeyID(signature: OSType(0x53484747), id: 7)
+            RegisterEventHotKey(53, 0, keyID, GetApplicationEventTarget(), 0, &escapeHotKey)
+        }
 
         let initialMouse = NSEvent.mouseLocation
         var keyCandidate: ScreenColorPickerWindow?
 
         for screen in screens {
             guard let snapshot = snapshots[screen.frame],
-                  let bitmap = Self.bitmap(from: snapshot) else { continue }
-            let panel = ScreenColorPickerWindow(
-                contentRect: screen.frame,
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            panel.isReleasedWhenClosed = false
-            panel.isOpaque = true
-            panel.hasShadow = false
-            panel.backgroundColor = .black
-            panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            panel.acceptsMouseMovedEvents = true
-            panel.hidesOnDeactivate = false
-            panel.setFrame(screen.frame, display: false)
+                  let bitmap = Self.bitmap(from: snapshot),
+                  let panel = Self.makeOverlayPanel(for: screen.frame) as? ScreenColorPickerWindow else {
+                continue
+            }
 
             let view = ScreenColorPickerView(
                 frame: CGRect(origin: .zero, size: screen.frame.size),
-                snapshot: snapshot,
                 bitmap: bitmap,
                 controller: self
             )
@@ -184,6 +215,7 @@ final class ScreenColorPickerController: NSObject {
                 keyCandidate = panel
             }
             panel.contentView = view
+            panel.displayIfNeeded()
             panel.orderFrontRegardless()
             windows.append(panel)
         }
@@ -194,13 +226,20 @@ final class ScreenColorPickerController: NSObject {
         }
         NSCursor.crosshair.push()
         cursorPushed = true
-        NSApp.activate(ignoringOtherApps: true)
-        let target = keyCandidate ?? windows[0]
-        target.makeKeyAndOrderFront(nil)
-        target.makeFirstResponder(target.contentView)
+        NSCursor.crosshair.set()
+        // Keep external apps peacefully focused (no NSApp.activate ping-pong).
+        // Only take key window when NookBox itself is already the active app.
+        if NSApp.isActive, let target = keyCandidate ?? windows.first {
+            target.makeKey()
+            target.makeFirstResponder(target.contentView)
+        }
     }
 
     private func startFallbackSampler() {
+        if let escapeHotKey {
+            UnregisterEventHotKey(escapeHotKey)
+            self.escapeHotKey = nil
+        }
         let sampler = NSColorSampler()
         fallbackSampler = sampler
         sampler.show { [weak self] selectedColor in
@@ -239,17 +278,17 @@ private final class ScreenColorPickerWindow: NSPanel {
 
 private final class ScreenColorPickerView: NSView {
     weak var controller: ScreenColorPickerController?
-    private let snapshot: NSImage
     private let bitmap: NSBitmapImageRep
     private let cgImage: CGImage?
     private var cursorPoint: CGPoint?
+    private var lastLoupeDirtyRect: CGRect?
     private var sampledPreview = LauncherColorPreview(red: 0, green: 0, blue: 0, alpha: 1)
 
+    override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    init(frame: CGRect, snapshot: NSImage, bitmap: NSBitmapImageRep, controller: ScreenColorPickerController) {
-        self.snapshot = snapshot
+    init(frame: CGRect, bitmap: NSBitmapImageRep, controller: ScreenColorPickerController) {
         self.bitmap = bitmap
         self.cgImage = bitmap.cgImage
         self.controller = controller
@@ -277,10 +316,13 @@ private final class ScreenColorPickerView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        NSCursor.crosshair.set()
         let point = convert(event.locationInWindow, from: nil)
         updateCursor(to: point)
         controller?.pointerMoved(on: self)
-        window?.makeKey()
+        if NSApp.isActive {
+            window?.makeKey()
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -316,7 +358,12 @@ private final class ScreenColorPickerView: NSView {
     func clearCursor() {
         guard cursorPoint != nil else { return }
         cursorPoint = nil
-        needsDisplay = true
+        if let old = lastLoupeDirtyRect {
+            lastLoupeDirtyRect = nil
+            setNeedsDisplay(old)
+        } else {
+            needsDisplay = true
+        }
     }
 
     func updateCursor(to point: CGPoint) {
@@ -331,11 +378,15 @@ private final class ScreenColorPickerView: NSView {
            let preview = ScreenColorPickerFormatter.preview(from: color) {
             sampledPreview = preview
         }
-        needsDisplay = true
+        let newDirty = ScreenColorLoupeGeometry.loupeDirtyRect(for: point, in: bounds)
+        let invalidRect = lastLoupeDirtyRect.map { $0.union(newDirty) } ?? newDirty
+        lastLoupeDirtyRect = newDirty
+        setNeedsDisplay(invalidRect)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        snapshot.draw(in: bounds)
+        NSColor.clear.setFill()
+        dirtyRect.fill(using: .copy)
         guard let cursorPoint, let context = NSGraphicsContext.current?.cgContext else { return }
 
         let card = ScreenColorLoupeGeometry.loupeRect(for: cursorPoint, in: bounds)

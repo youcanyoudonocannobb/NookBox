@@ -311,7 +311,7 @@ struct HotkeyRow: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 8) {
-                TextField("⌥⇧S", text: $draft)
+                TextField("⌥A", text: $draft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .multilineTextAlignment(.center)

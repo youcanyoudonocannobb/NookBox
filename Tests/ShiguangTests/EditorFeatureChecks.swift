@@ -3401,8 +3401,17 @@ struct EditorFeatureChecks {
         model.translateHotkey = model.captureHotkey
         try require(model.hasDuplicateHotkeys, "Duplicate hotkeys must be detected")
         model.resetDefaultHotkeys()
-        try require(!model.hasDuplicateHotkeys && model.translateHotkey.symbol == HotkeySettings(key: "T").symbol,
-                    "resetDefaultHotkeys must restore conflict-free defaults")
+        try require(
+            !model.hasDuplicateHotkeys &&
+            model.captureHotkey.symbol == "⌥A" &&
+            model.ocrCaptureHotkey.symbol == "⌥⇧O" &&
+            model.translateHotkey.symbol == "⌥T" &&
+            model.clipboardTranslateHotkey.symbol == "⌥C" &&
+            model.selectionTranslateHotkey.symbol == "⌥D" &&
+            model.clipboardHotkey.symbol == "⌥V" &&
+            model.variableNamingHotkey.symbol == "⇧SPACE",
+            "resetDefaultHotkeys must restore conflict-free defaults"
+        )
 
         model.startTextTranslation()
         model.sourceEdited("Hello\nworld")
@@ -4299,6 +4308,21 @@ struct EditorFeatureChecks {
         )
         try require(topLeftPixel.x == 0 && topLeftPixel.y == 0,
                     "AppKit top-left point must map to bitmap (0, 0), got \(topLeftPixel)")
+
+        // Overlay panel must stay transparent, non-activating, and animation-free
+        // so launching the eyedropper never shakes or steals focus from other apps.
+        let dirty = ScreenColorLoupeGeometry.loupeDirtyRect(for: CGPoint(x: 700, y: 450), in: bounds)
+        try require(bounds.contains(dirty) && dirty.width < 220 && dirty.height < 240,
+                    "Loupe dirty rect should stay bounded around the card (got \(dirty))")
+        let overlayPanel = ScreenColorPickerController.makeOverlayPanel(for: bounds)
+        try require(overlayPanel.styleMask.contains(.nonactivatingPanel),
+                    "Color picker overlay must be a non-activating panel")
+        try require(!overlayPanel.isOpaque && overlayPanel.backgroundColor == .clear,
+                    "Color picker overlay must stay transparent so live windows never redraw or flash")
+        try require(overlayPanel.animationBehavior == .none && !overlayPanel.hasShadow && !overlayPanel.isMovable,
+                    "Color picker overlay must disable window animations, shadow, and dragging")
+        try require(!overlayPanel.ignoresMouseEvents,
+                    "Color picker overlay must still intercept clicks across the screen")
     }
 
     static func qrResultPopoverPlacementChecks() throws {
