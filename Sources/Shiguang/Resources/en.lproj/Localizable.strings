@@ -812,6 +812,8 @@
 "重试更新" = "Retry Update";
 "查看发布说明" = "Release Notes";
 "打开发布页" = "Open Release Page";
+"自动检查更新" = "Check for updates automatically";
+"定期后台检查 GitHub 新版本，有更新时在菜单栏图标显示小红点" = "Checks GitHub Releases periodically and shows a red dot on the menu bar icon";
 "启动时自动检查更新" = "Check for updates on launch";
 "从 GitHub 同步检查新版本，不打扰日常使用" = "Silently checks GitHub Releases in the background";
 "点击检查 GitHub 是否有新版本，更新后配置完整保留" = "Check GitHub Releases for updates; all settings are preserved";

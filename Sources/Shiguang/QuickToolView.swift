@@ -741,6 +741,7 @@ struct QuickToolView: View {
         .onAppear {
             seedGeneratedValues()
             index.loadIfNeeded()
+            index.refreshApplicationsIfNeeded()
             index.refreshLocalFilesIfNeeded()
             installKeyMonitor()
             Task { @MainActor in

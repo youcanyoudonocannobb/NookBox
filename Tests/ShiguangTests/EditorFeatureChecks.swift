@@ -3581,6 +3581,37 @@ struct EditorFeatureChecks {
         )
         try require(LauncherAction.open(missingApp) != nil,
                     "Opening a nonexistent application bundle must report an error")
+
+        // Newly installed apps in Applications and unzipped apps in Downloads must be
+        // detected by directory modification signature and indexed immediately.
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nookbox-apps-scan-\(UUID().uuidString)", isDirectory: true)
+        let appsDir = tempRoot.appendingPathComponent("Applications", isDirectory: true)
+        let downloadsDir = tempRoot.appendingPathComponent("Downloads", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        try FileManager.default.createDirectory(at: appsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
+
+        let existingApp = appsDir.appendingPathComponent("ExistingApp.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: existingApp, withIntermediateDirectories: true)
+        let initialScan = LauncherIndex.scanApplications(roots: [appsDir], topLevelAppFolders: [downloadsDir])
+        try require(initialScan.map(\.title) == ["ExistingApp"], "Initial scan must find existing app")
+        let initialSig = LauncherIndex.directoryModificationSignature(for: [appsDir, downloadsDir])
+
+        // Simulate installing a new multi-word app into Applications and unzipping one in Downloads.
+        Thread.sleep(forTimeInterval: 0.05)
+        let newInstalled = appsDir.appendingPathComponent("Cherry Studio.app", isDirectory: true)
+        let newDownloaded = downloadsDir.appendingPathComponent("FreshTool.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: newInstalled, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: newDownloaded, withIntermediateDirectories: true)
+        let updatedSig = LauncherIndex.directoryModificationSignature(for: [appsDir, downloadsDir])
+        try require(updatedSig != initialSig, "Adding new apps must change directory modification signature")
+
+        let rescan = LauncherIndex.scanApplications(roots: [appsDir], topLevelAppFolders: [downloadsDir])
+        try require(rescan.contains(where: { $0.title == "Cherry Studio" && $0.searchTerms.contains("cherrystudio") }),
+                    "Rescan must index newly installed app with space-stripped search term")
+        try require(rescan.contains(where: { $0.title == "FreshTool" }),
+                    "Rescan must index newly downloaded top-level .app bundle in Downloads")
     }
 
     static func googleTranslationServiceChecks() async throws {

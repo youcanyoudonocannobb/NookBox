@@ -40,7 +40,9 @@ final class SelectionCaptureController: NSObject {
     private var hoverStackIndex = 0
     private var lastElementQueryPoint: CGPoint?
     private var lastElementQueryAt: ContinuousClock.Instant?
-    private var elementSnapEnabled = SelectionElementResolver.isAvailable
+    /// Default to calm whole-window snapping (zero main-thread AX IPC lag and
+    /// no frantic jumping over tiny buttons/text); users can opt in via Tab.
+    private var elementSnapEnabled = false
     private var windowCandidates: [SelectionWindowCandidate] = []
     private var primaryScreenTop: CGFloat = 0
     private var captureTask: Task<Void, Never>?
@@ -51,13 +53,6 @@ final class SelectionCaptureController: NSObject {
     var isActive: Bool { !windows.isEmpty || captureTask != nil || preparationTask != nil }
 
     fileprivate var isDraggingSelection: Bool { startPoint != nil }
-    fileprivate var hasLastRegionOnHoveredScreen: Bool {
-        guard let saved = SelectionRegionMemory.load() else { return false }
-        let targetFrame = activeScreen?.frame ?? hoveredScreen
-        guard !targetFrame.isEmpty else { return true }
-        return SelectionRegionMemory.localRect(on: targetFrame, savedRect: saved) != nil
-    }
-    fileprivate var canToggleElementSnap: Bool { SelectionElementResolver.isAvailable }
     fileprivate var isElementSnapActive: Bool { elementSnapEnabled && SelectionElementResolver.isAvailable }
 
     init(onComplete: @escaping (NSImage, NSRect) -> Void, onCancel: @escaping () -> Void,
@@ -153,7 +148,7 @@ final class SelectionCaptureController: NSObject {
         hoverStackIndex = 0
         lastElementQueryPoint = nil
         lastElementQueryAt = nil
-        elementSnapEnabled = SelectionElementResolver.isAvailable
+        elementSnapEnabled = false
         self.frozenSnapshots = frozenSnapshots
         if !windowCandidatesPreloaded {
             cacheWindowCandidates()
@@ -645,7 +640,7 @@ final class SelectionCaptureController: NSObject {
             }()
             let cooledDown: Bool = {
                 guard let lastAt = lastElementQueryAt else { return true }
-                return lastAt.duration(to: now) >= .milliseconds(24)
+                return lastAt.duration(to: now) >= .milliseconds(60)
             }()
             if forceElementQuery || (movedEnough && cooledDown) {
                 lastElementQueryPoint = global
@@ -774,33 +769,6 @@ final class SelectionCaptureController: NSObject {
             fromCenter: activeModifiers.contains(.option)
         )
     }
-
-    fileprivate func cursor(in view: SelectionView) -> NSPoint? {
-        guard cursorScreen == view.screenFrame else { return nil }
-        return cursorPoint
-    }
-
-    fileprivate func hoveredLabel(in view: SelectionView) -> String? {
-        guard startPoint == nil, view.screenFrame == hoveredScreen else { return nil }
-        return hoveredOwnerName
-    }
-
-    fileprivate func hintText(in view: SelectionView) -> String {
-        if isDraggingSelection {
-            return L("按住空格平移 · Shift 正方形 · Option 中心 · Esc 取消")
-        }
-        var parts: [String] = [L("拖动框选"), L("单击选窗口")]
-        if hasLastRegionOnHoveredScreen {
-            parts.append(L("D 上次区域"))
-        }
-        if canToggleElementSnap {
-            parts.append(isElementSnapActive ? L("Tab 仅窗口") : L("Tab 认元素"))
-        } else if hoverStack.count > 1 {
-            parts.append(L("滚轮切换重叠窗口"))
-        }
-        parts.append(L("Esc 取消"))
-        return parts.joined(separator: "  ·  ")
-    }
 }
 
 private struct CaptureRequest {
@@ -828,7 +796,6 @@ final class SelectionView: NSView {
             snapshotLayer.contentsScale = max(1, backingScale)
             badgeLayer.contentsScale = max(1, backingScale)
             promptLayer.contentsScale = max(1, backingScale)
-            hintLayer.contentsScale = max(1, backingScale)
             refreshChrome()
         }
     }
@@ -841,15 +808,10 @@ final class SelectionView: NSView {
     private let shadeLayer = CAShapeLayer()
     private let outerBorderLayer = CAShapeLayer()
     private let borderLayer = CAShapeLayer()
-    private let innerBorderLayer = CAShapeLayer()
     private let badgeBackground = CALayer()
     private let badgeLayer = CATextLayer()
     private let promptBackground = CALayer()
     private let promptLayer = CATextLayer()
-    private let hintBackground = CALayer()
-    private let hintLayer = CATextLayer()
-    private var cornerLayers: [SelectionHandle: CAShapeLayer] = [:]
-    private var gripLayers: [SelectionHandle: CAShapeLayer] = [:]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -865,36 +827,18 @@ final class SelectionView: NSView {
 
         outerBorderLayer.fillColor = nil
         outerBorderLayer.strokeColor = SelectionChrome.outerContrast.cgColor
-        outerBorderLayer.lineWidth = 3.0
+        outerBorderLayer.lineWidth = 2.4
         layer?.addSublayer(outerBorderLayer)
 
         borderLayer.fillColor = nil
         borderLayer.strokeColor = SelectionChrome.accent.cgColor
-        borderLayer.lineWidth = 1.75
-        borderLayer.shadowColor = SelectionChrome.accent.withAlphaComponent(0.32).cgColor
-        borderLayer.shadowOpacity = 1
-        borderLayer.shadowRadius = 5
-        borderLayer.shadowOffset = .zero
+        borderLayer.lineWidth = 1.5
         layer?.addSublayer(borderLayer)
-
-        innerBorderLayer.fillColor = nil
-        innerBorderLayer.strokeColor = SelectionChrome.innerHighlight.cgColor
-        innerBorderLayer.lineWidth = 0.6
-        layer?.addSublayer(innerBorderLayer)
-
-        for handle in SelectionHandle.allCases {
-            let shape = CAShapeLayer()
-            shape.fillColor = NSColor.white.withAlphaComponent(0.98).cgColor
-            shape.strokeColor = SelectionChrome.accent.cgColor
-            shape.lineWidth = handle.isCorner ? 1.5 : 1.1
-            layer?.addSublayer(shape)
-            if handle.isCorner { cornerLayers[handle] = shape } else { gripLayers[handle] = shape }
-        }
 
         badgeBackground.cornerRadius = 6
         badgeBackground.backgroundColor = Self.badgeColor
-        badgeBackground.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        badgeBackground.borderWidth = 0.8
+        badgeBackground.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        badgeBackground.borderWidth = 0.75
         badgeBackground.isHidden = true
         layer?.addSublayer(badgeBackground)
 
@@ -918,24 +862,6 @@ final class SelectionView: NSView {
         promptLayer.alignmentMode = .center
         promptLayer.contentsScale = max(1, window?.backingScaleFactor ?? 2)
         promptBackground.addSublayer(promptLayer)
-
-        hintBackground.cornerRadius = 14
-        hintBackground.backgroundColor = Self.hintColor
-        hintBackground.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        hintBackground.borderWidth = 0.8
-        hintBackground.shadowColor = NSColor.black.withAlphaComponent(0.28).cgColor
-        hintBackground.shadowOpacity = 1
-        hintBackground.shadowRadius = 10
-        hintBackground.shadowOffset = CGSize(width: 0, height: -2)
-        hintBackground.isHidden = true
-        layer?.addSublayer(hintBackground)
-
-        hintLayer.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-        hintLayer.fontSize = 11.5
-        hintLayer.foregroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
-        hintLayer.alignmentMode = .center
-        hintLayer.contentsScale = max(1, window?.backingScaleFactor ?? 2)
-        hintBackground.addSublayer(hintLayer)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -959,11 +885,7 @@ final class SelectionView: NSView {
     }
 
     private static var badgeColor: CGColor {
-        NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 0.92).cgColor
-    }
-
-    private static var hintColor: CGColor {
-        NSColor(srgbRed: 0.075, green: 0.088, blue: 0.112, alpha: 0.86).cgColor
+        NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 0.88).cgColor
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -1001,7 +923,6 @@ final class SelectionView: NSView {
         CATransaction.setDisableActions(true)
         let rectBounds = bounds
         let selectionRect = controller?.selection(in: self)
-        let cursor = controller?.cursor(in: self)
         let isDragging = controller?.isDraggingSelection ?? false
         let maskPath = CGMutablePath()
         maskPath.addRect(rectBounds)
@@ -1021,51 +942,13 @@ final class SelectionView: NSView {
 
             borderLayer.frame = rectBounds
             borderLayer.path = CGPath(
-                rect: selectionRect.insetBy(dx: 1, dy: 1),
+                rect: selectionRect.insetBy(dx: 0.75, dy: 0.75),
                 transform: nil
             )
             borderLayer.isHidden = false
-
-            innerBorderLayer.frame = rectBounds
-            innerBorderLayer.path = CGPath(
-                rect: selectionRect.insetBy(dx: 1.9, dy: 1.9),
-                transform: nil
-            )
-            innerBorderLayer.isHidden = false
-
-            // Show crisp resize grips while actively dragging a region, and keep
-            // window/element hover outlines ultra-clean before drag.
-            let showsHandles = isDragging && selectionRect.width >= 34 && selectionRect.height >= 34
-            for handle in SelectionHandle.allCases {
-                let point = handle.point(in: selectionRect)
-                if handle.isCorner {
-                    let radius: CGFloat = 4
-                    let dot = CGRect(x: point.x - radius, y: point.y - radius,
-                                     width: radius * 2, height: radius * 2)
-                    let shape = cornerLayers[handle]
-                    shape?.frame = rectBounds
-                    shape?.path = CGPath(ellipseIn: dot, transform: nil)
-                    shape?.isHidden = !showsHandles
-                } else {
-                    let horizontal = handle == .top || handle == .bottom
-                    let grip = CGRect(x: point.x - (horizontal ? 9 : 2),
-                                      y: point.y - (horizontal ? 2 : 9),
-                                      width: horizontal ? 18 : 4,
-                                      height: horizontal ? 4 : 18)
-                    let shape = gripLayers[handle]
-                    shape?.frame = rectBounds
-                    shape?.path = CGPath(
-                        roundedRect: grip, cornerWidth: 2, cornerHeight: 2, transform: nil
-                    )
-                    shape?.isHidden = !showsHandles
-                }
-            }
         } else {
             outerBorderLayer.isHidden = true
             borderLayer.isHidden = true
-            innerBorderLayer.isHidden = true
-            for shape in cornerLayers.values { shape.isHidden = true }
-            for shape in gripLayers.values { shape.isHidden = true }
         }
 
         let prompt = controller?.prompt ?? ""
@@ -1084,24 +967,17 @@ final class SelectionView: NSView {
             promptBackground.isHidden = true
         }
 
-        // Size pill (with optional hovered app name)
-        if let selectionRect, !selectionRect.isEmpty,
+        // Show a clean, compact W × H pixel badge only while actively dragging
+        // so pre-drag hover stays completely calm and distraction-free.
+        if isDragging, let selectionRect, !selectionRect.isEmpty,
            selectionRect.width > 16, selectionRect.height > 12 {
             let pxW = Int((selectionRect.width * backingScale).rounded())
             let pxH = Int((selectionRect.height * backingScale).rounded())
-            let baseText = "\(pxW) × \(pxH) px"
-            let owner = controller?.hoveredLabel(in: self)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let text: String
-            if let owner, !owner.isEmpty {
-                let shortOwner = owner.count > 22 ? String(owner.prefix(21)) + "…" : owner
-                text = "\(baseText)  ·  \(shortOwner)"
-            } else {
-                text = baseText
-            }
+            let text = "\(pxW) × \(pxH)"
             let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
             let textSize = (text as NSString).size(withAttributes: attrs)
-            let pillSize = CGSize(width: textSize.width + 16, height: textSize.height + 7)
+            let pillSize = CGSize(width: textSize.width + 14, height: textSize.height + 6)
             let badgeRect = CaptureSelectionGeometry.sizeBadgeRect(
                 for: selectionRect,
                 badgeSize: pillSize,
@@ -1111,40 +987,10 @@ final class SelectionView: NSView {
             )
             badgeBackground.isHidden = false
             badgeBackground.frame = badgeRect
-            badgeLayer.frame = CGRect(x: 8, y: 3, width: textSize.width, height: textSize.height)
+            badgeLayer.frame = CGRect(x: 7, y: 2.5, width: textSize.width, height: textSize.height)
             badgeLayer.string = text
         } else {
             badgeBackground.isHidden = true
-        }
-
-        // Bottom context-sensitive shortcut hint pill
-        if let cursor, rectBounds.contains(cursor), let hint = controller?.hintText(in: self), !hint.isEmpty {
-            let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-            let attrs: [NSAttributedString.Key: Any] = [.font: font]
-            let textSize = (hint as NSString).size(withAttributes: attrs)
-            let pillW = min(rectBounds.width - 24, textSize.width + 26)
-            let pillH: CGFloat = 28
-            let pillRect = CGRect(
-                x: (rectBounds.width - pillW) / 2,
-                y: 26,
-                width: pillW,
-                height: pillH
-            )
-            // Duck away when pointer gets close to the bottom pill so it never blocks edges.
-            let cursorNearHint = pillRect.insetBy(dx: -36, dy: -28).contains(cursor)
-            if cursorNearHint {
-                hintBackground.isHidden = true
-            } else {
-                hintBackground.isHidden = false
-                hintBackground.frame = pillRect
-                hintBackground.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-                hintLayer.foregroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
-                hintLayer.frame = CGRect(x: 13, y: (pillH - textSize.height) / 2,
-                                         width: pillW - 26, height: textSize.height)
-                hintLayer.string = hint
-            }
-        } else {
-            hintBackground.isHidden = true
         }
         CATransaction.commit()
     }

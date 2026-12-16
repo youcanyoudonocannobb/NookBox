@@ -36,6 +36,12 @@ final class LauncherIndex: ObservableObject {
     @Published private(set) var applications: [LauncherEntry] = []
     @Published private(set) var localFiles: [LauncherEntry] = []
     private var isLoading = false
+    private var pendingApplicationRescan = false
+    private var lastApplicationsScan: Date?
+    private var lastApplicationsSignature: [String: Date] = [:]
+    private var directoryWatchers: [DispatchSourceFileSystemObject] = []
+    private var watchedDirectoryPaths: Set<String> = []
+    private var watcherDebounceTask: Task<Void, Never>?
     private var isLoadingFiles = false
     private var lastLocalFilesScan: Date?
 
@@ -49,6 +55,39 @@ final class LauncherIndex: ObservableObject {
         URL(fileURLWithPath: "/System/Library/CoreServices/Applications", isDirectory: true),
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
     ]
+
+    /// Folders where newly downloaded `.app` bundles often land before users
+    /// drag them into `/Applications` (scanned at top level only so it stays instant).
+    private nonisolated static func topLevelAppFolders(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [URL] {
+        ["Downloads", "Desktop"].map { home.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    private nonisolated static func watchedApplicationFolders(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [URL] {
+        [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/Applications/Utilities", isDirectory: true),
+            home.appendingPathComponent("Applications", isDirectory: true),
+            home.appendingPathComponent("Downloads", isDirectory: true),
+            home.appendingPathComponent("Desktop", isDirectory: true)
+        ]
+    }
+
+    nonisolated static func directoryModificationSignature(for directories: [URL]) -> [String: Date] {
+        var signature: [String: Date] = [:]
+        let fm = FileManager.default
+        for directory in directories {
+            let standardized = directory.standardizedFileURL
+            guard fm.fileExists(atPath: standardized.path),
+                  let values = try? standardized.resourceValues(forKeys: [.contentModificationDateKey]),
+                  let mtime = values.contentModificationDate else { continue }
+            signature[standardized.path] = mtime
+        }
+        return signature
+    }
 
     private nonisolated static let skippedDirectoryNames: Set<String> = [
         ".git", ".svn", ".hg", "node_modules", ".build", "DerivedData", "Pods",
@@ -71,18 +110,77 @@ final class LauncherIndex: ObservableObject {
         }
     }
 
+    /// Starts filesystem watchers on `/Applications`, `~/Applications`,
+    /// `~/Downloads`, and `~/Desktop` so newly installed or downloaded apps
+    /// become searchable in Launcher immediately without restarting NookBox.
+    func startMonitoring() {
+        for folder in Self.watchedApplicationFolders() {
+            let path = folder.standardizedFileURL.path
+            guard !watchedDirectoryPaths.contains(path) else { continue }
+            let fd = open(path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .rename, .delete, .extend],
+                queue: .main
+            )
+            source.setEventHandler { [weak self] in
+                self?.scheduleWatchedRescan()
+            }
+            source.setCancelHandler {
+                close(fd)
+            }
+            source.resume()
+            directoryWatchers.append(source)
+            watchedDirectoryPaths.insert(path)
+        }
+        refreshApplicationsIfNeeded()
+    }
+
+    private func scheduleWatchedRescan() {
+        watcherDebounceTask?.cancel()
+        watcherDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self else { return }
+            self.refreshApplicationsIfNeeded(force: true)
+        }
+    }
+
     func loadIfNeeded() {
-        if !isLoading, applications.isEmpty {
-            isLoading = true
-            Task.detached(priority: .utility) {
-                let entries = Self.scanApplications()
-                await MainActor.run {
-                    self.applications = entries
-                    self.isLoading = false
+        startMonitoring()
+        refreshApplicationsIfNeeded()
+        refreshLocalFilesIfNeeded()
+    }
+
+    func refreshApplicationsIfNeeded(maxAge: TimeInterval = 20, force: Bool = false) {
+        let watched = Self.watchedApplicationFolders()
+        let currentSignature = Self.directoryModificationSignature(for: watched)
+        let signatureChanged = !lastApplicationsSignature.isEmpty && currentSignature != lastApplicationsSignature
+        let stale = lastApplicationsScan.map { Date().timeIntervalSince($0) >= maxAge } ?? true
+        guard force || applications.isEmpty || signatureChanged || stale else { return }
+
+        if isLoading {
+            pendingApplicationRescan = true
+            return
+        }
+        isLoading = true
+        pendingApplicationRescan = false
+        let roots = Self.roots
+        let topLevel = Self.topLevelAppFolders()
+        Task.detached(priority: .userInitiated) {
+            let entries = Self.scanApplications(roots: roots, topLevelAppFolders: topLevel)
+            let scannedSignature = Self.directoryModificationSignature(for: watched)
+            await MainActor.run {
+                self.applications = entries
+                self.lastApplicationsScan = Date()
+                self.lastApplicationsSignature = scannedSignature
+                self.isLoading = false
+                if self.pendingApplicationRescan {
+                    self.pendingApplicationRescan = false
+                    self.refreshApplicationsIfNeeded(force: true)
                 }
             }
         }
-        refreshLocalFilesIfNeeded()
     }
 
     func refreshLocalFilesIfNeeded(maxAge: TimeInterval = 45) {
@@ -101,9 +199,74 @@ final class LauncherIndex: ObservableObject {
         }
     }
 
-    private nonisolated static func scanApplications() -> [LauncherEntry] {
+    nonisolated static func scanApplications(
+        roots: [URL] = LauncherIndex.roots,
+        topLevelAppFolders: [URL] = LauncherIndex.topLevelAppFolders()
+    ) -> [LauncherEntry] {
         var seen = Set<String>()
         var results: [LauncherEntry] = []
+
+        func appendApp(at url: URL) {
+            guard url.pathExtension.lowercased() == "app" else { return }
+            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+            guard !seen.contains(path) else { return }
+            seen.insert(path)
+            let bundle = Bundle(url: url)
+            let localizedName = Self.localizedDisplayName(for: url, bundle: bundle)
+            let bundleName = (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? url.deletingPathExtension().lastPathComponent
+            let pinyin = localizedName.applyingTransform(.mandarinToLatin, reverse: false)?
+                .applyingTransform(.stripDiacritics, reverse: false) ?? ""
+            let compactPinyin = pinyin.replacingOccurrences(of: " ", with: "").lowercased()
+            let initials = pinyin.split(whereSeparator: \.isWhitespace)
+                .compactMap { $0.first.map(String.init) }
+                .joined()
+                .lowercased()
+            let fileStem = url.deletingPathExtension().lastPathComponent
+            var terms = [
+                localizedName,
+                localizedName.replacingOccurrences(of: " ", with: ""),
+                bundleName,
+                fileStem,
+                fileStem.replacingOccurrences(of: " ", with: ""),
+                compactPinyin,
+                initials
+            ]
+            if let lastBundleComponent = bundle?.bundleIdentifier?.split(separator: ".").last.map(String.init),
+               lastBundleComponent.count >= 2 {
+                terms.append(lastBundleComponent)
+            }
+            switch bundle?.bundleIdentifier?.lowercased() {
+            case "com.tencent.xinwechat", "com.tencent.wechat":
+                terms += ["微信", "wechat", "weixin", "wx"]
+            case "com.microsoft.vscode":
+                terms += ["vscode", "code", "vs"]
+            case "com.google.chrome":
+                terms += ["chrome", "google", "浏览器"]
+            case "com.apple.safari":
+                terms += ["safari", "浏览器"]
+            case "com.apple.terminal":
+                terms += ["terminal", "终端", "zd"]
+            case "com.googlecode.iterm2":
+                terms += ["iterm", "iterm2", "终端"]
+            case "com.apple.systempreferences":
+                terms += ["settings", "preferences", "系统设置", "设置"]
+            case "com.apple.notes":
+                terms += ["notes", "备忘录", "bwl"]
+            case "com.apple.activitymonitor":
+                terms += ["activity", "活动监视器", "hdjsq"]
+            default:
+                break
+            }
+            let searchTerms = Array(Set(terms.filter { !$0.isEmpty }.map { $0.lowercased() }))
+            guard !localizedName.isEmpty else { return }
+            results.append(LauncherEntry(kind: .application,
+                                         title: localizedName,
+                                         subtitle: url.deletingLastPathComponent().path,
+                                         url: url,
+                                         searchTerms: searchTerms))
+        }
+
         for root in roots {
             guard let enumerator = FileManager.default.enumerator(
                 at: root,
@@ -114,57 +277,21 @@ final class LauncherIndex: ObservableObject {
             for case let url as URL in enumerator {
                 guard url.pathExtension.lowercased() == "app" else { continue }
                 enumerator.skipDescendants()
-                let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-                guard !seen.contains(path) else { continue }
-                seen.insert(path)
-                let bundle = Bundle(url: url)
-                let localizedName = Self.localizedDisplayName(for: url, bundle: bundle)
-                let bundleName = (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                    ?? url.deletingPathExtension().lastPathComponent
-                let pinyin = localizedName.applyingTransform(.mandarinToLatin, reverse: false)?
-                    .applyingTransform(.stripDiacritics, reverse: false) ?? ""
-                let compactPinyin = pinyin.replacingOccurrences(of: " ", with: "").lowercased()
-                let initials = pinyin.split(whereSeparator: \.isWhitespace)
-                    .compactMap { $0.first.map(String.init) }
-                    .joined()
-                    .lowercased()
-                var terms = [localizedName, bundleName, url.deletingPathExtension().lastPathComponent,
-                             compactPinyin, initials]
-                if let lastBundleComponent = bundle?.bundleIdentifier?.split(separator: ".").last.map(String.init),
-                   lastBundleComponent.count >= 2 {
-                    terms.append(lastBundleComponent)
-                }
-                switch bundle?.bundleIdentifier?.lowercased() {
-                case "com.tencent.xinwechat", "com.tencent.wechat":
-                    terms += ["微信", "wechat", "weixin", "wx"]
-                case "com.microsoft.vscode":
-                    terms += ["vscode", "code", "vs"]
-                case "com.google.chrome":
-                    terms += ["chrome", "google", "浏览器"]
-                case "com.apple.safari":
-                    terms += ["safari", "浏览器"]
-                case "com.apple.terminal":
-                    terms += ["terminal", "终端", "zd"]
-                case "com.googlecode.iterm2":
-                    terms += ["iterm", "iterm2", "终端"]
-                case "com.apple.systempreferences":
-                    terms += ["settings", "preferences", "系统设置", "设置"]
-                case "com.apple.notes":
-                    terms += ["notes", "备忘录", "bwl"]
-                case "com.apple.activitymonitor":
-                    terms += ["activity", "活动监视器", "hdjsq"]
-                default:
-                    break
-                }
-                let searchTerms = Array(Set(terms.filter { !$0.isEmpty }.map { $0.lowercased() }))
-                guard !localizedName.isEmpty else { continue }
-                results.append(LauncherEntry(kind: .application,
-                                             title: localizedName,
-                                             subtitle: url.deletingLastPathComponent().path,
-                                             url: url,
-                                             searchTerms: searchTerms))
+                appendApp(at: url)
             }
         }
+
+        for folder in topLevelAppFolders {
+            guard let children = try? FileManager.default.contentsOfDirectory(
+                at: folder,
+                includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for child in children where child.pathExtension.lowercased() == "app" {
+                appendApp(at: child)
+            }
+        }
+
         return results.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 

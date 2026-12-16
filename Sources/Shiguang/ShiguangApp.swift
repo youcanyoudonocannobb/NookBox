@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusItem: NSStatusItem!
     private var statusUpdateBadge: StatusUpdateBadgeView?
     private var updateRecheckTimer: Timer?
+    private var wakeUpdateObserver: NSObjectProtocol?
     private var statusMenu: NSMenu?
     private var appUpdateMenuItem: NSMenuItem?
     private var statusUpdateMenuItem: NSMenuItem?
@@ -280,26 +281,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updater.onAvailabilityChanged = { [weak self] in
             self?.refreshUpdateMenuItems()
         }
+        model.autoCheckForUpdatesChanged = { [weak self] enabled in
+            guard let self, enabled else { return }
+            self.updater.checkForUpdates(silent: true, retryOnFailure: true)
+        }
         refreshUpdateMenuItems()
+        LauncherIndex.shared.startMonitoring()
         if model.autoCheckForUpdates {
             Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(2))
                 guard let self, self.model.autoCheckForUpdates else { return }
-                self.updater.checkForUpdates(silent: true)
+                self.updater.checkForUpdates(silent: true, retryOnFailure: true)
             }
         }
-        // Re-check quietly while the app stays open, so the menu bar dot can
-        // appear (or update to a newer release) without a relaunch.
-        let recheck = Timer(timeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+        // Re-check quietly every 30 minutes using HTTP ETag (304 costs zero
+        // GitHub rate limit) so the menu bar red dot appears promptly whenever
+        // a newer release is published.
+        let recheck = Timer(timeInterval: 30 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.model.autoCheckForUpdates,
                       !self.updater.isBusy else { return }
                 self.updater.checkForUpdates(silent: true)
             }
         }
-        recheck.tolerance = 10 * 60
+        recheck.tolerance = 2 * 60
         RunLoop.main.add(recheck, forMode: .common)
         updateRecheckTimer = recheck
+        wakeUpdateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.model.autoCheckForUpdates else { return }
+                self.updater.checkForUpdatesIfStale(maxAge: 10 * 60, silent: true)
+            }
+        }
         if let request = pendingFinderRequest {
             pendingFinderRequest = nil
             handleFinderRequest(request)
@@ -919,6 +937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         quickToolReturnApplication = front?.processIdentifier == ownPID ? lastExternalApplication : front
         quickToolReturnWindow = focusReturnWindow(frontmost: front)
         if let existing = quickToolWindow, existing.isVisible {
+            LauncherIndex.shared.refreshApplicationsIfNeeded()
             applyQuickToolPinState(existing, pinned: false)
             if let mouseScreen, existing.screen?.frame != mouseScreen.frame {
                 positionQuickToolWindowAtTop(existing, on: mouseScreen)
@@ -1667,20 +1686,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func refreshStatusUpdateBadge() {
         guard let button = statusItem?.button else { return }
         let release = updater.availableRelease
-        if release != nil, statusUpdateBadge == nil {
-            let badge = StatusUpdateBadgeView()
-            badge.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(badge)
-            NSLayoutConstraint.activate([
-                badge.widthAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
-                badge.heightAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
-                badge.centerXAnchor.constraint(equalTo: button.centerXAnchor, constant: StatusUpdateBadgeView.offsetX),
-                badge.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: StatusUpdateBadgeView.offsetY)
-            ])
-            statusUpdateBadge = badge
+        if release != nil {
+            button.wantsLayer = true
+            if statusUpdateBadge == nil || statusUpdateBadge?.superview !== button {
+                statusUpdateBadge?.removeFromSuperview()
+                let badge = StatusUpdateBadgeView()
+                badge.translatesAutoresizingMaskIntoConstraints = false
+                badge.layer?.zPosition = 10
+                button.addSubview(badge)
+                NSLayoutConstraint.activate([
+                    badge.widthAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
+                    badge.heightAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
+                    badge.centerXAnchor.constraint(equalTo: button.centerXAnchor, constant: StatusUpdateBadgeView.offsetX),
+                    badge.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: StatusUpdateBadgeView.offsetY)
+                ])
+                statusUpdateBadge = badge
+            }
         }
         statusUpdateBadge?.isHidden = release == nil
         statusUpdateBadge?.needsDisplay = true
+        button.needsDisplay = true
         if let release {
             button.toolTip = "NookBox · \(L("发现新版本")) v\(release.version)"
             button.setAccessibilityLabel("NookBox \(L("菜单")) · \(L("发现新版本")) v\(release.version)")
@@ -1692,6 +1717,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func toggleStatusMenu() {
         guard let menu = statusMenu, let button = statusItem.button else { return }
+        if model.autoCheckForUpdates {
+            updater.checkForUpdatesIfStale(maxAge: 15 * 60, silent: true)
+        }
         let point = NSPoint(x: 0, y: button.bounds.height + 4)
         button.highlight(true)
         menu.popUp(positioning: nil, at: point, in: button)
@@ -3220,11 +3248,11 @@ private struct ColorPickedToastView: View {
 /// It is a separate layer-backed view because the icon itself is a template
 /// image, which macOS renders in one colour.
 final class StatusUpdateBadgeView: NSView {
-    static let side: CGFloat = 7.5
+    static let side: CGFloat = 8.0
     /// Keeps the badge strictly inside a standard 22×22 `NSStatusBarButton`
-    /// at the top-right corner (x: 13.0...20.5, y: 1.5...9.0) with no clipping.
-    static let offsetX: CGFloat = 5.75
-    static let offsetY: CGFloat = -5.75
+    /// at the top-right corner (x: 13.0...21.0, y: 1.5...9.5) with no clipping.
+    static let offsetX: CGFloat = 6.0
+    static let offsetY: CGFloat = -5.5
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

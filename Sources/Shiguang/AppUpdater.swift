@@ -361,9 +361,13 @@ final class AppUpdater: ObservableObject {
     var onAvailabilityChanged: (() -> Void)?
 
     private var activeTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var isCheckingSilently = false
+    private var lastReleaseETag: String?
+    private var lastReleasePayload: GitHubReleasePayload?
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.7"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.8"
     }
 
     var currentBuild: String {
@@ -390,21 +394,51 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    func checkForUpdates(silent: Bool = false) {
+    func checkForUpdatesIfStale(maxAge: TimeInterval, silent: Bool = true) {
+        if let lastCheckedAt, Date().timeIntervalSince(lastCheckedAt) < maxAge {
+            return
+        }
+        checkForUpdates(silent: silent)
+    }
+
+    func checkForUpdates(silent: Bool = false, retryOnFailure: Bool = false) {
         guard !isBusy else { return }
+        if silent && isCheckingSilently { return }
+        retryTask?.cancel()
+        retryTask = nil
         activeTask?.cancel()
-        if !silent {
+        if silent {
+            isCheckingSilently = true
+        } else {
+            isCheckingSilently = false
             state = .checking
         }
         let localVersion = currentVersion
+        let cachedETag = lastReleaseETag
+        let cachedPayload = lastReleasePayload
         activeTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if silent {
+                    self.isCheckingSilently = false
+                }
+            }
             do {
-                let release = try await Self.fetchLatestUpdate(currentVersion: localVersion)
+                let result = try await Self.fetchLatestUpdate(
+                    currentVersion: localVersion,
+                    ifNoneMatch: cachedETag,
+                    cachedPayload: cachedPayload
+                )
                 guard !Task.isCancelled else { return }
                 let now = Date()
                 self.lastCheckedAt = now
-                if let release {
+                if let etag = result.etag {
+                    self.lastReleaseETag = etag
+                }
+                if let payload = result.payload {
+                    self.lastReleasePayload = payload
+                }
+                if let release = result.release {
                     self.state = .available(release)
                 } else {
                     self.state = .upToDate(checkedAt: now)
@@ -417,6 +451,13 @@ final class AppUpdater: ObservableObject {
                 if !silent {
                     self.state = .failed(error.localizedDescription, release: self.availableRelease)
                     self.onAvailabilityChanged?()
+                } else if retryOnFailure {
+                    self.retryTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(45))
+                        guard let self, !Task.isCancelled else { return }
+                        self.retryTask = nil
+                        self.checkForUpdates(silent: true, retryOnFailure: false)
+                    }
                 }
             }
         }
@@ -558,19 +599,36 @@ final class AppUpdater: ObservableObject {
     private static func makeGitHubRequest(url: URL, timeout: TimeInterval = 12) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.7"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.8"
         request.setValue("NookBox/\(version)", forHTTPHeaderField: "User-Agent")
         return request
     }
 
-    private static func fetchLatestUpdate(currentVersion: String) async throws -> AppUpdateRelease? {
-        let request = makeGitHubRequest(url: latestReleaseAPIURL, timeout: 10)
+    private struct FetchLatestResult {
+        let release: AppUpdateRelease?
+        let etag: String?
+        let payload: GitHubReleasePayload?
+    }
+
+    private static func fetchLatestUpdate(
+        currentVersion: String,
+        ifNoneMatch: String? = nil,
+        cachedPayload: GitHubReleasePayload? = nil
+    ) async throws -> FetchLatestResult {
+        var request = makeGitHubRequest(url: latestReleaseAPIURL, timeout: 10)
+        if let ifNoneMatch, !ifNoneMatch.isEmpty, cachedPayload != nil {
+            request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
+        }
         let (data, response) = try await metadataSession.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw AppUpdateError.httpStatus(0)
         }
+        if http.statusCode == 304, let cachedPayload {
+            let release = try AppUpdateLogic.evaluate(payload: cachedPayload, currentVersion: currentVersion)
+            return FetchLatestResult(release: release, etag: ifNoneMatch, payload: cachedPayload)
+        }
         if http.statusCode == 404 {
-            return nil
+            return FetchLatestResult(release: nil, etag: nil, payload: nil)
         }
         if http.statusCode == 403,
            http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" {
@@ -580,7 +638,9 @@ final class AppUpdater: ObservableObject {
             throw AppUpdateError.httpStatus(http.statusCode)
         }
         let payload = try JSONDecoder().decode(GitHubReleasePayload.self, from: data)
-        return try AppUpdateLogic.evaluate(payload: payload, currentVersion: currentVersion)
+        let release = try AppUpdateLogic.evaluate(payload: payload, currentVersion: currentVersion)
+        let etag = http.value(forHTTPHeaderField: "ETag")
+        return FetchLatestResult(release: release, etag: etag, payload: payload)
     }
 
     private static func fetchText(from url: URL) async throws -> String {

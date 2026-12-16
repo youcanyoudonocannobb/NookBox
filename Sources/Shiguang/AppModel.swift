@@ -177,6 +177,7 @@ final class AppModel: ObservableObject {
     @Published var autoCheckForUpdates: Bool {
         didSet {
             preferences.set(autoCheckForUpdates, forKey: "updates.autoCheckOnLaunch.v1")
+            if !isApplyingConfiguration { autoCheckForUpdatesChanged?(autoCheckForUpdates) }
         }
     }
     // Keep the original preference key so existing color and custom choices still load.
@@ -385,6 +386,7 @@ final class AppModel: ObservableObject {
     var appearanceChanged: (() -> Void)?
     var panelPinChanged: (() -> Void)?
     var statusItemPreferencesChanged: (() -> Void)?
+    var autoCheckForUpdatesChanged: ((Bool) -> Void)?
     var restartApp: (() -> Void)?
     var beginRecording: ((RecordingFormat, CGRect?) -> Void)?
     var saveRecording: (() -> Void)?

@@ -762,7 +762,7 @@ private final class SelectionDecorationView: NSView {
         if let context = NSGraphicsContext.current?.cgContext {
             SelectionChrome.draw(in: selection, context: context, activeHandle: activeHandle)
         }
-        let text = "\(Int((selection.width * scale).rounded())) × \(Int((selection.height * scale).rounded())) px" as NSString
+        let text = "\(Int((selection.width * scale).rounded())) × \(Int((selection.height * scale).rounded()))" as NSString
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
             .foregroundColor: NSColor.white
@@ -770,18 +770,18 @@ private final class SelectionDecorationView: NSView {
         let size = text.size(withAttributes: attributes)
         let badge = CaptureSelectionGeometry.sizeBadgeRect(
             for: selection,
-            badgeSize: CGSize(width: size.width + 16, height: size.height + 7),
+            badgeSize: CGSize(width: size.width + 14, height: size.height + 6),
             bounds: bounds,
             margin: 6,
             preferAbove: true
         )
-        NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 0.92).setFill()
+        NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 0.88).setFill()
         NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
-        NSColor.white.withAlphaComponent(0.15).setStroke()
+        NSColor.white.withAlphaComponent(0.14).setStroke()
         let badgeBorder = NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6)
-        badgeBorder.lineWidth = 0.8
+        badgeBorder.lineWidth = 0.75
         badgeBorder.stroke()
-        text.draw(at: CGPoint(x: badge.minX + 8,
+        text.draw(at: CGPoint(x: badge.minX + 7,
                               y: badge.minY + (badge.height - size.height) / 2),
                   withAttributes: attributes)
         setAccessibilityLabel(text as String)

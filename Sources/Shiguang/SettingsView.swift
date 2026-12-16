@@ -545,7 +545,7 @@ private struct SettingsDetailView: View {
             }
 
             SettingsSeparator()
-            SettingsToggle("启动时自动检查更新", detail: "从 GitHub 同步检查新版本，不打扰日常使用", isOn: $model.autoCheckForUpdates)
+            SettingsToggle("自动检查更新", detail: "定期后台检查 GitHub 新版本，有更新时在菜单栏图标显示小红点", isOn: $model.autoCheckForUpdates)
         }
     }
 

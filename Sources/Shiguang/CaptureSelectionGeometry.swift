@@ -78,8 +78,8 @@ enum SelectionElementResolver {
             if let frame = axFrame(of: element, primaryTop: primaryTop) {
                 let clipped = frame.intersection(clippedWindow)
                 if !clipped.isNull,
-                   clipped.width >= 16,
-                   clipped.height >= 16,
+                   clipped.width >= 40,
+                   clipped.height >= 24,
                    clipped.contains(point) {
                     let almostWholeWindow =
                         abs(clipped.width - clippedWindow.width) < 6 &&
@@ -943,63 +943,23 @@ enum ScrollCaptureChrome {
 
 enum SelectionChrome {
     static let accent = NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1)
-    static let outerContrast = NSColor.black.withAlphaComponent(0.55)
-    static let innerHighlight = NSColor.white.withAlphaComponent(0.48)
-    static let mask = NSColor(srgbRed: 0.03, green: 0.05, blue: 0.09, alpha: 0.36)
+    static let outerContrast = NSColor.black.withAlphaComponent(0.32)
+    static let mask = NSColor(srgbRed: 0.03, green: 0.05, blue: 0.09, alpha: 0.30)
 
     static func draw(in rect: CGRect, context: CGContext, showsHandles: Bool = true,
                      activeHandle: SelectionHandle? = nil) {
         guard rect.width > 0, rect.height > 0 else { return }
         context.saveGState()
 
-        // High-contrast outer dark rim keeps the border crisp on bright white
-        // and blue UI surfaces alike (inspired by Kitty Tools ContrastSelectionBorder).
+        // Subtle outer contrast hairline keeps the crisp 1.5pt accent border
+        // legible on bright white surfaces without visual bulk.
         context.setStrokeColor(outerContrast.cgColor)
-        context.setLineWidth(3.0)
+        context.setLineWidth(2.4)
         context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
 
-        let border = rect.insetBy(dx: 1, dy: 1)
-        context.setShadow(offset: .zero, blur: 5, color: accent.withAlphaComponent(0.32).cgColor)
         context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(1.75)
-        context.stroke(border)
-
-        context.setShadow(offset: .zero, blur: 0, color: nil)
-        context.setStrokeColor(innerHighlight.cgColor)
-        context.setLineWidth(0.6)
-        context.stroke(rect.insetBy(dx: 1.9, dy: 1.9))
-
-        // Highlight the full hovered/dragged edge for unmistakable tactile feedback.
-        if let activeHandle, !activeHandle.isCorner {
-            context.saveGState()
-            context.setStrokeColor(accent.withAlphaComponent(0.45).cgColor)
-            context.setLineWidth(4.5)
-            context.setLineCap(.round)
-            let p1: CGPoint
-            let p2: CGPoint
-            switch activeHandle {
-            case .top:
-                p1 = CGPoint(x: rect.minX + 2, y: rect.maxY - 1)
-                p2 = CGPoint(x: rect.maxX - 2, y: rect.maxY - 1)
-            case .bottom:
-                p1 = CGPoint(x: rect.minX + 2, y: rect.minY + 1)
-                p2 = CGPoint(x: rect.maxX - 2, y: rect.minY + 1)
-            case .left:
-                p1 = CGPoint(x: rect.minX + 1, y: rect.minY + 2)
-                p2 = CGPoint(x: rect.minX + 1, y: rect.maxY - 2)
-            case .right:
-                p1 = CGPoint(x: rect.maxX - 1, y: rect.minY + 2)
-                p2 = CGPoint(x: rect.maxX - 1, y: rect.maxY - 2)
-            default:
-                p1 = .zero; p2 = .zero
-            }
-            if p1 != p2 {
-                context.move(to: p1)
-                context.addLine(to: p2)
-                context.strokePath()
-            }
-            context.restoreGState()
-        }
+        context.setLineWidth(1.5)
+        context.stroke(rect.insetBy(dx: 0.75, dy: 0.75))
 
         if showsHandles && rect.width >= 34 && rect.height >= 34 {
             let corners: Set<SelectionHandle> = [.topLeft, .topRight, .bottomRight, .bottomLeft]
@@ -1008,40 +968,29 @@ enum SelectionChrome {
                 let isCorner = corners.contains(handle)
                 let isActive = handle == activeHandle
                 if isCorner {
-                    let radius: CGFloat = isActive ? 5.5 : 4
+                    let radius: CGFloat = isActive ? 4.5 : 3.5
                     let dot = CGRect(x: point.x - radius, y: point.y - radius,
                                      width: radius * 2, height: radius * 2)
-                    if isActive {
-                        context.setFillColor(accent.withAlphaComponent(0.28).cgColor)
-                        context.fillEllipse(in: dot.insetBy(dx: -4.5, dy: -4.5))
-                    }
                     context.setFillColor(NSColor.white.withAlphaComponent(0.98).cgColor)
                     context.fillEllipse(in: dot)
                     context.setStrokeColor(accent.cgColor)
-                    context.setLineWidth(1.5)
+                    context.setLineWidth(isActive ? 1.8 : 1.4)
                     context.strokeEllipse(in: dot)
                 } else {
                     let horizontal = handle == .top || handle == .bottom
-                    let grip = CGRect(x: point.x - (horizontal ? 9 : 2),
-                                      y: point.y - (horizontal ? 2 : 9),
-                                      width: horizontal ? 18 : 4,
-                                      height: horizontal ? 4 : 18)
-                    let drawnGrip = isActive ? grip.insetBy(dx: horizontal ? -2.5 : -1.5,
-                                                            dy: horizontal ? -1.5 : -2.5) : grip
+                    let length: CGFloat = isActive ? 18 : 14
+                    let thickness: CGFloat = isActive ? 4.0 : 3.2
+                    let grip = CGRect(x: point.x - (horizontal ? length / 2 : thickness / 2),
+                                      y: point.y - (horizontal ? thickness / 2 : length / 2),
+                                      width: horizontal ? length : thickness,
+                                      height: horizontal ? thickness : length)
                     let path = CGPath(roundedRect: grip,
-                                      cornerWidth: 2, cornerHeight: 2, transform: nil)
-                    if isActive {
-                        let halo = CGPath(roundedRect: drawnGrip,
-                                          cornerWidth: 3, cornerHeight: 3, transform: nil)
-                        context.setFillColor(accent.withAlphaComponent(0.32).cgColor)
-                        context.addPath(halo)
-                        context.fillPath()
-                    }
-                    context.setFillColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+                                      cornerWidth: thickness / 2, cornerHeight: thickness / 2, transform: nil)
+                    context.setFillColor(NSColor.white.withAlphaComponent(0.96).cgColor)
                     context.addPath(path)
                     context.fillPath()
                     context.setStrokeColor(accent.withAlphaComponent(0.92).cgColor)
-                    context.setLineWidth(1.1)
+                    context.setLineWidth(isActive ? 1.4 : 1.0)
                     context.addPath(path)
                     context.strokePath()
                 }
