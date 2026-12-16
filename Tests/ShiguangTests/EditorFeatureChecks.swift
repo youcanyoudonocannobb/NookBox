@@ -3473,6 +3473,77 @@ struct EditorFeatureChecks {
                     "Forward search step must wrap around to 0")
         try require(JSONSearchEngine.stepIndex(current: 0, count: multiMatches.count, forward: false) == 15,
                     "Backward search step must wrap around to count - 1")
+
+        // Fullwidth / halfwidth insensitive matching in case-insensitive mode
+        let medicalJSON = """
+        {
+          "title": "院前急救预警（ATMIST）",
+          "data": [
+            {
+              "label": "完成",
+              "value": 1
+            },
+            {
+              "label": "未完成",
+              "value": -1
+            }
+          ]
+        }
+        """
+        let fwMatches = JSONSearchEngine.findMatches(in: medicalJSON, query: "(atmist)", matchCase: false)
+        try require(fwMatches.count == 1, "Case-insensitive JSON search must match fullwidth parentheses: \(fwMatches)")
+        let labelMatches = JSONSearchEngine.findMatches(in: medicalJSON, query: "完成", matchCase: false)
+        try require(labelMatches.count == 2, "Must find all 2 occurrences of 完成 including inside 未完成")
+
+        // JSON object & array folding detection (ignores brackets inside strings & comments)
+        let blocks = JSONFoldEngine.foldableBlocks(in: medicalJSON)
+        try require(blocks.count == 4, "Expected root object + data array + 2 item objects (got \(blocks.count))")
+        try require(blocks[0].kind == .object && blocks[0].itemCount == 2 && blocks[0].openLine == 1,
+                    "Root block metadata mismatch: \(blocks[0])")
+        try require(blocks[1].kind == .array && blocks[1].itemCount == 2 && blocks[1].openLine == 3,
+                    "Array block metadata mismatch: \(blocks[1])")
+        let effective = JSONFoldEngine.effectiveFoldedBlocks(
+            allBlocks: blocks,
+            foldedOpenIndices: Set([blocks[1].openIndex, blocks[2].openIndex])
+        )
+        try require(effective == [blocks[1]], "Nested folded block inside folded array must collapse to ancestor")
+
+        let starts = JSONFoldEngine.lineStarts(in: medicalJSON)
+        try require(JSONFoldEngine.lineNumber(forLocation: blocks[1].openIndex, lineStarts: starts) == 3,
+                    "Line start binary search must return line 3 for data array")
+
+        // One-click JSON desensitization preserves key order & non-sensitive values while masking PII/secrets
+        let sensitiveJSON = """
+        {
+          "patientName": "刘路军",
+          "phone": "13812345678",
+          "mobileNum": 13987654321,
+          "idCard": "410802199001011234",
+          "email": "doctor@hospital.cn",
+          "serverIp": "172.16.2.9",
+          "password": "hnxyj",
+          "address": "河南省焦作市解放中路88号",
+          "inpatId": "ZY2026001234",
+          "fileName": "report.pdf",
+          "score": "1",
+          "note": "紧急联系 13600001111 或 test@demo.org"
+        }
+        """
+        let masked = JSONTool.desensitize(sensitiveJSON)
+        try require(masked.maskedCount == 10, "Expected 10 sensitive fields masked, got \(masked.maskedCount): \(masked.output)")
+        try require(masked.output.contains("\"patientName\": \"刘*军\""), "Chinese name should mask middle")
+        try require(masked.output.contains("\"phone\": \"138****5678\""), "Mobile string should mask middle 4")
+        try require(masked.output.contains("\"mobileNum\": \"139****4321\""), "Mobile number should mask middle 4")
+        try require(masked.output.contains("\"idCard\": \"4108**********1234\""), "ID card should keep first/last 4")
+        try require(masked.output.contains("\"email\": \"do***@hospital.cn\""), "Email should mask local part")
+        try require(masked.output.contains("\"serverIp\": \"172.16.*.*\""), "IPv4 should mask last two octets")
+        try require(masked.output.contains("\"password\": \"******\""), "Password should become ******")
+        try require(masked.output.contains("\"address\": \"河南省焦作市******\""), "Address should keep prefix only")
+        try require(masked.output.contains("\"fileName\": \"report.pdf\""), "Non-person fileName must not be masked")
+        try require(masked.output.contains("\"score\": \"1\""), "Non-sensitive score must stay untouched")
+        try require(masked.output.contains("136****1111") && masked.output.contains("te***@demo.org"),
+                    "Embedded phone and email in free-text note must be masked")
+        _ = try JSONTool.parse(masked.output)
         let anchor = (sample as NSString).range(of: "\"sex\"").location
         let initialIdx = JSONSearchEngine.initialMatchIndex(matches: multiMatches, anchorLocation: anchor)
         try require(multiMatches[initialIdx].location == anchor,
@@ -4547,6 +4618,42 @@ struct EditorFeatureChecks {
 
         let wsDiff = TextDiffTool.diff(left: "  foo  \nbar", right: "foo\nbar", ignoreWhitespace: true)
         try require(!wsDiff.hasDifferences, "ignoreWhitespace should treat trimmed equal lines as unchanged")
+
+        // Inline character-level diff highlights exact changed suffix
+        let inline = TextDiffTool.inlineDiff(left: "line2", right: "line2-edited")
+        try require(inline.left == [TextDiffSpan(text: "line2", isChanged: false)],
+                    "Unchanged left prefix must not be marked changed: \(inline.left)")
+        try require(inline.right == [
+            TextDiffSpan(text: "line2", isChanged: false),
+            TextDiffSpan(text: "-edited", isChanged: true)
+        ], "Added suffix '-edited' must be marked changed: \(inline.right)")
+
+        // 2-column side-by-side diff pairs modified rows and tracks hunks
+        let sbs = TextDiffTool.sideBySideDiff(left: "line1\nline2\nline3", right: "line1\nline2-edited\nline3\nline4")
+        try require(sbs.modifiedCount == 1 && sbs.addedCount == 1 && sbs.removedCount == 0 && sbs.unchangedCount == 2,
+                    "Side-by-side counts mismatch: ~\(sbs.modifiedCount) +\(sbs.addedCount) -\(sbs.removedCount)")
+        try require(sbs.hunks.count == 2, "Expected 2 navigable hunks, got \(sbs.hunks.count)")
+        try require(sbs.hunks[0].locationSummary == "左 L2 ↔ 右 L2" && sbs.hunks[1].locationSummary == "右 L4",
+                    "Unexpected hunk summaries: \(sbs.hunks.map(\.locationSummary))")
+
+        // 3-column diff detects left change, right change, both-same change, and conflicts
+        let threeWay = TextDiffTool.threeWayDiff(
+            left: "same\nleft-edit\nbase-right\nboth-same\nconflict-L",
+            middle: "same\nbase-left\nbase-right\nboth-orig\nconflict-base",
+            right: "same\nbase-left\nright-edit\nboth-same\nconflict-R"
+        )
+        try require(threeWay.unchangedCount == 1, "Expected 1 unchanged row in 3-way diff, got \(threeWay.unchangedCount)")
+        try require(threeWay.conflictCount == 1, "Expected 1 conflict row in 3-way diff, got \(threeWay.conflictCount)")
+        try require(threeWay.rows.contains(where: { $0.kind == .leftChanged && $0.leftText == "left-edit" }),
+                    "3-way diff must identify left-only change")
+        try require(threeWay.rows.contains(where: { $0.kind == .rightChanged && $0.rightText == "right-edit" }),
+                    "3-way diff must identify right-only change")
+        try require(threeWay.rows.contains(where: { $0.kind == .bothSameChange && $0.leftText == "both-same" }),
+                    "3-way diff must identify matching change on both sides")
+        try require(threeWay.rows.contains(where: { $0.kind == .conflict && $0.leftText == "conflict-L" && $0.rightText == "conflict-R" }),
+                    "3-way diff must flag divergent edits as conflict")
+        try require(!threeWay.hunks.isEmpty && threeWay.hunks.last?.kindLabel == "三方冲突",
+                    "3-way hunks must report conflict label")
 
         let fenced = "```json\n{\n  // trailing comma and smart quotes\n  “name”: \"NookBox\",\n  \"items\": [1, 2,],\n}\n```"
         let repaired = try requireValue(JSONTool.localRepair(fenced), "localRepair should fix fenced/commented/trailing-comma JSON")

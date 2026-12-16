@@ -131,15 +131,39 @@ struct ToolboxView: View {
         }
     }
 
+    enum DiffColumnMode: String, CaseIterable, Identifiable {
+        case twoWay
+        case threeWay
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .twoWay: return "2 列"
+            case .threeWay: return "3 列"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .twoWay: return "rectangle.split.2x1"
+            case .threeWay: return "rectangle.split.3x1"
+            }
+        }
+    }
+
     @StoredState private var tab: Tab = .json
     @StoredState private var jsonSubMode: JSONSubMode = .editor
     @StoredState private var jsonText = ""
     @StoredState private var jsonStatus: String?
     @StoredState private var jsonStatusIsError = false
     @StoredState private var isRepairingJSON = false
+    @StoredState private var diffColumnMode: DiffColumnMode = .twoWay
     @StoredState private var diffLeft = ""
+    @StoredState private var diffMiddle = ""
     @StoredState private var diffRight = ""
     @StoredState private var diffIgnoreWhitespace = false
+    @StoredState private var diffOnlyChanges = false
+    @StoredState private var activeDiffHunkIndex = 0
+    @StoredState private var diffScrollSerial = 0
     @StoredState private var diffStatus: String?
     @StoredState private var isSearchVisible = false
     @StoredState private var searchQuery = ""
@@ -148,6 +172,9 @@ struct ToolboxView: View {
     @StoredState private var currentMatchIndex = 0
     @StoredState private var searchScrollSerial = 0
     @StoredState private var focusEditorSerial = 0
+    @StoredState private var hasFoldedBlocks = false
+    @StoredState private var foldAllSerial = 0
+    @StoredState private var foldAllShouldCollapse = true
     @StoredState private var selectedEditorSnippet = ""
     @StoredState private var editorCursorLocation = 0
     @StoredState private var encodingMode: EncodingMode = .base64
@@ -178,6 +205,10 @@ struct ToolboxView: View {
 
     private var jsonSubModeOptions: [MSnipSegmentOption<JSONSubMode>] {
         JSONSubMode.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
+    }
+
+    private var diffColumnModeOptions: [MSnipSegmentOption<DiffColumnMode>] {
+        DiffColumnMode.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
     }
 
     private var encodingOptions: [MSnipSegmentOption<EncodingMode>] {
@@ -352,6 +383,13 @@ struct ToolboxView: View {
                     activeMatchIndex: isSearchVisible ? currentMatchIndex : nil,
                     scrollSerial: searchScrollSerial,
                     focusEditorSerial: focusEditorSerial,
+                    foldAllSerial: foldAllSerial,
+                    foldAllShouldCollapse: foldAllShouldCollapse,
+                    onFoldStateChange: { hasFolded in
+                        if hasFoldedBlocks != hasFolded {
+                            hasFoldedBlocks = hasFolded
+                        }
+                    },
                     onSelectionChange: { cursor, snippet in
                         editorCursorLocation = cursor
                         selectedEditorSnippet = snippet
@@ -409,20 +447,39 @@ struct ToolboxView: View {
     }
 
     private var diffSubPane: some View {
-        let summary = TextDiffTool.diff(
+        let isThreeWay = diffColumnMode == .threeWay
+        let twoWayResult = isThreeWay ? nil : TextDiffTool.sideBySideDiff(
             left: diffLeft,
             right: diffRight,
             ignoreWhitespace: diffIgnoreWhitespace
         )
+        let threeWayResult = isThreeWay ? TextDiffTool.threeWayDiff(
+            left: diffLeft,
+            middle: diffMiddle,
+            right: diffRight,
+            ignoreWhitespace: diffIgnoreWhitespace
+        ) : nil
+
+        let hunks = twoWayResult?.hunks ?? threeWayResult?.hunks ?? []
+        let hasInput = isThreeWay
+            ? (!diffLeft.isEmpty || !diffMiddle.isEmpty || !diffRight.isEmpty)
+            : (!diffLeft.isEmpty || !diffRight.isEmpty)
+        let hasDifferences = !hunks.isEmpty
+        let clampedHunkIndex = hunks.isEmpty ? 0 : min(max(activeDiffHunkIndex, 0), hunks.count - 1)
+        let activeHunk: TextDiffHunk? = hunks.isEmpty ? nil : hunks[clampedHunkIndex]
+
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                MSnipSegmentedControl(options: diffColumnModeOptions, selection: $diffColumnMode, compact: true)
+
                 Button {
                     normalizeDiffJSON()
                 } label: {
-                    Label(L("格式化 JSON 后比对"), systemImage: "wand.and.stars")
+                    Label(L("格式化 JSON"), systemImage: "wand.and.stars")
                 }
                 .buttonStyle(ToolboxChipStyle())
-                .disabled(diffLeft.isEmpty && diffRight.isEmpty)
+                .disabled(!hasInput)
+                .help(L("格式化 JSON 后比对"))
 
                 Button {
                     diffIgnoreWhitespace.toggle()
@@ -430,6 +487,14 @@ struct ToolboxView: View {
                     Label(L("忽略空白"), systemImage: diffIgnoreWhitespace ? "checkmark.square.fill" : "square")
                 }
                 .buttonStyle(ToolboxChipStyle(active: diffIgnoreWhitespace))
+
+                Button {
+                    diffOnlyChanges.toggle()
+                } label: {
+                    Label(L("仅看差异"), systemImage: diffOnlyChanges ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
+                .buttonStyle(ToolboxChipStyle(active: diffOnlyChanges))
+                .disabled(!hasDifferences)
 
                 Button {
                     let tmp = diffLeft
@@ -444,31 +509,23 @@ struct ToolboxView: View {
 
                 Button {
                     diffLeft = ""
+                    diffMiddle = ""
                     diffRight = ""
+                    activeDiffHunkIndex = 0
                     diffStatus = nil
                 } label: {
                     Label(L("清空"), systemImage: "xmark")
                 }
                 .buttonStyle(ToolboxChipStyle())
-                .disabled(diffLeft.isEmpty && diffRight.isEmpty)
+                .disabled(!hasInput)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
-                if !diffLeft.isEmpty || !diffRight.isEmpty {
-                    HStack(spacing: 8) {
-                        Text("+\(summary.addedCount)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Palette.success)
-                        Text("-\(summary.removedCount)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Palette.danger)
-                        Text("\(L("相同")) \(summary.unchangedCount)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Palette.muted)
-                    }
+                if hasInput {
+                    diffToolbarStats(twoWay: twoWayResult, threeWay: threeWayResult)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .frame(height: 42)
             .background(Palette.panel)
 
@@ -476,84 +533,327 @@ struct ToolboxView: View {
 
             VSplitView {
                 HStack(spacing: 0) {
-                    diffInputColumn(title: L("左侧原文（基准）"), text: $diffLeft)
-                    Rectangle().fill(Palette.line).frame(width: 1)
-                    diffInputColumn(title: L("右侧文本（对比）"), text: $diffRight)
+                    if isThreeWay {
+                        diffInputColumn(title: L("左侧文本（A）"), text: $diffLeft)
+                        Rectangle().fill(Palette.line).frame(width: 1)
+                        diffInputColumn(title: L("中间基准（Base）"), text: $diffMiddle)
+                        Rectangle().fill(Palette.line).frame(width: 1)
+                        diffInputColumn(title: L("右侧文本（B）"), text: $diffRight)
+                    } else {
+                        diffInputColumn(title: L("左侧原文（基准）"), text: $diffLeft)
+                        Rectangle().fill(Palette.line).frame(width: 1)
+                        diffInputColumn(title: L("右侧文本（对比）"), text: $diffRight)
+                    }
                 }
-                .frame(minHeight: 150)
+                .frame(minHeight: 145)
 
                 VStack(spacing: 0) {
-                    HStack {
+                    // Diff result header with hunk locator & Prev/Next controls
+                    HStack(spacing: 8) {
                         Text(L("差异结果"))
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(Palette.muted)
-                        Spacer()
-                        if !diffLeft.isEmpty || !diffRight.isEmpty {
-                            Text(summary.hasDifferences ? L("发现差异") : L("两侧完全一致"))
+                            .foregroundStyle(Palette.ink)
+
+                        if let activeHunk {
+                            HStack(spacing: 5) {
+                                Text("\(L("第")) \(clampedHunkIndex + 1)/\(hunks.count) \(L("处"))")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Palette.accent)
+                                Text("·")
+                                    .foregroundStyle(Palette.muted)
+                                Text(L(activeHunk.kindLabel))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(activeHunk.kindLabel == "三方冲突" ? Color.orange : Palette.ink)
+                                if !activeHunk.locationSummary.isEmpty {
+                                    Text("·")
+                                        .foregroundStyle(Palette.muted)
+                                    Text(activeHunk.locationSummary)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(Palette.secondaryInk)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Palette.accentSoft, in: Capsule())
+                        } else if hasInput {
+                            Label(isThreeWay ? L("三列内容完全一致") : L("两侧完全一致"), systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(summary.hasDifferences ? Palette.accent : Palette.success)
+                                .foregroundStyle(Palette.success)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        if hasDifferences {
+                            HStack(spacing: 4) {
+                                Button {
+                                    stepDiffHunk(forward: false, count: hunks.count)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "chevron.up")
+                                            .font(.system(size: 10, weight: .semibold))
+                                        Text(L("上一处"))
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .frame(height: 22)
+                                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Palette.ink)
+                                .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
+
+                                Text("\(clampedHunkIndex + 1)/\(hunks.count)")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Palette.muted)
+                                    .frame(minWidth: 36, alignment: .center)
+
+                                Button {
+                                    stepDiffHunk(forward: true, count: hunks.count)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Text(L("下一处"))
+                                            .font(.system(size: 11, weight: .medium))
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 10, weight: .semibold))
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .frame(height: 22)
+                                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Palette.ink)
+                                .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
+                            }
                         }
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: 30)
+                    .frame(height: 34)
                     .background(Palette.barBg)
 
                     Rectangle().fill(Palette.line).frame(height: 1)
 
-                    if summary.lines.isEmpty {
+                    if !hasInput {
                         VStack(spacing: 6) {
-                            Text(L("在上方左右两栏粘贴代码、JSON 或文本即可实时逐行比对"))
+                            Text(isThreeWay
+                                 ? L("在上方三栏粘贴代码、JSON 或文本即可进行三方逐行比对")
+                                 : L("在上方左右两栏粘贴代码、JSON 或文本即可实时逐行比对"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(Palette.muted)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Palette.panel)
                     } else {
-                        ScrollView([.vertical, .horizontal]) {
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(summary.lines) { line in
-                                    diffRow(line)
+                        // Column header bar
+                        diffResultColumnHeaders(isThreeWay: isThreeWay)
+                        Rectangle().fill(Palette.line).frame(height: 1)
+
+                        ScrollViewReader { proxy in
+                            ScrollView(.vertical) {
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    if let twoWayResult {
+                                        let visibleRows = diffOnlyChanges
+                                            ? twoWayResult.rows.filter { $0.kind != .unchanged }
+                                            : twoWayResult.rows
+                                        ForEach(visibleRows) { row in
+                                            twoWayDiffRow(
+                                                row,
+                                                isActiveHunk: row.hunkIndex != nil && row.hunkIndex == clampedHunkIndex
+                                            )
+                                            .id(row.id)
+                                            .onTapGesture {
+                                                if let idx = row.hunkIndex {
+                                                    activeDiffHunkIndex = idx
+                                                }
+                                            }
+                                        }
+                                    } else if let threeWayResult {
+                                        let visibleRows = diffOnlyChanges
+                                            ? threeWayResult.rows.filter { $0.kind != .unchanged }
+                                            : threeWayResult.rows
+                                        ForEach(visibleRows) { row in
+                                            threeWayDiffRow(
+                                                row,
+                                                isActiveHunk: row.hunkIndex != nil && row.hunkIndex == clampedHunkIndex
+                                            )
+                                            .id(row.id)
+                                            .onTapGesture {
+                                                if let idx = row.hunkIndex {
+                                                    activeDiffHunkIndex = idx
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 3)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Palette.panel)
+                            .onChange(of: diffScrollSerial) { _, _ in
+                                guard !hunks.isEmpty else { return }
+                                let safeIdx = min(max(activeDiffHunkIndex, 0), hunks.count - 1)
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    proxy.scrollTo(hunks[safeIdx].firstRowID, anchor: .center)
                                 }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
                         }
-                        .background(Palette.panel)
                     }
                 }
-                .frame(minHeight: 150)
+                .frame(minHeight: 190)
             }
 
             Rectangle().fill(Palette.line).frame(height: 1)
 
             HStack(spacing: 8) {
-                Image(systemName: summary.hasDifferences ? "arrow.left.arrow.right.circle" : "checkmark.circle")
-                    .foregroundStyle(summary.hasDifferences ? Palette.accent : Palette.success)
-                Text(diffStatus ?? (diffLeft.isEmpty && diffRight.isEmpty
-                    ? L("支持 JSON、代码与任意纯文本逐行对比")
-                    : (summary.hasDifferences
-                        ? "\(L("新增")) \(summary.addedCount) \(L("行"))，\(L("删除")) \(summary.removedCount) \(L("行"))"
-                        : L("两侧内容一致"))))
+                Image(systemName: hasDifferences ? "arrow.left.arrow.right.circle" : "checkmark.circle")
+                    .foregroundStyle(hasDifferences ? Palette.accent : Palette.success)
+                Text(diffStatus ?? diffFooterSummary(
+                    hasInput: hasInput,
+                    twoWay: twoWayResult,
+                    threeWay: threeWayResult
+                ))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.muted)
                 Spacer()
+                if hasDifferences {
+                    Text(L("点击差异行或「上一处 / 下一处」可快速定位"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Palette.muted)
+                }
             }
             .padding(.horizontal, 16)
             .frame(height: 34)
             .background(Palette.barBg)
         }
+        .onChange(of: diffColumnMode) { _, _ in
+            activeDiffHunkIndex = 0
+            diffOnlyChanges = false
+            diffStatus = nil
+        }
+    }
+
+    private func stepDiffHunk(forward: Bool, count: Int) {
+        guard count > 0 else { return }
+        let clamped = min(max(activeDiffHunkIndex, 0), count - 1)
+        activeDiffHunkIndex = forward ? (clamped + 1) % count : (clamped - 1 + count) % count
+        diffScrollSerial += 1
+    }
+
+    @ViewBuilder
+    private func diffToolbarStats(twoWay: TextDiffSideBySideResult?, threeWay: TextDiffThreeWayResult?) -> some View {
+        HStack(spacing: 7) {
+            if let twoWay {
+                if twoWay.hasDifferences {
+                    Text("\(twoWay.hunks.count) \(L("处差异"))")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.accent)
+                }
+                if twoWay.modifiedCount > 0 {
+                    Text("~\(twoWay.modifiedCount)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.orange)
+                }
+                Text("+\(twoWay.addedCount)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Palette.success)
+                Text("-\(twoWay.removedCount)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Palette.danger)
+                Text("\(L("相同")) \(twoWay.unchangedCount)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Palette.muted)
+            } else if let threeWay {
+                if threeWay.hasDifferences {
+                    Text("\(threeWay.hunks.count) \(L("处差异"))")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.accent)
+                }
+                if threeWay.conflictCount > 0 {
+                    Text("\(L("冲突")) \(threeWay.conflictCount)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.orange)
+                }
+                Text("\(L("左改")) \(threeWay.leftChangedCount)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Palette.accent)
+                Text("\(L("右改")) \(threeWay.rightChangedCount)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Palette.success)
+                Text("\(L("相同")) \(threeWay.unchangedCount)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func diffFooterSummary(
+        hasInput: Bool,
+        twoWay: TextDiffSideBySideResult?,
+        threeWay: TextDiffThreeWayResult?
+    ) -> String {
+        guard hasInput else {
+            return L("支持 2 列 / 3 列 JSON、代码与纯文本逐行及字符级差异比对")
+        }
+        if let twoWay {
+            guard twoWay.hasDifferences else { return L("两侧内容一致") }
+            return "\(L("共")) \(twoWay.hunks.count) \(L("处差异"))（\(L("修改")) \(twoWay.modifiedCount) \(L("行"))，\(L("新增")) \(twoWay.addedCount) \(L("行"))，\(L("删除")) \(twoWay.removedCount) \(L("行"))）"
+        }
+        if let threeWay {
+            guard threeWay.hasDifferences else { return L("三列内容完全一致") }
+            return "\(L("共")) \(threeWay.hunks.count) \(L("处差异"))（\(L("左改")) \(threeWay.leftChangedCount) \(L("行"))，\(L("右改")) \(threeWay.rightChangedCount) \(L("行"))，\(L("冲突")) \(threeWay.conflictCount) \(L("行"))）"
+        }
+        return ""
+    }
+
+    private func diffResultColumnHeaders(isThreeWay: Bool) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 3)
+            if isThreeWay {
+                diffColumnHeaderCell(L("左侧 (A)"))
+                Rectangle().fill(Palette.line).frame(width: 1)
+                diffColumnHeaderCell(L("中间基准 (Base)"))
+                Rectangle().fill(Palette.line).frame(width: 1)
+                diffColumnHeaderCell(L("右侧 (B)"))
+            } else {
+                diffColumnHeaderCell(L("左侧原文（基准）"))
+                Rectangle().fill(Palette.line).frame(width: 1)
+                diffColumnHeaderCell(L("右侧文本（对比）"))
+            }
+        }
+        .frame(height: 24)
+        .background(Palette.barBg.opacity(0.75))
+    }
+
+    private func diffColumnHeaderCell(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func diffInputColumn(title: String, text: Binding<String>) -> some View {
-        VStack(spacing: 0) {
-            HStack {
+        let lineCount = text.wrappedValue.isEmpty ? 0 : text.wrappedValue.components(separatedBy: .newlines).count
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                if lineCount > 0 {
+                    Text("\(lineCount) \(L("行"))")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Palette.muted.opacity(0.8))
+                }
                 Spacer()
                 Button {
                     if let str = NSPasteboard.general.string(forType: .string) {
                         text.wrappedValue = str
+                        activeDiffHunkIndex = 0
                         diffStatus = nil
                     }
                 } label: {
@@ -562,6 +862,7 @@ struct ToolboxView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.accent)
+                .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
@@ -578,46 +879,246 @@ struct ToolboxView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func diffRow(_ line: TextDiffLine) -> some View {
-        let bg: Color
-        let sign: String
-        let signColor: Color
-        switch line.kind {
+    private func styledDiffText(spans: [TextDiffSpan], highlightColor: Color) -> Text {
+        guard !spans.isEmpty, !spans.allSatisfy({ $0.text.isEmpty }) else { return Text(" ") }
+        var attributed = AttributedString()
+        for span in spans {
+            var part = AttributedString(span.text)
+            if span.isChanged {
+                part.backgroundColor = highlightColor
+                part.font = .system(size: 12, weight: .semibold, design: .monospaced)
+            }
+            attributed.append(part)
+        }
+        return Text(attributed)
+    }
+
+    private func twoWayDiffRow(_ row: TextDiffSideBySideRow, isActiveHunk: Bool) -> some View {
+        let leftBg: Color
+        let rightBg: Color
+        let leftSign: String
+        let rightSign: String
+        let leftSignColor: Color
+        let rightSignColor: Color
+
+        switch row.kind {
         case .unchanged:
-            bg = .clear
-            sign = " "
-            signColor = Palette.muted
-        case .added:
-            bg = Palette.success.opacity(0.13)
-            sign = "+"
-            signColor = Palette.success
+            leftBg = .clear
+            rightBg = .clear
+            leftSign = " "
+            rightSign = " "
+            leftSignColor = Palette.muted
+            rightSignColor = Palette.muted
         case .removed:
-            bg = Palette.danger.opacity(0.13)
-            sign = "-"
-            signColor = Palette.danger
+            leftBg = Palette.danger.opacity(0.12)
+            rightBg = Palette.barBg.opacity(0.55)
+            leftSign = "-"
+            rightSign = " "
+            leftSignColor = Palette.danger
+            rightSignColor = Palette.muted
+        case .added:
+            leftBg = Palette.barBg.opacity(0.55)
+            rightBg = Palette.success.opacity(0.12)
+            leftSign = " "
+            rightSign = "+"
+            leftSignColor = Palette.muted
+            rightSignColor = Palette.success
+        case .modified:
+            leftBg = Palette.danger.opacity(0.11)
+            rightBg = Palette.success.opacity(0.11)
+            leftSign = "~"
+            rightSign = "~"
+            leftSignColor = Palette.danger
+            rightSignColor = Palette.success
         }
 
-        return HStack(alignment: .top, spacing: 0) {
-            Text(line.leftLineNumber.map(String.init) ?? "")
-                .frame(width: 38, alignment: .trailing)
-                .foregroundStyle(Palette.muted)
-            Text(line.rightLineNumber.map(String.init) ?? "")
-                .frame(width: 38, alignment: .trailing)
-                .foregroundStyle(Palette.muted)
-                .padding(.trailing, 8)
-            Text(sign)
-                .fontWeight(.bold)
-                .foregroundStyle(signColor)
-                .frame(width: 16, alignment: .center)
-            Text(line.text.isEmpty ? " " : line.text)
-                .foregroundStyle(Palette.ink)
-                .textSelection(.enabled)
-            Spacer(minLength: 16)
+        return HStack(spacing: 0) {
+            // Left active-hunk bar
+            Rectangle()
+                .fill(isActiveHunk ? Palette.accent : .clear)
+                .frame(width: 3)
+
+            diffSideCell(
+                lineNumber: row.leftLineNumber,
+                sign: leftSign,
+                signColor: leftSignColor,
+                spans: row.leftSpans,
+                isPlaceholder: row.leftText == nil,
+                background: leftBg,
+                inlineHighlight: Palette.danger.opacity(0.30)
+            )
+            Rectangle().fill(Palette.line).frame(width: 1)
+            diffSideCell(
+                lineNumber: row.rightLineNumber,
+                sign: rightSign,
+                signColor: rightSignColor,
+                spans: row.rightSpans,
+                isPlaceholder: row.rightText == nil,
+                background: rightBg,
+                inlineHighlight: Palette.success.opacity(0.28)
+            )
         }
-        .font(.system(size: 12, design: .monospaced))
-        .padding(.vertical, 2)
-        .padding(.horizontal, 8)
-        .background(bg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .overlay(alignment: .top) {
+            if isActiveHunk {
+                Rectangle().fill(Palette.accent.opacity(0.22)).frame(height: 0.5)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if isActiveHunk {
+                Rectangle().fill(Palette.accent.opacity(0.22)).frame(height: 0.5)
+            }
+        }
+    }
+
+    private func threeWayDiffRow(_ row: TextDiffThreeWayRow, isActiveHunk: Bool) -> some View {
+        let leftBg: Color
+        let middleBg: Color
+        let rightBg: Color
+        let leftHighlight: Color
+        let middleHighlight: Color
+        let rightHighlight: Color
+        let leftSign: String
+        let middleSign: String
+        let rightSign: String
+        let leftSignColor: Color
+        let middleSignColor: Color
+        let rightSignColor: Color
+
+        switch row.kind {
+        case .unchanged:
+            leftBg = .clear; middleBg = .clear; rightBg = .clear
+            leftHighlight = .clear; middleHighlight = .clear; rightHighlight = .clear
+            leftSign = " "; middleSign = " "; rightSign = " "
+            leftSignColor = Palette.muted; middleSignColor = Palette.muted; rightSignColor = Palette.muted
+        case .leftChanged:
+            leftBg = Palette.accent.opacity(0.11)
+            middleBg = Palette.danger.opacity(0.08)
+            rightBg = .clear
+            leftHighlight = Palette.accent.opacity(0.26)
+            middleHighlight = Palette.danger.opacity(0.24)
+            rightHighlight = .clear
+            leftSign = row.leftText == nil ? "-" : "~"
+            middleSign = "·"
+            rightSign = " "
+            leftSignColor = Palette.accent; middleSignColor = Palette.danger; rightSignColor = Palette.muted
+        case .rightChanged:
+            leftBg = .clear
+            middleBg = Palette.danger.opacity(0.08)
+            rightBg = Palette.success.opacity(0.11)
+            leftHighlight = .clear
+            middleHighlight = Palette.danger.opacity(0.24)
+            rightHighlight = Palette.success.opacity(0.28)
+            leftSign = " "
+            middleSign = "·"
+            rightSign = row.rightText == nil ? "-" : "+"
+            leftSignColor = Palette.muted; middleSignColor = Palette.danger; rightSignColor = Palette.success
+        case .bothSameChange:
+            leftBg = Palette.success.opacity(0.10)
+            middleBg = Palette.danger.opacity(0.08)
+            rightBg = Palette.success.opacity(0.10)
+            leftHighlight = Palette.success.opacity(0.26)
+            middleHighlight = Palette.danger.opacity(0.24)
+            rightHighlight = Palette.success.opacity(0.26)
+            leftSign = "~"; middleSign = "·"; rightSign = "~"
+            leftSignColor = Palette.success; middleSignColor = Palette.danger; rightSignColor = Palette.success
+        case .conflict:
+            leftBg = Color.orange.opacity(0.14)
+            middleBg = Palette.danger.opacity(0.09)
+            rightBg = Color.orange.opacity(0.14)
+            leftHighlight = Color.orange.opacity(0.32)
+            middleHighlight = Palette.danger.opacity(0.25)
+            rightHighlight = Color.orange.opacity(0.32)
+            leftSign = "!"; middleSign = "≠"; rightSign = "!"
+            leftSignColor = Color.orange; middleSignColor = Palette.danger; rightSignColor = Color.orange
+        }
+
+        return HStack(spacing: 0) {
+            Rectangle()
+                .fill(isActiveHunk ? Palette.accent : .clear)
+                .frame(width: 3)
+
+            diffSideCell(
+                lineNumber: row.leftLineNumber,
+                sign: leftSign,
+                signColor: leftSignColor,
+                spans: row.leftSpans,
+                isPlaceholder: row.leftText == nil,
+                background: leftBg,
+                inlineHighlight: leftHighlight
+            )
+            Rectangle().fill(Palette.line).frame(width: 1)
+            diffSideCell(
+                lineNumber: row.middleLineNumber,
+                sign: middleSign,
+                signColor: middleSignColor,
+                spans: row.middleSpans,
+                isPlaceholder: row.middleText == nil,
+                background: middleBg,
+                inlineHighlight: middleHighlight
+            )
+            Rectangle().fill(Palette.line).frame(width: 1)
+            diffSideCell(
+                lineNumber: row.rightLineNumber,
+                sign: rightSign,
+                signColor: rightSignColor,
+                spans: row.rightSpans,
+                isPlaceholder: row.rightText == nil,
+                background: rightBg,
+                inlineHighlight: rightHighlight
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .overlay(alignment: .top) {
+            if isActiveHunk {
+                Rectangle().fill(Palette.accent.opacity(0.22)).frame(height: 0.5)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if isActiveHunk {
+                Rectangle().fill(Palette.accent.opacity(0.22)).frame(height: 0.5)
+            }
+        }
+    }
+
+    private func diffSideCell(
+        lineNumber: Int?,
+        sign: String,
+        signColor: Color,
+        spans: [TextDiffSpan],
+        isPlaceholder: Bool,
+        background: Color,
+        inlineHighlight: Color
+    ) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            Text(lineNumber.map(String.init) ?? "")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Palette.muted)
+                .frame(width: 36, alignment: .trailing)
+                .padding(.trailing, 6)
+            Text(sign)
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(signColor)
+                .frame(width: 14, alignment: .center)
+            if isPlaceholder {
+                Text(" ")
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                styledDiffText(spans: spans, highlightColor: inlineHighlight)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2.5)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(background)
     }
 
     private func normalizeDiffJSON() {
@@ -627,14 +1128,37 @@ struct ToolboxView: View {
             diffLeft = formatted
             formattedCount += 1
         }
+        if diffColumnMode == .threeWay,
+           !diffMiddle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let formatted = try? JSONTool.reorder(diffMiddle, ascending: true) {
+            diffMiddle = formatted
+            formattedCount += 1
+        }
         if !diffRight.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let formatted = try? JSONTool.reorder(diffRight, ascending: true) {
             diffRight = formatted
             formattedCount += 1
         }
+        activeDiffHunkIndex = 0
         diffStatus = formattedCount > 0
             ? L("已按字段升序格式化 JSON 并更新比对")
             : L("内容不是标准 JSON，已按纯文本逐行比对")
+    }
+
+    private func runDesensitizeJSON() {
+        let source = jsonText
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            jsonStatusIsError = false
+            jsonStatus = L("请先输入 JSON 内容")
+            return
+        }
+        let result = JSONTool.desensitize(source)
+        if result.maskedCount > 0 {
+            setJSON(result.output, status: String(format: L("已脱敏 %d 处敏感字段"), result.maskedCount))
+        } else {
+            jsonStatusIsError = false
+            jsonStatus = L("未发现需要脱敏的敏感字段")
+        }
     }
 
     private func runAIRepairJSON() {
@@ -700,6 +1224,19 @@ struct ToolboxView: View {
             toolButton("删除注释", symbol: "textformat", label: "去注释", showsText: showsText) {
                 setJSON(JSONTool.stripComments(jsonText), status: "已删除注释")
             }
+            toolButton("一键脱敏", symbol: "shield.lefthalf.filled", label: "脱敏", showsText: showsText) {
+                runDesensitizeJSON()
+            }
+            toolButton(
+                hasFoldedBlocks ? "展开全部" : "折叠全部",
+                symbol: hasFoldedBlocks ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                label: hasFoldedBlocks ? "展开" : "折叠",
+                showsText: showsText,
+                active: hasFoldedBlocks
+            ) {
+                foldAllShouldCollapse = !hasFoldedBlocks
+                foldAllSerial += 1
+            }
             Spacer(minLength: 8)
             toolButton("搜索", symbol: "magnifyingglass", showsText: showsText, active: isSearchVisible) {
                 if isSearchVisible {
@@ -762,6 +1299,9 @@ struct ToolboxView: View {
                         .foregroundStyle(Palette.muted)
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    (hovering ? NSCursor.pointingHand : NSCursor.arrow).set()
+                }
                 .accessibilityLabel(L("清除搜索"))
             }
 
@@ -782,12 +1322,16 @@ struct ToolboxView: View {
                     }
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                (hovering ? NSCursor.pointingHand : NSCursor.arrow).set()
+            }
             .help(L("区分大小写"))
 
             Text(searchCountLabel)
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(!searchQuery.isEmpty && searchMatches.isEmpty ? Palette.danger : Palette.muted)
-                .frame(minWidth: 44, alignment: .center)
+                .frame(minWidth: 52, alignment: .center)
+                .fixedSize(horizontal: true, vertical: false)
 
             Rectangle()
                 .fill(Palette.line)
@@ -804,6 +1348,9 @@ struct ToolboxView: View {
             .buttonStyle(.plain)
             .foregroundStyle(searchMatches.isEmpty ? Palette.muted.opacity(0.4) : Palette.ink)
             .disabled(searchMatches.isEmpty)
+            .onHover { hovering in
+                (hovering && !searchMatches.isEmpty ? NSCursor.pointingHand : NSCursor.arrow).set()
+            }
             .help("\(L("上一个")) (⇧↩ / ⇧⌘G)")
 
             Button {
@@ -817,6 +1364,9 @@ struct ToolboxView: View {
             .buttonStyle(.plain)
             .foregroundStyle(searchMatches.isEmpty ? Palette.muted.opacity(0.4) : Palette.ink)
             .disabled(searchMatches.isEmpty)
+            .onHover { hovering in
+                (hovering && !searchMatches.isEmpty ? NSCursor.pointingHand : NSCursor.arrow).set()
+            }
             .help("\(L("下一个")) (↩ / ⌘G)")
 
             Button {
@@ -829,11 +1379,19 @@ struct ToolboxView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                (hovering ? NSCursor.pointingHand : NSCursor.arrow).set()
+            }
             .help("\(L("关闭搜索")) (Esc)")
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
         .background { PorcelainBarBackground(cornerRadius: 9, shadowRadius: 10, shadowY: 4) }
+        .onHover { hovering in
+            if hovering {
+                NSCursor.arrow.set()
+            }
+        }
     }
 
     private var searchCountLabel: String {
@@ -871,6 +1429,7 @@ struct ToolboxView: View {
         isSearchVisible = false
         searchInputFocused = false
         focusEditorSerial += 1
+        NSCursor.arrow.set()
     }
 
     private func recomputeSearchMatches(jumpToNearest: Bool) {
@@ -1790,6 +2349,41 @@ enum JSONEditorPalette {
 
     static let searchActiveForeground = NSColor(srgbRed: 0.059, green: 0.075, blue: 0.106, alpha: 1.0)
 
+    static let searchActiveBorder = Palette.dynamicNSColor(
+        light: NSColor(srgbRed: 0.851, green: 0.467, blue: 0.024, alpha: 0.95),
+        dark: NSColor(srgbRed: 0.984, green: 0.749, blue: 0.141, alpha: 0.95)
+    )
+
+    static let foldChevron = Palette.dynamicNSColor(
+        light: NSColor(srgbRed: 0.467, green: 0.525, blue: 0.608, alpha: 0.85),
+        dark: NSColor(srgbRed: 0.569, green: 0.624, blue: 0.710, alpha: 0.85)
+    )
+
+    static let foldChevronActive = Palette.dynamicNSColor(
+        light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1.0),
+        dark: NSColor(srgbRed: 0.345, green: 0.651, blue: 1.000, alpha: 1.0)
+    )
+
+    static let foldHoverFill = Palette.dynamicNSColor(
+        light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 0.12),
+        dark: NSColor(srgbRed: 0.345, green: 0.651, blue: 1.000, alpha: 0.18)
+    )
+
+    static let foldPillBackground = Palette.dynamicNSColor(
+        light: NSColor(srgbRed: 0.929, green: 0.953, blue: 0.992, alpha: 1.0),
+        dark: NSColor(srgbRed: 0.145, green: 0.196, blue: 0.278, alpha: 1.0)
+    )
+
+    static let foldPillBorder = Palette.dynamicNSColor(
+        light: NSColor(srgbRed: 0.690, green: 0.808, blue: 0.980, alpha: 0.9),
+        dark: NSColor(srgbRed: 0.282, green: 0.420, blue: 0.620, alpha: 0.85)
+    )
+
+    static let foldPillText = Palette.dynamicNSColor(
+        light: NSColor(srgbRed: 0.098, green: 0.369, blue: 0.761, alpha: 1.0),
+        dark: NSColor(srgbRed: 0.620, green: 0.804, blue: 1.000, alpha: 1.0)
+    )
+
     static func color(for kind: JSONTokenKind) -> NSColor {
         switch kind {
         case .brace: return braceColor
@@ -1806,15 +2400,91 @@ enum JSONEditorPalette {
 
 final class JSONCodeTextView: NSTextView {
     static let editorFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    static let foldPillFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
     static let lineHeight: CGFloat = 21
 
     var indentUnitSpaces: Int = 2
+    var searchMatches: [NSRange] = []
+    var activeMatchIndex: Int?
+    var effectiveFoldedBlocksProvider: (() -> [JSONFoldBlock])?
+    var foldPillWidthProvider: ((JSONFoldBlock) -> CGFloat)?
+    var onToggleFoldAtOpenIndex: ((Int) -> Void)?
+
+    private var foldedPillHitTargets: [(rect: NSRect, openIndex: Int)] = []
+    private var cursorTrackingArea: NSTrackingArea?
 
     static var editorParagraphStyle: NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = lineHeight
         style.maximumLineHeight = lineHeight
         return style
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = cursorTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
+    private func isPointerOverEditor(_ event: NSEvent) -> Bool {
+        guard let contentView = window?.contentView else { return false }
+        let hit = contentView.hitTest(event.locationInWindow)
+        return hit === self || (hit?.isDescendant(of: self) ?? false)
+    }
+
+    private func foldOpenIndex(at viewPoint: NSPoint) -> Int? {
+        foldedPillHitTargets.first { $0.rect.insetBy(dx: -2, dy: -2).contains(viewPoint) }?.openIndex
+    }
+
+    override func resetCursorRects() {
+        discardCursorRects()
+        // Intentionally avoid a blanket bounds I-beam cursor rect so floating
+        // SwiftUI overlays (search bar) never inherit a stuck I-beam; cursor
+        // updates are driven dynamically by pointer hit-testing.
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updateDynamicCursor(for: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateDynamicCursor(for: event)
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
+        super.mouseExited(with: event)
+    }
+
+    private func updateDynamicCursor(for event: NSEvent) {
+        guard isPointerOverEditor(event) else {
+            NSCursor.arrow.set()
+            return
+        }
+        let local = convert(event.locationInWindow, from: nil)
+        if foldOpenIndex(at: local) != nil {
+            NSCursor.pointingHand.set()
+        } else {
+            NSCursor.iBeam.set()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        if let openIndex = foldOpenIndex(at: local) {
+            onToggleFoldAtOpenIndex?(openIndex)
+            return
+        }
+        super.mouseDown(with: event)
     }
 
     override func insertTab(_ sender: Any?) {
@@ -1841,7 +2511,7 @@ final class JSONCodeTextView: NSTextView {
         let totalLength = nsString.length
         let origin = textContainerOrigin
 
-        // 1. Subtle active-line band when there is no multi-char selection
+        // 1. Subtle active-line band (drawn BEFORE search highlights so matches on the active line stay vivid)
         let sel = selectedRange()
         if sel.length == 0, totalLength > 0 {
             let clampedLoc = min(sel.location, totalLength)
@@ -1854,64 +2524,170 @@ final class JSONCodeTextView: NSTextView {
                 }
             } else {
                 let charIndex = min(clampedLoc, max(totalLength - 1, 0))
-                let lineRange = nsString.lineRange(for: NSRange(location: charIndex, length: 0))
-                let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-                let blockRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-                let band = NSRect(x: bounds.minX, y: origin.y + blockRect.minY, width: bounds.width, height: max(blockRect.height, Self.lineHeight))
-                JSONEditorPalette.activeLineBackground.setFill()
-                band.fill()
-            }
-        }
-
-        // 2. Crisp vertical indent guide lines inside { ... } and [ ... ]
-        guard totalLength > 0 else { return }
-        let spaceAdvance = (" " as NSString).size(withAttributes: [.font: Self.editorFont]).width
-        let unitWidth = spaceAdvance * CGFloat(max(indentUnitSpaces, 2))
-        guard unitWidth > 2 else { return }
-
-        let visibleInContainer = rect.offsetBy(dx: -origin.x, dy: -origin.y)
-        let glyphRange = layoutManager.glyphRange(forBoundingRect: visibleInContainer, in: textContainer)
-        let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-
-        JSONEditorPalette.indentGuide.setStroke()
-        let path = NSBezierPath()
-        path.lineWidth = 1.0
-
-        var lineStart = nsString.lineRange(for: NSRange(location: charRange.location, length: 0)).location
-        let endLimit = NSMaxRange(charRange)
-        let baseX = origin.x + textContainer.lineFragmentPadding
-
-        while lineStart < endLimit && lineStart < totalLength {
-            let lineRange = nsString.lineRange(for: NSRange(location: lineStart, length: 0))
-            var leadingSpaces = 0
-            var cursor = lineRange.location
-            let lineMax = NSMaxRange(lineRange)
-            while cursor < lineMax {
-                let ch = nsString.character(at: cursor)
-                if ch == 0x20 { leadingSpaces += 1; cursor += 1 }
-                else if ch == 0x09 { leadingSpaces += indentUnitSpaces; cursor += 1 }
-                else { break }
-            }
-            let guideCount = leadingSpaces / max(indentUnitSpaces, 2)
-            if guideCount > 0 {
-                let glyphIdx = layoutManager.glyphIndexForCharacter(at: lineRange.location)
-                let fragRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIdx, effectiveRange: nil, withoutAdditionalLayout: true)
-                for level in 0..<guideCount {
-                    let x = (baseX + 3.0 + CGFloat(level) * unitWidth).rounded(.down) + 0.5
-                    path.move(to: NSPoint(x: x, y: origin.y + fragRect.minY))
-                    path.line(to: NSPoint(x: x, y: origin.y + fragRect.maxY))
+                let glyphIdx = layoutManager.glyphIndexForCharacter(at: charIndex)
+                if glyphIdx < layoutManager.numberOfGlyphs {
+                    let fragRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIdx, effectiveRange: nil, withoutAdditionalLayout: true)
+                    if !fragRect.isEmpty {
+                        let band = NSRect(x: bounds.minX, y: origin.y + fragRect.minY, width: bounds.width, height: max(fragRect.height, Self.lineHeight))
+                        JSONEditorPalette.activeLineBackground.setFill()
+                        band.fill()
+                    }
                 }
             }
-            let nextStart = NSMaxRange(lineRange)
-            if nextStart <= lineStart { break }
-            lineStart = nextStart
         }
-        path.stroke()
+
+        guard totalLength > 0 else {
+            foldedPillHitTargets.removeAll(keepingCapacity: true)
+            return
+        }
+
+        let visibleInContainer = rect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: visibleInContainer, in: textContainer)
+        let visibleCharRange = layoutManager.characterRange(forGlyphRange: visibleGlyphRange, actualGlyphRange: nil)
+
+        // 2. Crisp vertical indent guide lines on visible line fragments
+        let spaceAdvance = (" " as NSString).size(withAttributes: [.font: Self.editorFont]).width
+        let unitWidth = spaceAdvance * CGFloat(max(indentUnitSpaces, 2))
+        if unitWidth > 2, visibleGlyphRange.length > 0 {
+            JSONEditorPalette.indentGuide.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 1.0
+            let baseX = origin.x + textContainer.lineFragmentPadding
+
+            layoutManager.enumerateLineFragments(forGlyphRange: visibleGlyphRange) { fragRect, _, _, glyphRange, _ in
+                let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+                guard charRange.location < totalLength else { return }
+                let lineStart = nsString.lineRange(for: NSRange(location: charRange.location, length: 0)).location
+                // Only draw indent guides on the first visual fragment of each logical line
+                guard charRange.location == lineStart else { return }
+                var leadingSpaces = 0
+                var cursor = lineStart
+                let limit = min(totalLength, NSMaxRange(charRange))
+                while cursor < limit {
+                    let ch = nsString.character(at: cursor)
+                    if ch == 0x20 { leadingSpaces += 1; cursor += 1 }
+                    else if ch == 0x09 { leadingSpaces += self.indentUnitSpaces; cursor += 1 }
+                    else { break }
+                }
+                let guideCount = leadingSpaces / max(self.indentUnitSpaces, 2)
+                if guideCount > 0 {
+                    for level in 0..<guideCount {
+                        let x = (baseX + 3.0 + CGFloat(level) * unitWidth).rounded(.down) + 0.5
+                        path.move(to: NSPoint(x: x, y: origin.y + fragRect.minY))
+                        path.line(to: NSPoint(x: x, y: origin.y + fragRect.maxY))
+                    }
+                }
+            }
+            path.stroke()
+        }
+
+        let foldedBlocks = effectiveFoldedBlocksProvider?() ?? []
+
+        // 3. Crisp rounded search match highlights drawn ABOVE active-line band and indent guides
+        if !searchMatches.isEmpty, visibleCharRange.length > 0 {
+            let visibleStart = visibleCharRange.location
+            let visibleEnd = NSMaxRange(visibleCharRange)
+            // Binary search first match that could overlap visibleCharRange
+            var low = 0
+            var high = searchMatches.count
+            while low < high {
+                let mid = (low + high) >> 1
+                if NSMaxRange(searchMatches[mid]) <= visibleStart {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            for idx in low..<searchMatches.count {
+                let matchRange = searchMatches[idx]
+                if matchRange.location >= visibleEnd { break }
+                guard NSMaxRange(matchRange) <= totalLength else { continue }
+                // Skip matches hidden inside a folded block (indicated on the fold pill instead).
+                if foldedBlocks.contains(where: { matchRange.location > $0.openIndex && NSMaxRange(matchRange) <= $0.closeIndex }) {
+                    continue
+                }
+                let matchGlyphs = layoutManager.glyphRange(forCharacterRange: matchRange, actualCharacterRange: nil)
+                guard matchGlyphs.length > 0 else { continue }
+                let isCurrent = (idx == activeMatchIndex)
+                layoutManager.enumerateEnclosingRects(
+                    forGlyphRange: matchGlyphs,
+                    withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                    in: textContainer
+                ) { enclosingRect, _ in
+                    guard enclosingRect.width > 0.5 && enclosingRect.height > 0.5 else { return }
+                    let drawRect = enclosingRect
+                        .offsetBy(dx: origin.x, dy: origin.y)
+                        .insetBy(dx: -1.5, dy: 1.5)
+                    let pill = NSBezierPath(roundedRect: drawRect, xRadius: 3.5, yRadius: 3.5)
+                    (isCurrent ? JSONEditorPalette.searchActiveBackground : JSONEditorPalette.searchMatchBackground).setFill()
+                    pill.fill()
+                    if isCurrent {
+                        JSONEditorPalette.searchActiveBorder.setStroke()
+                        pill.lineWidth = 1.0
+                        pill.stroke()
+                    }
+                }
+            }
+        }
+
+        // 4. Clickable folded placeholder pills ("⋯ N 字段" / "⋯ N 项")
+        foldedPillHitTargets.removeAll(keepingCapacity: true)
+        if !foldedBlocks.isEmpty {
+            let visibleStart = visibleCharRange.location
+            let visibleEnd = NSMaxRange(visibleCharRange)
+            let pillAttrs: [NSAttributedString.Key: Any] = [
+                .font: Self.foldPillFont,
+                .foregroundColor: JSONEditorPalette.foldPillText
+            ]
+            for block in foldedBlocks {
+                let charIdx = block.placeholderCharIndex
+                guard charIdx >= visibleStart && charIdx <= visibleEnd && charIdx < totalLength else { continue }
+                let glyphIdx = layoutManager.glyphIndexForCharacter(at: charIdx)
+                guard glyphIdx < layoutManager.numberOfGlyphs else { continue }
+                let glyphRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIdx, length: 1), in: textContainer)
+                guard !glyphRect.isEmpty else { continue }
+                let label = block.summaryText as NSString
+                let labelSize = label.size(withAttributes: pillAttrs)
+                let pillWidth = foldPillWidthProvider?(block) ?? max(34, labelSize.width + 14)
+                let pillHeight: CGFloat = 16
+                let drawRect = NSRect(
+                    x: origin.x + glyphRect.minX + 3,
+                    y: origin.y + glyphRect.minY + (glyphRect.height - pillHeight) / 2,
+                    width: max(24, pillWidth - 6),
+                    height: pillHeight
+                )
+                let containsSearchHit = searchMatches.contains {
+                    $0.location > block.openIndex && NSMaxRange($0) <= block.closeIndex
+                }
+                let pillPath = NSBezierPath(roundedRect: drawRect, xRadius: 4, yRadius: 4)
+                (containsSearchHit ? JSONEditorPalette.searchMatchBackground.withAlphaComponent(0.45) : JSONEditorPalette.foldPillBackground).setFill()
+                pillPath.fill()
+                (containsSearchHit ? JSONEditorPalette.searchActiveBorder : JSONEditorPalette.foldPillBorder).setStroke()
+                pillPath.lineWidth = containsSearchHit ? 1.0 : 0.8
+                pillPath.stroke()
+                label.draw(
+                    at: NSPoint(
+                        x: drawRect.minX + (drawRect.width - labelSize.width) / 2,
+                        y: drawRect.minY + (drawRect.height - labelSize.height) / 2
+                    ),
+                    withAttributes: pillAttrs
+                )
+                foldedPillHitTargets.append((drawRect, block.openIndex))
+            }
+        }
     }
 }
 
 final class JSONLineNumberRulerView: NSRulerView {
     weak var editorTextView: JSONCodeTextView?
+    var lineStartsProvider: (() -> [Int])?
+    var foldBlockByLineProvider: (() -> [Int: JSONFoldBlock])?
+    var isFoldedProvider: ((Int) -> Bool)?
+    var onToggleFoldAtOpenIndex: ((Int) -> Void)?
+
+    private var foldHitTargets: [(rect: NSRect, openIndex: Int)] = []
+    private var hoveredFoldOpenIndex: Int?
+    private var trackingArea: NSTrackingArea?
 
     override var isFlipped: Bool { true }
 
@@ -1919,14 +2695,73 @@ final class JSONLineNumberRulerView: NSRulerView {
         self.editorTextView = textView
         super.init(scrollView: scrollView, orientation: .verticalRuler)
         self.clientView = textView
-        self.ruleThickness = 48
+        self.ruleThickness = 60
     }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        discardCursorRects()
+        addCursorRect(bounds, cursor: .arrow)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updateHover(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHover(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredFoldOpenIndex != nil {
+            hoveredFoldOpenIndex = nil
+            needsDisplay = true
+        }
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        if let target = foldHitTargets.first(where: { $0.rect.contains(local) }) {
+            onToggleFoldAtOpenIndex?(target.openIndex)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    private func updateHover(at point: NSPoint) {
+        let next = foldHitTargets.first(where: { $0.rect.contains(point) })?.openIndex
+        if next != hoveredFoldOpenIndex {
+            hoveredFoldOpenIndex = next
+            needsDisplay = true
+        }
+        if next != nil {
+            NSCursor.pointingHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
     override func drawHashMarksAndLabels(in rect: NSRect) {
+        foldHitTargets.removeAll(keepingCapacity: true)
+
         JSONEditorPalette.gutterBackground.setFill()
         bounds.fill()
 
@@ -1946,67 +2781,59 @@ final class JSONLineNumberRulerView: NSRulerView {
         let activeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
 
         if totalLength == 0 {
-            drawLineNumber(
+            drawLineRow(
                 1,
                 y: relativePoint.y + insetY,
                 height: JSONCodeTextView.lineHeight,
                 active: true,
+                foldBlock: nil,
+                isFolded: false,
                 regularFont: regularFont,
                 activeFont: activeFont
             )
             return
         }
 
+        let lineStarts = lineStartsProvider?() ?? JSONFoldEngine.lineStarts(in: textView.string)
+        let foldByLine = foldBlockByLineProvider?() ?? [:]
+
         let selectedLoc = min(textView.selectedRange().location, totalLength)
-        let activeLineStart: Int
         let onTrailingEmptyLine = selectedLoc == totalLength && nsString.character(at: totalLength - 1) == 0x0A
-        if onTrailingEmptyLine {
-            activeLineStart = totalLength
-        } else {
-            activeLineStart = nsString.lineRange(for: NSRange(location: min(selectedLoc, totalLength - 1), length: 0)).location
-        }
+        let activeLineNumber: Int = onTrailingEmptyLine
+            ? lineStarts.count
+            : JSONFoldEngine.lineNumber(forLocation: min(selectedLoc, totalLength - 1), lineStarts: lineStarts)
 
         let visibleRect = textView.visibleRect.offsetBy(
             dx: -textView.textContainerOrigin.x,
             dy: -textView.textContainerOrigin.y
         )
         let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: visibleRect, in: textContainer)
-        let visibleCharRange = layoutManager.characterRange(forGlyphRange: visibleGlyphRange, actualGlyphRange: nil)
 
-        // Count logical lines up to visibleCharRange.location
-        var lineNumber = 1
-        var scanIndex = 0
-        let firstVisibleLineStart = nsString.lineRange(for: NSRange(location: visibleCharRange.location, length: 0)).location
-        while scanIndex < firstVisibleLineStart {
-            let r = nsString.lineRange(for: NSRange(location: scanIndex, length: 0))
-            lineNumber += 1
-            let next = NSMaxRange(r)
-            if next <= scanIndex { break }
-            scanIndex = next
-        }
+        var lastDrawnLine = -1
+        var maxDisplayedLine = max(1, lineStarts.count)
 
-        var lineStart = firstVisibleLineStart
-        let visibleEnd = NSMaxRange(visibleCharRange)
-        while lineStart < totalLength && lineStart <= visibleEnd {
-            let lineRange = nsString.lineRange(for: NSRange(location: lineStart, length: 0))
-            if lineStart < totalLength {
-                let glyphIndex = layoutManager.glyphIndexForCharacter(at: lineRange.location)
-                let fragRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil, withoutAdditionalLayout: true)
+        if visibleGlyphRange.length > 0 {
+            layoutManager.enumerateLineFragments(forGlyphRange: visibleGlyphRange) { fragRect, _, _, glyphRange, _ in
+                let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+                guard charRange.location < totalLength else { return }
+                let lineNum = JSONFoldEngine.lineNumber(forLocation: charRange.location, lineStarts: lineStarts)
+                guard lineNum != lastDrawnLine else { return }
+                lastDrawnLine = lineNum
+                maxDisplayedLine = max(maxDisplayedLine, lineNum)
                 let y = relativePoint.y + insetY + fragRect.minY
-                let isActive = !onTrailingEmptyLine && lineRange.location == activeLineStart
-                drawLineNumber(
-                    lineNumber,
+                let block = foldByLine[lineNum]
+                let folded = block.map { self.isFoldedProvider?($0.openIndex) ?? false } ?? false
+                self.drawLineRow(
+                    lineNum,
                     y: y,
                     height: fragRect.height,
-                    active: isActive,
+                    active: !onTrailingEmptyLine && lineNum == activeLineNumber,
+                    foldBlock: block,
+                    isFolded: folded,
                     regularFont: regularFont,
                     activeFont: activeFont
                 )
             }
-            lineNumber += 1
-            let next = NSMaxRange(lineRange)
-            if next <= lineStart { break }
-            lineStart = next
         }
 
         if nsString.character(at: totalLength - 1) == 0x0A {
@@ -2014,11 +2841,15 @@ final class JSONLineNumberRulerView: NSRulerView {
             if !extra.isEmpty {
                 let y = relativePoint.y + insetY + extra.minY
                 if y <= bounds.maxY && y + extra.height >= bounds.minY {
-                    drawLineNumber(
-                        lineNumber,
+                    let trailingLine = lineStarts.count
+                    maxDisplayedLine = max(maxDisplayedLine, trailingLine)
+                    drawLineRow(
+                        trailingLine,
                         y: y,
                         height: extra.height,
                         active: onTrailingEmptyLine,
+                        foldBlock: nil,
+                        isFolded: false,
                         regularFont: regularFont,
                         activeFont: activeFont
                     )
@@ -2026,18 +2857,21 @@ final class JSONLineNumberRulerView: NSRulerView {
             }
         }
 
-        let neededThickness: CGFloat = lineNumber >= 10000 ? 60 : lineNumber >= 1000 ? 54 : 48
+        let neededThickness: CGFloat = maxDisplayedLine >= 10000 ? 72 : maxDisplayedLine >= 1000 ? 66 : 60
         if abs(ruleThickness - neededThickness) > 0.5 {
             ruleThickness = neededThickness
         }
     }
 
-    private func drawLineNumber(_ number: Int,
-                                y: CGFloat,
-                                height: CGFloat,
-                                active: Bool,
-                                regularFont: NSFont,
-                                activeFont: NSFont) {
+    private func drawLineRow(_ number: Int,
+                             y: CGFloat,
+                             height: CGFloat,
+                             active: Bool,
+                             foldBlock: JSONFoldBlock?,
+                             isFolded: Bool,
+                             regularFont: NSFont,
+                             activeFont: NSFont) {
+        let foldColumnWidth: CGFloat = 18
         if active {
             let cellRect = NSRect(x: 2.5, y: y + 0.5, width: bounds.width - 6, height: max(height - 1, 18))
             let cellPath = NSBezierPath(roundedRect: cellRect, xRadius: 3, yRadius: 3)
@@ -2054,9 +2888,47 @@ final class JSONLineNumberRulerView: NSRulerView {
             .foregroundColor: active ? JSONEditorPalette.gutterActiveNumber : JSONEditorPalette.gutterNumber
         ]
         let size = label.size(withAttributes: attrs)
-        let drawX = max(6, bounds.width - 13 - size.width)
+        let drawX = max(5, bounds.width - foldColumnWidth - 5 - size.width)
         let drawY = y + (height - size.height) / 2
         label.draw(at: NSPoint(x: drawX, y: drawY), withAttributes: attrs)
+
+        if let block = foldBlock {
+            let hitRect = NSRect(
+                x: bounds.width - foldColumnWidth - 2,
+                y: y,
+                width: foldColumnWidth,
+                height: max(height, JSONCodeTextView.lineHeight)
+            )
+            foldHitTargets.append((hitRect, block.openIndex))
+
+            let isHovered = hoveredFoldOpenIndex == block.openIndex
+            if isHovered || isFolded {
+                let badge = hitRect.insetBy(dx: 2, dy: max(2, (hitRect.height - 15) / 2))
+                let bg = NSBezierPath(roundedRect: badge, xRadius: 3.5, yRadius: 3.5)
+                JSONEditorPalette.foldHoverFill.setFill()
+                bg.fill()
+            }
+
+            let cx = hitRect.midX
+            let cy = hitRect.midY
+            let chevron = NSBezierPath()
+            chevron.lineWidth = 1.4
+            chevron.lineCapStyle = .round
+            chevron.lineJoinStyle = .round
+            if isFolded {
+                // Right-pointing chevron ›
+                chevron.move(to: NSPoint(x: cx - 2.0, y: cy - 3.5))
+                chevron.line(to: NSPoint(x: cx + 2.2, y: cy))
+                chevron.line(to: NSPoint(x: cx - 2.0, y: cy + 3.5))
+            } else {
+                // Down-pointing chevron ⌄
+                chevron.move(to: NSPoint(x: cx - 3.5, y: cy - 1.8))
+                chevron.line(to: NSPoint(x: cx, y: cy + 2.2))
+                chevron.line(to: NSPoint(x: cx + 3.5, y: cy - 1.8))
+            }
+            (isFolded || isHovered ? JSONEditorPalette.foldChevronActive : JSONEditorPalette.foldChevron).setStroke()
+            chevron.stroke()
+        }
     }
 }
 
@@ -2067,6 +2939,9 @@ struct JSONCodeEditor: NSViewRepresentable {
     let activeMatchIndex: Int?
     let scrollSerial: Int
     let focusEditorSerial: Int
+    let foldAllSerial: Int
+    let foldAllShouldCollapse: Bool
+    let onFoldStateChange: (Bool) -> Void
     let onSelectionChange: (_ cursorLocation: Int, _ selectedSnippet: String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -2075,8 +2950,6 @@ struct JSONCodeEditor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
-        // The ruler is a direct subview of the scroll view, outside the clipping
-        // clip view, so the scroll view itself has to clip.
         scrollView.clipsToBounds = true
         scrollView.appearance = appearanceMode.nsAppearance
         scrollView.hasVerticalScroller = true
@@ -2089,6 +2962,7 @@ struct JSONCodeEditor: NSViewRepresentable {
         let contentSize = scrollView.contentSize
         let textStorage = NSTextStorage()
         let layoutManager = NSLayoutManager()
+        layoutManager.delegate = context.coordinator
         textStorage.addLayoutManager(layoutManager)
 
         let textContainer = NSTextContainer(containerSize: NSSize(width: contentSize.width, height: .greatestFiniteMagnitude))
@@ -2149,6 +3023,12 @@ struct JSONCodeEditor: NSViewRepresentable {
             scrollView.appearance = appearanceMode.nsAppearance
         }
         let textChanged = context.coordinator.setTextIfNeeded(text)
+
+        if context.coordinator.lastFoldAllSerial != foldAllSerial {
+            context.coordinator.lastFoldAllSerial = foldAllSerial
+            context.coordinator.setAllFolded(foldAllShouldCollapse)
+        }
+
         let matchesChanged = context.coordinator.lastMatches != searchMatches ||
             context.coordinator.lastActiveIndex != activeMatchIndex ||
             context.coordinator.lastAppearance != appearanceMode
@@ -2172,7 +3052,7 @@ struct JSONCodeEditor: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSLayoutManagerDelegate {
         var parent: JSONCodeEditor
         weak var textView: JSONCodeTextView?
         weak var rulerView: JSONLineNumberRulerView?
@@ -2182,18 +3062,34 @@ struct JSONCodeEditor: NSViewRepresentable {
         var lastAppearance: AppAppearanceMode = .system
         var lastScrollSerial: Int = 0
         var lastFocusEditorSerial: Int = 0
+        var lastFoldAllSerial: Int = 0
         private var highlightTask: Task<Void, Never>?
+
+        private var lineStarts: [Int] = [0]
+        private var allFoldBlocks: [JSONFoldBlock] = []
+        private var foldBlockByOpenLine: [Int: JSONFoldBlock] = [:]
+        private var foldedOpenIndices: Set<Int> = []
+        private var effectiveFoldedBlocks: [JSONFoldBlock] = []
 
         init(parent: JSONCodeEditor) {
             self.parent = parent
             self.lastAppearance = parent.appearanceMode
             self.lastScrollSerial = parent.scrollSerial
             self.lastFocusEditorSerial = parent.focusEditorSerial
+            self.lastFoldAllSerial = parent.foldAllSerial
         }
 
         func attach(textView: JSONCodeTextView, rulerView: JSONLineNumberRulerView, clipView: NSClipView) {
             self.textView = textView
             self.rulerView = rulerView
+            textView.effectiveFoldedBlocksProvider = { [weak self] in self?.effectiveFoldedBlocks ?? [] }
+            textView.foldPillWidthProvider = { [weak self] block in self?.pillWidth(for: block) ?? 48 }
+            textView.onToggleFoldAtOpenIndex = { [weak self] openIndex in self?.toggleFold(atOpenIndex: openIndex) }
+            rulerView.lineStartsProvider = { [weak self] in self?.lineStarts ?? [0] }
+            rulerView.foldBlockByLineProvider = { [weak self] in self?.foldBlockByOpenLine ?? [:] }
+            rulerView.isFoldedProvider = { [weak self] openIndex in self?.foldedOpenIndices.contains(openIndex) ?? false }
+            rulerView.onToggleFoldAtOpenIndex = { [weak self] openIndex in self?.toggleFold(atOpenIndex: openIndex) }
+
             NotificationCenter.default.addObserver(
                 self,
                 selector: #selector(clipBoundsDidChange(_:)),
@@ -2207,11 +3103,241 @@ struct JSONCodeEditor: NSViewRepresentable {
             textView?.needsDisplay = true
         }
 
+        private func rebuildStructure(for text: String, resetFolds: Bool) {
+            lineStarts = JSONFoldEngine.lineStarts(in: text)
+            allFoldBlocks = JSONFoldEngine.foldableBlocks(in: text)
+            var byLine: [Int: JSONFoldBlock] = [:]
+            for block in allFoldBlocks where byLine[block.openLine] == nil {
+                byLine[block.openLine] = block
+            }
+            foldBlockByOpenLine = byLine
+            if resetFolds {
+                foldedOpenIndices.removeAll()
+            } else if !foldedOpenIndices.isEmpty {
+                let valid = Set(allFoldBlocks.map(\.openIndex))
+                foldedOpenIndices.formIntersection(valid)
+            }
+            effectiveFoldedBlocks = JSONFoldEngine.effectiveFoldedBlocks(
+                allBlocks: allFoldBlocks,
+                foldedOpenIndices: foldedOpenIndices
+            )
+            notifyFoldState()
+        }
+
+        private func notifyFoldState() {
+            let hasFolded = !effectiveFoldedBlocks.isEmpty
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.onFoldStateChange(hasFolded)
+            }
+        }
+
+        private func pillWidth(for block: JSONFoldBlock) -> CGFloat {
+            let attrs: [NSAttributedString.Key: Any] = [.font: JSONCodeTextView.foldPillFont]
+            let size = (block.summaryText as NSString).size(withAttributes: attrs)
+            return ceil(size.width) + 18
+        }
+
+        private func effectiveFoldBlock(containing charIndex: Int) -> JSONFoldBlock? {
+            let blocks = effectiveFoldedBlocks
+            guard !blocks.isEmpty else { return nil }
+            var low = 0
+            var high = blocks.count - 1
+            while low <= high {
+                let mid = (low + high) >> 1
+                let b = blocks[mid]
+                if charIndex <= b.openIndex {
+                    high = mid - 1
+                } else if charIndex >= b.closeIndex {
+                    low = mid + 1
+                } else {
+                    return b
+                }
+            }
+            return nil
+        }
+
+        private func invalidateFoldLayout(for range: NSRange? = nil) {
+            guard let textView, let layoutManager = textView.layoutManager else { return }
+            let fullLen = (textView.string as NSString).length
+            guard fullLen > 0 else {
+                rulerView?.needsDisplay = true
+                textView.needsDisplay = true
+                return
+            }
+            let target = range.map {
+                NSRange(
+                    location: max(0, min($0.location, fullLen)),
+                    length: max(0, min($0.length, fullLen - max(0, min($0.location, fullLen))))
+                )
+            } ?? NSRange(location: 0, length: fullLen)
+            guard target.length > 0 else { return }
+            layoutManager.invalidateGlyphs(forCharacterRange: target, changeInLength: 0, actualCharacterRange: nil)
+            layoutManager.invalidateLayout(forCharacterRange: target, actualCharacterRange: nil)
+            if let container = textView.textContainer {
+                layoutManager.ensureLayout(for: container)
+            }
+            rulerView?.needsDisplay = true
+            textView.needsDisplay = true
+        }
+
+        func toggleFold(atOpenIndex openIndex: Int) {
+            guard let block = allFoldBlocks.first(where: { $0.openIndex == openIndex }) else { return }
+            if foldedOpenIndices.contains(openIndex) {
+                foldedOpenIndices.remove(openIndex)
+            } else {
+                foldedOpenIndices.insert(openIndex)
+                // If the caret sits inside the newly folded range, move it to the opening brace cleanly.
+                if let textView {
+                    let sel = textView.selectedRange()
+                    if sel.location > block.openIndex && sel.location < block.closeIndex {
+                        isUpdatingProgrammatically = true
+                        textView.setSelectedRange(NSRange(location: block.openIndex, length: 0))
+                        isUpdatingProgrammatically = false
+                    }
+                }
+            }
+            effectiveFoldedBlocks = JSONFoldEngine.effectiveFoldedBlocks(
+                allBlocks: allFoldBlocks,
+                foldedOpenIndices: foldedOpenIndices
+            )
+            notifyFoldState()
+            invalidateFoldLayout(for: NSRange(location: block.openIndex, length: block.closeIndex - block.openIndex + 1))
+        }
+
+        func setAllFolded(_ collapse: Bool) {
+            guard !allFoldBlocks.isEmpty else { return }
+            if collapse {
+                // Keep the outermost root container expanded when it has nested
+                // collapsible children so top-level keys/items remain visible.
+                if let root = allFoldBlocks.first,
+                   allFoldBlocks.count > 1,
+                   allFoldBlocks.dropFirst().contains(where: { $0.openIndex > root.openIndex && $0.closeIndex < root.closeIndex }) {
+                    foldedOpenIndices = Set(allFoldBlocks.dropFirst().map(\.openIndex))
+                } else {
+                    foldedOpenIndices = Set(allFoldBlocks.map(\.openIndex))
+                }
+            } else {
+                foldedOpenIndices.removeAll()
+            }
+            effectiveFoldedBlocks = JSONFoldEngine.effectiveFoldedBlocks(
+                allBlocks: allFoldBlocks,
+                foldedOpenIndices: foldedOpenIndices
+            )
+            notifyFoldState()
+            invalidateFoldLayout()
+        }
+
+        @discardableResult
+        func unfoldBlocks(intersecting range: NSRange) -> Bool {
+            guard !foldedOpenIndices.isEmpty else { return false }
+            let start = range.location
+            let end = max(range.location, NSMaxRange(range))
+            var removedAny = false
+            for block in allFoldBlocks where foldedOpenIndices.contains(block.openIndex) {
+                if start < block.closeIndex && end > block.openIndex {
+                    foldedOpenIndices.remove(block.openIndex)
+                    removedAny = true
+                }
+            }
+            guard removedAny else { return false }
+            effectiveFoldedBlocks = JSONFoldEngine.effectiveFoldedBlocks(
+                allBlocks: allFoldBlocks,
+                foldedOpenIndices: foldedOpenIndices
+            )
+            notifyFoldState()
+            invalidateFoldLayout()
+            return true
+        }
+
+        // MARK: NSLayoutManagerDelegate (Zero-Mutation Folding)
+
+        nonisolated func layoutManager(
+            _ layoutManager: NSLayoutManager,
+            shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+            properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+            characterIndexes charIndexes: UnsafePointer<Int>,
+            font aFont: NSFont,
+            forGlyphRange glyphRange: NSRange
+        ) -> Int {
+            MainActor.assumeIsolated {
+                let count = glyphRange.length
+                guard count > 0, !effectiveFoldedBlocks.isEmpty else { return 0 }
+                let firstChar = charIndexes[0]
+                let lastChar = charIndexes[count - 1]
+                guard let firstFold = effectiveFoldedBlocks.first,
+                      let lastFold = effectiveFoldedBlocks.last,
+                      lastChar > firstFold.openIndex && firstChar < lastFold.closeIndex else {
+                    return 0
+                }
+
+                var newGlyphs = Array(UnsafeBufferPointer(start: glyphs, count: count))
+                var newProps = Array(UnsafeBufferPointer(start: props, count: count))
+                let spaceGlyph = CGGlyph(aFont.glyph(withName: "space"))
+                var modified = false
+
+                for i in 0..<count {
+                    let idx = charIndexes[i]
+                    guard let block = effectiveFoldBlock(containing: idx) else { continue }
+                    if idx == block.placeholderCharIndex {
+                        newGlyphs[i] = spaceGlyph
+                        newProps[i] = .controlCharacter
+                        modified = true
+                    } else {
+                        newProps[i] = .null
+                        modified = true
+                    }
+                }
+                guard modified else { return 0 }
+                newGlyphs.withUnsafeBufferPointer { gPtr in
+                    newProps.withUnsafeBufferPointer { pPtr in
+                        layoutManager.setGlyphs(
+                            gPtr.baseAddress!,
+                            properties: pPtr.baseAddress!,
+                            characterIndexes: charIndexes,
+                            font: aFont,
+                            forGlyphRange: glyphRange
+                        )
+                    }
+                }
+                return count
+            }
+        }
+
+        nonisolated func layoutManager(
+            _ layoutManager: NSLayoutManager,
+            shouldUse action: NSLayoutManager.ControlCharacterAction,
+            forControlCharacterAt charIndex: Int
+        ) -> NSLayoutManager.ControlCharacterAction {
+            MainActor.assumeIsolated {
+                guard let block = effectiveFoldBlock(containing: charIndex) else { return action }
+                return charIndex == block.placeholderCharIndex ? .whitespace : .zeroAdvancement
+            }
+        }
+
+        nonisolated func layoutManager(
+            _ layoutManager: NSLayoutManager,
+            boundingBoxForControlGlyphAt glyphIndex: Int,
+            for textContainer: NSTextContainer,
+            proposedLineFragment proposedRect: NSRect,
+            glyphPosition: NSPoint,
+            characterIndex charIndex: Int
+        ) -> NSRect {
+            MainActor.assumeIsolated {
+                guard let block = effectiveFoldBlock(containing: charIndex),
+                      charIndex == block.placeholderCharIndex else {
+                    return .zero
+                }
+                return NSRect(x: 0, y: 0, width: pillWidth(for: block), height: JSONCodeTextView.lineHeight)
+            }
+        }
+
         @discardableResult
         func setTextIfNeeded(_ newText: String) -> Bool {
             guard let textView, textView.string != newText else { return false }
             isUpdatingProgrammatically = true
             let previousSelected = textView.selectedRange()
+            foldedOpenIndices.removeAll()
+            effectiveFoldedBlocks.removeAll()
             textView.string = newText
             if let storage = textView.textStorage, storage.length > 0 {
                 storage.addAttributes([
@@ -2220,12 +3346,20 @@ struct JSONCodeEditor: NSViewRepresentable {
                     .paragraphStyle: JSONCodeTextView.editorParagraphStyle
                 ], range: NSRange(location: 0, length: storage.length))
             }
+            rebuildStructure(for: newText, resetFolds: true)
             let clampedLocation = min(previousSelected.location, (newText as NSString).length)
             textView.setSelectedRange(NSRange(location: clampedLocation, length: 0))
             textView.indentUnitSpaces = JSONSyntaxLexer.detectIndentUnit(in: newText)
             isUpdatingProgrammatically = false
             rulerView?.needsDisplay = true
             textView.needsDisplay = true
+            return true
+        }
+
+        func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            if !foldedOpenIndices.isEmpty {
+                unfoldBlocks(intersecting: affectedCharRange)
+            }
             return true
         }
 
@@ -2239,6 +3373,8 @@ struct JSONCodeEditor: NSViewRepresentable {
                 ], range: NSRange(location: 0, length: storage.length))
             }
             textView.indentUnitSpaces = JSONSyntaxLexer.detectIndentUnit(in: updated)
+            // Rebuild fold structure safely; clear folds if offsets shifted so glyphs never misalign.
+            rebuildStructure(for: updated, resetFolds: true)
             parent.text = updated
             rulerView?.needsDisplay = true
             textView.needsDisplay = true
@@ -2278,6 +3414,8 @@ struct JSONCodeEditor: NSViewRepresentable {
             lastActiveIndex = activeIndex
             guard let textView,
                   let layoutManager = textView.layoutManager else { return }
+            textView.searchMatches = matches
+            textView.activeMatchIndex = activeIndex
             let nsString = textView.string as NSString
             let fullLength = nsString.length
             let fullRange = NSRange(location: 0, length: fullLength)
@@ -2302,19 +3440,15 @@ struct JSONCodeEditor: NSViewRepresentable {
                 }
             }
 
-            // Search match highlights
-            for (idx, matchRange) in matches.enumerated() where NSMaxRange(matchRange) <= fullLength {
-                let isCurrent = (idx == activeIndex)
-                layoutManager.addTemporaryAttribute(
-                    .backgroundColor,
-                    value: isCurrent ? JSONEditorPalette.searchActiveBackground : JSONEditorPalette.searchMatchBackground,
-                    forCharacterRange: matchRange
-                )
-                if isCurrent {
+            // Crisp dark foreground on the active search match (backgrounds are
+            // drawn directly in JSONCodeTextView.drawBackground above the active line band).
+            if let activeIndex, activeIndex >= 0, activeIndex < matches.count {
+                let activeRange = matches[activeIndex]
+                if NSMaxRange(activeRange) <= fullLength {
                     layoutManager.addTemporaryAttribute(
                         .foregroundColor,
                         value: JSONEditorPalette.searchActiveForeground,
-                        forCharacterRange: matchRange
+                        forCharacterRange: activeRange
                     )
                 }
             }
@@ -2333,23 +3467,43 @@ struct JSONCodeEditor: NSViewRepresentable {
             let range = matches[activeIndex]
             let fullLength = (textView.string as NSString).length
             guard NSMaxRange(range) <= fullLength else { return }
+
+            // Automatically unfold any collapsed block enclosing this match.
+            unfoldBlocks(intersecting: range)
+
+            // Ensure layout covers the target match even far down in a large JSON file.
+            layoutManager.ensureLayout(forCharacterRange: range)
+
             isUpdatingProgrammatically = true
             textView.setSelectedRange(NSRange(location: range.location, length: 0))
             isUpdatingProgrammatically = false
             rulerView?.needsDisplay = true
             textView.needsDisplay = true
+
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let glyphRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
             let origin = textView.textContainerOrigin
-            let targetRect = glyphRect
-                .offsetBy(dx: origin.x, dy: origin.y)
-                .insetBy(dx: 0, dy: -28)
-                .intersection(textView.bounds)
-            if !targetRect.isNull && !targetRect.isEmpty {
-                textView.scrollToVisible(targetRect)
+            let matchInView = glyphRect.offsetBy(dx: origin.x, dy: origin.y)
+
+            if let clipView = textView.enclosingScrollView?.contentView {
+                let visibleHeight = clipView.bounds.height
+                // Place the active match comfortably in the upper-middle third,
+                // staying clear of the top-right floating search bar.
+                let desiredTop = max(0, matchInView.midY - max(72, visibleHeight * 0.36))
+                let maxTop = max(0, textView.bounds.height - visibleHeight)
+                let clampedTop = min(desiredTop, maxTop)
+                clipView.scroll(to: NSPoint(x: 0, y: clampedTop))
+                textView.enclosingScrollView?.reflectScrolledClipView(clipView)
             } else {
-                textView.scrollRangeToVisible(range)
+                let targetRect = matchInView.insetBy(dx: 0, dy: -56).intersection(textView.bounds)
+                if !targetRect.isNull && !targetRect.isEmpty {
+                    textView.scrollToVisible(targetRect)
+                } else {
+                    textView.scrollRangeToVisible(range)
+                }
             }
+            rulerView?.needsDisplay = true
+            textView.needsDisplay = true
         }
     }
 }
@@ -2378,7 +3532,14 @@ struct ToolboxChipStyle: ButtonStyle {
             )
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
-            .onHover { hovered = $0 }
+            .onHover { isHovered in
+                hovered = isHovered
+                if isHovered && isEnabled {
+                    NSCursor.pointingHand.set()
+                } else {
+                    NSCursor.arrow.set()
+                }
+            }
     }
 }
 
@@ -2416,6 +3577,13 @@ struct ToolboxSecondaryAccentStyle: ButtonStyle {
                 .stroke(Palette.accent.opacity(0.45), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
-            .onHover { hovered = $0 }
+            .onHover { isHovered in
+                hovered = isHovered
+                if isHovered && isEnabled {
+                    NSCursor.pointingHand.set()
+                } else {
+                    NSCursor.arrow.set()
+                }
+            }
     }
 }

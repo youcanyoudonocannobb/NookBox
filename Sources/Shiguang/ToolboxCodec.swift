@@ -251,6 +251,384 @@ enum JSONTool {
         }
         return output
     }
+
+    // MARK: - One-Click Desensitization
+
+    struct DesensitizeResult: Equatable {
+        let output: String
+        let maskedCount: Int
+    }
+
+    /// Masks sensitive values (passwords/tokens, phones, ID cards, bank cards,
+    /// emails, IPv4 addresses, personal names, addresses, medical/user IDs) in
+    /// place while preserving original key order, formatting, and comments.
+    static func desensitize(_ text: String) -> DesensitizeResult {
+        guard !text.isEmpty else { return DesensitizeResult(output: text, maskedCount: 0) }
+        let scalars = Array(text.unicodeScalars)
+        let n = scalars.count
+        var out = ""
+        out.reserveCapacity(text.count)
+        var maskedCount = 0
+
+        enum Container { case object, array }
+        var stack: [Container] = []
+        var expectingKey: [Bool] = []
+        var currentKey: String? = nil
+
+        func isSpace(_ s: UnicodeScalar) -> Bool {
+            s == " " || s == "\t" || s == "\n" || s == "\r"
+        }
+
+        func peekNonSpace(from idx: Int) -> UnicodeScalar? {
+            var j = idx
+            while j < n {
+                let s = scalars[j]
+                if isSpace(s) { j += 1; continue }
+                if s == "/", j + 1 < n, scalars[j + 1] == "/" {
+                    j += 2
+                    while j < n && scalars[j] != "\n" { j += 1 }
+                    continue
+                }
+                if s == "/", j + 1 < n, scalars[j + 1] == "*" {
+                    j += 2
+                    while j + 1 < n && !(scalars[j] == "*" && scalars[j + 1] == "/") { j += 1 }
+                    j = min(n, j + 2)
+                    continue
+                }
+                return s
+            }
+            return nil
+        }
+
+        func decodeJSONString(_ raw: String) -> String {
+            if let data = raw.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? String {
+                return parsed
+            }
+            let inner = raw.count >= 2 ? String(raw.dropFirst().dropLast()) : raw
+            return inner
+        }
+
+        var i = 0
+        while i < n {
+            let s = scalars[i]
+            // Comments
+            if s == "/", i + 1 < n, scalars[i + 1] == "/" {
+                let start = i
+                i += 2
+                while i < n && scalars[i] != "\n" { i += 1 }
+                out.unicodeScalars.append(contentsOf: scalars[start..<i])
+                continue
+            }
+            if s == "/", i + 1 < n, scalars[i + 1] == "*" {
+                let start = i
+                i += 2
+                while i + 1 < n && !(scalars[i] == "*" && scalars[i + 1] == "/") { i += 1 }
+                i = min(n, i + 2)
+                out.unicodeScalars.append(contentsOf: scalars[start..<i])
+                continue
+            }
+            // String literal (key or value)
+            if s == "\"" {
+                let start = i
+                i += 1
+                var escaped = false
+                while i < n {
+                    let c = scalars[i]
+                    i += 1
+                    if escaped { escaped = false }
+                    else if c == "\\" { escaped = true }
+                    else if c == "\"" { break }
+                }
+                let rawLiteral = String(String.UnicodeScalarView(scalars[start..<i]))
+                let nextNonSpace = peekNonSpace(from: i)
+                let isObjectKey = stack.last == .object && nextNonSpace == ":"
+                if isObjectKey {
+                    currentKey = decodeJSONString(rawLiteral)
+                    if !expectingKey.isEmpty { expectingKey[expectingKey.count - 1] = false }
+                    out += rawLiteral
+                } else {
+                    let decoded = decodeJSONString(rawLiteral)
+                    if let masked = maskStringValue(decoded, key: currentKey), masked != decoded {
+                        out += quote(masked)
+                        maskedCount += 1
+                    } else {
+                        out += rawLiteral
+                    }
+                    if stack.last == .object { currentKey = nil }
+                }
+                continue
+            }
+            // Numeric value
+            if (s >= "0" && s <= "9") || (s == "-" && i + 1 < n && scalars[i + 1] >= "0" && scalars[i + 1] <= "9") {
+                let start = i
+                i += 1
+                while i < n {
+                    let c = scalars[i]
+                    if (c >= "0" && c <= "9") || c == "." || c == "e" || c == "E" || c == "+" || c == "-" {
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                let rawNum = String(String.UnicodeScalarView(scalars[start..<i]))
+                if let masked = maskNumericValue(rawNum, key: currentKey) {
+                    out += quote(masked)
+                    maskedCount += 1
+                } else {
+                    out += rawNum
+                }
+                if stack.last == .object { currentKey = nil }
+                continue
+            }
+            // Structural tokens
+            switch s {
+            case "{":
+                stack.append(.object)
+                expectingKey.append(true)
+                currentKey = nil
+            case "}":
+                if !stack.isEmpty { stack.removeLast() }
+                if !expectingKey.isEmpty { expectingKey.removeLast() }
+                currentKey = nil
+            case "[":
+                stack.append(.array)
+                expectingKey.append(false)
+            case "]":
+                if !stack.isEmpty { stack.removeLast() }
+                if !expectingKey.isEmpty { expectingKey.removeLast() }
+                if stack.last == .object { currentKey = nil }
+            case ",":
+                if stack.last == .object {
+                    currentKey = nil
+                    if !expectingKey.isEmpty { expectingKey[expectingKey.count - 1] = true }
+                }
+            default:
+                break
+            }
+            out.unicodeScalars.append(s)
+            i += 1
+        }
+        return DesensitizeResult(output: out, maskedCount: maskedCount)
+    }
+
+    private static let secretKeyTokens: [String] = [
+        "password", "passwd", "pwd", "secret", "token", "apikey", "api_key",
+        "accesskey", "access_key", "secretkey", "secret_key", "privatekey", "private_key",
+        "authorization", "cookie", "sessionid", "session_id", "passcode", "pincode",
+        "密码", "密钥", "秘钥", "口令", "令牌"
+    ]
+    private static let phoneKeyTokens: [String] = [
+        "phone", "mobile", "tel", "telephone", "cellphone", "phone_no", "phoneno",
+        "mobileno", "mobile_no", "手机", "电话", "联系方式", "联系电话"
+    ]
+    private static let idCardKeyTokens: [String] = [
+        "idcard", "id_card", "idnumber", "id_number", "idno", "id_no", "identity",
+        "sfz", "certno", "cert_no", "passport", "ssn", "身份证", "证件号"
+    ]
+    private static let bankKeyTokens: [String] = [
+        "bankcard", "bank_card", "cardno", "card_no", "bankno", "bank_no",
+        "bankaccount", "bank_account", "accountno", "account_no", "iban",
+        "银行卡", "卡号", "银行账号"
+    ]
+    private static let emailKeyTokens: [String] = [
+        "email", "mail", "邮箱", "电子邮箱"
+    ]
+    private static let addressKeyTokens: [String] = [
+        "address", "homeaddress", "home_address", "detailaddress", "detail_address",
+        "street", "residence", "addr", "住址", "地址", "家庭住址", "联系地址", "详细地址"
+    ]
+    private static let nameKeyTokens: [String] = [
+        "username", "user_name", "realname", "real_name", "fullname", "full_name",
+        "nickname", "nick_name", "patientname", "patient_name", "doctorname", "doctor_name",
+        "contactname", "contact_name", "personname", "person_name", "truename", "true_name",
+        "assignee", "creator", "operator", "姓名", "患者姓名", "真实姓名", "联系人", "用户名"
+    ]
+    private static let nonPersonNameSuffixes: [String] = [
+        "filename", "file_name", "tablename", "table_name", "appname", "app_name",
+        "hostname", "host_name", "domainname", "domain_name", "classname", "class_name",
+        "methodname", "method_name", "pathname", "path_name", "rolename", "role_name",
+        "typename", "type_name", "tagname", "tag_name", "modulename", "module_name",
+        "projectname", "project_name", "bankname", "bank_name", "deptname", "dept_name",
+        "hospitalname", "hospital_name", "orgname", "org_name", "fieldname", "field_name",
+        "itemname", "item_name", "productname", "product_name", "cityname", "city_name"
+    ]
+    private static let sensitiveIDKeyTokens: [String] = [
+        "patientid", "patient_id", "inpatid", "inpat_id", "inpatientno", "inpatient_no",
+        "outpatientno", "outpatient_no", "medicalno", "medical_no", "openid", "unionid",
+        "住院号", "门诊号", "病历号", "就诊卡号"
+    ]
+
+    private static let mobileRegex = try! NSRegularExpression(pattern: #"(?<!\d)(1[3-9]\d)(\d{4})(\d{4})(?!\d)"#)
+    private static let idCard18Regex = try! NSRegularExpression(pattern: #"(?<!\d)([1-9]\d{3})\d{10}(\d{3}[\dXx])(?!\d)"#)
+    private static let emailRegex = try! NSRegularExpression(pattern: #"\b([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b"#)
+    private static let ipv4Regex = try! NSRegularExpression(pattern: #"(?<!\d)((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\d)"#)
+
+    private static func normalizedKey(_ key: String?) -> String {
+        (key ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func keyMatches(_ normalized: String, tokens: [String]) -> Bool {
+        guard !normalized.isEmpty else { return false }
+        let compact = normalized.replacingOccurrences(of: "_", with: "").replacingOccurrences(of: "-", with: "")
+        return tokens.contains { token in
+            let t = token.replacingOccurrences(of: "_", with: "")
+            return normalized == token || compact == t || normalized.contains(token) || compact.contains(t)
+        }
+    }
+
+    private static func isPersonNameKey(_ normalized: String) -> Bool {
+        guard !normalized.isEmpty else { return false }
+        if keyMatches(normalized, tokens: nonPersonNameSuffixes) { return false }
+        if normalized == "name" || normalized == "contact" || normalized == "patient" { return true }
+        return keyMatches(normalized, tokens: nameKeyTokens)
+    }
+
+    private static func maskStringValue(_ value: String, key: String?) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let normKey = normalizedKey(key)
+
+        // 1. Secrets / passwords / tokens
+        if normKey == "mm" || keyMatches(normKey, tokens: secretKeyTokens) {
+            return "******"
+        }
+
+        // 2. Exact format checks (ID card, mobile, email, IPv4, bank card)
+        if matchesFull(trimmed, regex: idCard18Regex) {
+            return replaceMatches(in: trimmed, regex: idCard18Regex, template: "$1**********$2")
+        }
+        if matchesFull(trimmed, regex: mobileRegex) {
+            return replaceMatches(in: trimmed, regex: mobileRegex, template: "$1****$3")
+        }
+        if matchesFull(trimmed, regex: emailRegex) {
+            return maskEmail(trimmed)
+        }
+        if matchesFull(trimmed, regex: ipv4Regex) {
+            return replaceMatches(in: trimmed, regex: ipv4Regex, template: "$1.*.*")
+        }
+        let digitsOnly = trimmed.filter(\.isNumber)
+        if keyMatches(normKey, tokens: bankKeyTokens) || (digitsOnly.count >= 16 && digitsOnly.count <= 19 && digitsOnly.count == trimmed.replacingOccurrences(of: " ", with: "").count) {
+            return maskMiddle(trimmed, keepPrefix: 4, keepSuffix: 4)
+        }
+
+        // 3. Key-guided masking
+        if keyMatches(normKey, tokens: idCardKeyTokens) {
+            return maskMiddle(trimmed, keepPrefix: 4, keepSuffix: 4)
+        }
+        if keyMatches(normKey, tokens: phoneKeyTokens) {
+            return maskMiddle(trimmed, keepPrefix: 3, keepSuffix: 4)
+        }
+        if keyMatches(normKey, tokens: emailKeyTokens) {
+            return maskEmail(trimmed)
+        }
+        if keyMatches(normKey, tokens: addressKeyTokens) {
+            let chars = Array(trimmed)
+            if chars.count <= 4 { return "******" }
+            let keep = min(6, max(2, chars.count / 2))
+            return String(chars.prefix(keep)) + "******"
+        }
+        if isPersonNameKey(normKey) {
+            return maskPersonName(trimmed)
+        }
+        if keyMatches(normKey, tokens: sensitiveIDKeyTokens) {
+            return maskMiddle(trimmed, keepPrefix: 2, keepSuffix: 2)
+        }
+
+        // 4. Embedded sensitive patterns inside longer free-text strings
+        var result = value
+        result = replaceMatches(in: result, regex: idCard18Regex, template: "$1**********$2")
+        result = replaceMatches(in: result, regex: mobileRegex, template: "$1****$3")
+        result = maskEmbeddedEmails(in: result)
+        result = replaceMatches(in: result, regex: ipv4Regex, template: "$1.*.*")
+        return result == value ? nil : result
+    }
+
+    private static func maskNumericValue(_ raw: String, key: String?) -> String? {
+        let digits = raw.filter(\.isNumber)
+        guard !digits.isEmpty, digits.count == raw.count else { return nil }
+        let normKey = normalizedKey(key)
+        if digits.count == 11, matchesFull(digits, regex: mobileRegex) {
+            return replaceMatches(in: digits, regex: mobileRegex, template: "$1****$3")
+        }
+        if keyMatches(normKey, tokens: secretKeyTokens) {
+            return "******"
+        }
+        if keyMatches(normKey, tokens: idCardKeyTokens) || keyMatches(normKey, tokens: bankKeyTokens) {
+            return maskMiddle(digits, keepPrefix: 4, keepSuffix: 4)
+        }
+        if keyMatches(normKey, tokens: phoneKeyTokens) {
+            return maskMiddle(digits, keepPrefix: 3, keepSuffix: 4)
+        }
+        if keyMatches(normKey, tokens: sensitiveIDKeyTokens), digits.count >= 4 {
+            return maskMiddle(digits, keepPrefix: 2, keepSuffix: 2)
+        }
+        if digits.count >= 16 && digits.count <= 19 {
+            return maskMiddle(digits, keepPrefix: 4, keepSuffix: 4)
+        }
+        return nil
+    }
+
+    private static func maskMiddle(_ text: String, keepPrefix: Int, keepSuffix: Int) -> String {
+        let chars = Array(text)
+        guard chars.count > keepPrefix + keepSuffix else {
+            if chars.count <= 2 { return String(repeating: "*", count: max(1, chars.count)) }
+            return String(chars.prefix(1)) + String(repeating: "*", count: chars.count - 2) + String(chars.suffix(1))
+        }
+        let maskLen = max(4, chars.count - keepPrefix - keepSuffix)
+        return String(chars.prefix(keepPrefix)) + String(repeating: "*", count: maskLen) + String(chars.suffix(keepSuffix))
+    }
+
+    private static func maskPersonName(_ name: String) -> String {
+        let parts = name.split(separator: " ")
+        if parts.count > 1 {
+            return parts.map { part in
+                let chars = Array(part)
+                guard chars.count > 1 else { return "*" }
+                return String(chars[0]) + String(repeating: "*", count: min(3, chars.count - 1))
+            }.joined(separator: " ")
+        }
+        let chars = Array(name)
+        switch chars.count {
+        case 0: return ""
+        case 1: return "*"
+        case 2: return "\(chars[0])*"
+        default:
+            return "\(chars[0])" + String(repeating: "*", count: chars.count - 2) + "\(chars[chars.count - 1])"
+        }
+    }
+
+    private static func maskEmail(_ email: String) -> String {
+        guard let at = email.firstIndex(of: "@") else { return maskMiddle(email, keepPrefix: 1, keepSuffix: 1) }
+        let local = Array(email[..<at])
+        let domain = String(email[at...])
+        if local.count <= 1 { return "*\(domain)" }
+        let keep = local.count <= 3 ? 1 : 2
+        return String(local.prefix(keep)) + "***" + domain
+    }
+
+    private static func maskEmbeddedEmails(in text: String) -> String {
+        let ns = text as NSString
+        let matches = emailRegex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return text }
+        var mutable = text as NSString
+        for match in matches.reversed() {
+            let original = mutable.substring(with: match.range)
+            mutable = mutable.replacingCharacters(in: match.range, with: maskEmail(original)) as NSString
+        }
+        return mutable as String
+    }
+
+    private static func matchesFull(_ text: String, regex: NSRegularExpression) -> Bool {
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        guard let match = regex.firstMatch(in: text, range: range) else { return false }
+        return match.range == range
+    }
+
+    private static func replaceMatches(in text: String, regex: NSRegularExpression, template: String) -> String {
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+    }
 }
 
 // MARK: - JSON Syntax Highlighting & Search
@@ -464,7 +842,10 @@ enum JSONSearchEngine {
         guard !query.isEmpty, !text.isEmpty else { return [] }
         let nsText = text as NSString
         let totalLength = nsText.length
-        let options: NSString.CompareOptions = matchCase ? [.literal] : [.caseInsensitive]
+        // When case-insensitive, also treat fullwidth/halfwidth equivalents
+        // (e.g. "(" vs "（", ":" vs "：") as matching so Chinese/English JSON
+        // searches never miss visually matching punctuation.
+        let options: NSString.CompareOptions = matchCase ? [.literal] : [.caseInsensitive, .widthInsensitive]
         var results: [NSRange] = []
         var searchRange = NSRange(location: 0, length: totalLength)
         while searchRange.location < totalLength {
@@ -493,6 +874,200 @@ enum JSONSearchEngine {
             return (clamped + 1) % count
         }
         return (clamped - 1 + count) % count
+    }
+}
+
+// MARK: - JSON Folding
+
+struct JSONFoldBlock: Equatable, Hashable {
+    enum Kind: Equatable, Hashable {
+        case object
+        case array
+    }
+
+    /// UTF-16 offset of the opening `{` or `[`.
+    let openIndex: Int
+    /// UTF-16 offset of the matching closing `}` or `]`.
+    let closeIndex: Int
+    /// 1-based logical line number of the opening bracket.
+    let openLine: Int
+    /// 1-based logical line number of the closing bracket.
+    let closeLine: Int
+    let kind: Kind
+    /// Number of direct entries (key-value pairs or array items) inside this block.
+    let itemCount: Int
+
+    /// Character range strictly between `{` and `}` (or `[` and `]`).
+    var hiddenRange: NSRange {
+        NSRange(location: openIndex + 1, length: max(0, closeIndex - openIndex - 1))
+    }
+
+    /// Character index used as the synthetic whitespace placeholder glyph for the pill.
+    var placeholderCharIndex: Int { openIndex + 1 }
+
+    var summaryText: String {
+        switch kind {
+        case .object:
+            return itemCount > 0 ? "⋯ \(itemCount) 字段" : "⋯"
+        case .array:
+            return itemCount > 0 ? "⋯ \(itemCount) 项" : "⋯"
+        }
+    }
+}
+
+enum JSONFoldEngine {
+    /// Finds all multi-line `{ ... }` and `[ ... ]` foldable blocks in UTF-16
+    /// offsets, skipping brackets inside string literals and comments.
+    static func foldableBlocks(in text: String) -> [JSONFoldBlock] {
+        let units = Array(text.utf16)
+        let n = units.count
+        guard n >= 3 else { return [] }
+
+        struct Frame {
+            let openIndex: Int
+            let openLine: Int
+            let kind: JSONFoldBlock.Kind
+            var hasContent: Bool
+            var commaCount: Int
+        }
+
+        var stack: [Frame] = []
+        var blocks: [JSONFoldBlock] = []
+        var line = 1
+        var i = 0
+
+        while i < n {
+            let u = units[i]
+            if u == 0x0A { // \n
+                line += 1
+                i += 1
+                continue
+            }
+            if u == 0x20 || u == 0x09 || u == 0x0D { // whitespace
+                i += 1
+                continue
+            }
+            // Line comment //
+            if u == 0x2F, i + 1 < n, units[i + 1] == 0x2F {
+                i += 2
+                while i < n && units[i] != 0x0A { i += 1 }
+                continue
+            }
+            // Block comment /* ... */
+            if u == 0x2F, i + 1 < n, units[i + 1] == 0x2A {
+                i += 2
+                while i + 1 < n && !(units[i] == 0x2A && units[i + 1] == 0x2F) {
+                    if units[i] == 0x0A { line += 1 }
+                    i += 1
+                }
+                i = min(n, i + 2)
+                continue
+            }
+            // String literal
+            if u == 0x22 {
+                if !stack.isEmpty { stack[stack.count - 1].hasContent = true }
+                i += 1
+                var escaped = false
+                while i < n {
+                    let c = units[i]
+                    if c == 0x0A { line += 1 }
+                    i += 1
+                    if escaped { escaped = false }
+                    else if c == 0x5C { escaped = true }
+                    else if c == 0x22 { break }
+                }
+                continue
+            }
+            // Opening brace/bracket
+            if u == 0x7B || u == 0x5B { // { or [
+                if !stack.isEmpty { stack[stack.count - 1].hasContent = true }
+                stack.append(Frame(
+                    openIndex: i,
+                    openLine: line,
+                    kind: u == 0x7B ? .object : .array,
+                    hasContent: false,
+                    commaCount: 0
+                ))
+                i += 1
+                continue
+            }
+            // Closing brace/bracket
+            if u == 0x7D || u == 0x5D { // } or ]
+                let expected: JSONFoldBlock.Kind = u == 0x7D ? .object : .array
+                if let top = stack.last, top.kind == expected {
+                    stack.removeLast()
+                    if line > top.openLine && i > top.openIndex + 1 {
+                        let count = top.hasContent ? (top.commaCount + 1) : 0
+                        blocks.append(JSONFoldBlock(
+                            openIndex: top.openIndex,
+                            closeIndex: i,
+                            openLine: top.openLine,
+                            closeLine: line,
+                            kind: top.kind,
+                            itemCount: count
+                        ))
+                    }
+                }
+                i += 1
+                continue
+            }
+            // Comma counts direct children of the top frame
+            if u == 0x2C { // ,
+                if !stack.isEmpty {
+                    stack[stack.count - 1].commaCount += 1
+                }
+                i += 1
+                continue
+            }
+            if !stack.isEmpty {
+                stack[stack.count - 1].hasContent = true
+            }
+            i += 1
+        }
+        return blocks.sorted { $0.openIndex < $1.openIndex }
+    }
+
+    /// Returns the non-overlapping top-most folded blocks sorted by `openIndex`,
+    /// ignoring inner blocks already hidden inside a folded ancestor.
+    static func effectiveFoldedBlocks(allBlocks: [JSONFoldBlock], foldedOpenIndices: Set<Int>) -> [JSONFoldBlock] {
+        guard !foldedOpenIndices.isEmpty else { return [] }
+        var effective: [JSONFoldBlock] = []
+        var coveredUntil = -1
+        for block in allBlocks where foldedOpenIndices.contains(block.openIndex) {
+            if block.openIndex < coveredUntil { continue }
+            effective.append(block)
+            coveredUntil = block.closeIndex
+        }
+        return effective
+    }
+
+    /// Returns UTF-16 start offset of every 1-based logical line (`lineStarts[0] == 0`).
+    static func lineStarts(in text: String) -> [Int] {
+        let units = Array(text.utf16)
+        var starts = [0]
+        starts.reserveCapacity(max(16, units.count / 24))
+        for i in 0..<units.count where units[i] == 0x0A {
+            if i + 1 <= units.count {
+                starts.append(i + 1)
+            }
+        }
+        return starts
+    }
+
+    /// Binary-searches the 1-based logical line number for a UTF-16 character index.
+    static func lineNumber(forLocation location: Int, lineStarts: [Int]) -> Int {
+        guard !lineStarts.isEmpty else { return 1 }
+        var low = 0
+        var high = lineStarts.count - 1
+        while low <= high {
+            let mid = (low + high) >> 1
+            if lineStarts[mid] <= location {
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return max(1, low)
     }
 }
 
@@ -799,6 +1374,86 @@ struct TextDiffSummary: Equatable {
     var hasDifferences: Bool { addedCount > 0 || removedCount > 0 }
 }
 
+struct TextDiffSpan: Equatable {
+    let text: String
+    let isChanged: Bool
+}
+
+struct TextDiffHunk: Identifiable, Equatable {
+    let id: Int
+    let firstRowID: Int
+    let rowIDs: ClosedRange<Int>
+    let leftLines: ClosedRange<Int>?
+    let middleLines: ClosedRange<Int>?
+    let rightLines: ClosedRange<Int>?
+    let kindLabel: String
+    let locationSummary: String
+}
+
+struct TextDiffSideBySideRow: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case unchanged
+        case modified
+        case added
+        case removed
+    }
+
+    let id: Int
+    let kind: Kind
+    let hunkIndex: Int?
+    let leftLineNumber: Int?
+    let rightLineNumber: Int?
+    let leftText: String?
+    let rightText: String?
+    let leftSpans: [TextDiffSpan]
+    let rightSpans: [TextDiffSpan]
+}
+
+struct TextDiffSideBySideResult: Equatable {
+    let rows: [TextDiffSideBySideRow]
+    let hunks: [TextDiffHunk]
+    let addedCount: Int
+    let removedCount: Int
+    let modifiedCount: Int
+    let unchangedCount: Int
+
+    var hasDifferences: Bool { !hunks.isEmpty }
+}
+
+struct TextDiffThreeWayRow: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case unchanged
+        case leftChanged
+        case rightChanged
+        case bothSameChange
+        case conflict
+    }
+
+    let id: Int
+    let kind: Kind
+    let hunkIndex: Int?
+    let leftLineNumber: Int?
+    let middleLineNumber: Int?
+    let rightLineNumber: Int?
+    let leftText: String?
+    let middleText: String?
+    let rightText: String?
+    let leftSpans: [TextDiffSpan]
+    let middleSpans: [TextDiffSpan]
+    let rightSpans: [TextDiffSpan]
+}
+
+struct TextDiffThreeWayResult: Equatable {
+    let rows: [TextDiffThreeWayRow]
+    let hunks: [TextDiffHunk]
+    let leftChangedCount: Int
+    let rightChangedCount: Int
+    let conflictCount: Int
+    let unchangedCount: Int
+
+    var hasDifferences: Bool { !hunks.isEmpty }
+}
+
 enum TextDiffTool {
     static func diff(left: String, right: String, ignoreWhitespace: Bool = false) -> TextDiffSummary {
         let leftLines = left.isEmpty ? [] : left.components(separatedBy: .newlines)
@@ -937,6 +1592,537 @@ enum TextDiffTool {
         }
 
         return TextDiffSummary(lines: output, addedCount: added, removedCount: removed, unchangedCount: unchanged)
+    }
+
+    /// Computes character-level inline diff spans for two paired lines so exact
+    /// changed characters can be highlighted inside each line.
+    static func inlineDiff(left: String, right: String) -> (left: [TextDiffSpan], right: [TextDiffSpan]) {
+        if left == right {
+            return (
+                left.isEmpty ? [] : [TextDiffSpan(text: left, isChanged: false)],
+                right.isEmpty ? [] : [TextDiffSpan(text: right, isChanged: false)]
+            )
+        }
+        let a = Array(left)
+        let b = Array(right)
+        let m = a.count
+        let n = b.count
+
+        var prefix = 0
+        while prefix < m && prefix < n && a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < (m - prefix) && suffix < (n - prefix) && a[m - 1 - suffix] == b[n - 1 - suffix] { suffix += 1 }
+
+        let midM = m - prefix - suffix
+        let midN = n - prefix - suffix
+
+        var leftFlags = Array(repeating: false, count: m)
+        var rightFlags = Array(repeating: false, count: n)
+
+        if midM > 0 && midN > 0 && midM * midN <= 120_000 {
+            var dp = Array(repeating: Array(repeating: 0, count: midN + 1), count: midM + 1)
+            for i in stride(from: midM - 1, through: 0, by: -1) {
+                for j in stride(from: midN - 1, through: 0, by: -1) {
+                    if a[prefix + i] == b[prefix + j] {
+                        dp[i][j] = dp[i + 1][j + 1] + 1
+                    } else {
+                        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                    }
+                }
+            }
+            var i = 0
+            var j = 0
+            while i < midM && j < midN {
+                if a[prefix + i] == b[prefix + j] {
+                    i += 1
+                    j += 1
+                } else if dp[i + 1][j] >= dp[i][j + 1] {
+                    leftFlags[prefix + i] = true
+                    i += 1
+                } else {
+                    rightFlags[prefix + j] = true
+                    j += 1
+                }
+            }
+            while i < midM { leftFlags[prefix + i] = true; i += 1 }
+            while j < midN { rightFlags[prefix + j] = true; j += 1 }
+        } else {
+            for i in 0..<midM { leftFlags[prefix + i] = true }
+            for j in 0..<midN { rightFlags[prefix + j] = true }
+        }
+
+        return (coalesceSpans(chars: a, changed: leftFlags), coalesceSpans(chars: b, changed: rightFlags))
+    }
+
+    private static func coalesceSpans(chars: [Character], changed: [Bool]) -> [TextDiffSpan] {
+        guard !chars.isEmpty else { return [] }
+        var spans: [TextDiffSpan] = []
+        var runStart = 0
+        var runChanged = changed[0]
+        for i in 1..<chars.count {
+            if changed[i] != runChanged {
+                spans.append(TextDiffSpan(text: String(chars[runStart..<i]), isChanged: runChanged))
+                runStart = i
+                runChanged = changed[i]
+            }
+        }
+        spans.append(TextDiffSpan(text: String(chars[runStart..<chars.count]), isChanged: runChanged))
+        return spans
+    }
+
+    private static func formatLineRange(_ range: ClosedRange<Int>?) -> String? {
+        guard let range else { return nil }
+        return range.lowerBound == range.upperBound ? "L\(range.lowerBound)" : "L\(range.lowerBound)–\(range.upperBound)"
+    }
+
+    /// Builds a 2-column side-by-side diff with paired modified rows, character-level
+    /// inline highlights, and navigable difference hunks.
+    static func sideBySideDiff(left: String, right: String, ignoreWhitespace: Bool = false) -> TextDiffSideBySideResult {
+        let base = diff(left: left, right: right, ignoreWhitespace: ignoreWhitespace)
+        var rows: [TextDiffSideBySideRow] = []
+        var hunks: [TextDiffHunk] = []
+        var nextRowID = 0
+        var addedCount = 0
+        var removedCount = 0
+        var modifiedCount = 0
+        var unchangedCount = 0
+
+        let lines = base.lines
+        var idx = 0
+        while idx < lines.count {
+            if lines[idx].kind == .unchanged {
+                let line = lines[idx]
+                let spans = line.text.isEmpty ? [] : [TextDiffSpan(text: line.text, isChanged: false)]
+                rows.append(TextDiffSideBySideRow(
+                    id: nextRowID,
+                    kind: .unchanged,
+                    hunkIndex: nil,
+                    leftLineNumber: line.leftLineNumber,
+                    rightLineNumber: line.rightLineNumber,
+                    leftText: line.text,
+                    rightText: line.text,
+                    leftSpans: spans,
+                    rightSpans: spans
+                ))
+                nextRowID += 1
+                unchangedCount += 1
+                idx += 1
+                continue
+            }
+
+            // Collect one contiguous diff hunk (removed + added lines)
+            let hunkIdx = hunks.count
+            let firstRowID = nextRowID
+            var removedRun: [TextDiffLine] = []
+            var addedRun: [TextDiffLine] = []
+            while idx < lines.count && lines[idx].kind != .unchanged {
+                if lines[idx].kind == .removed {
+                    removedRun.append(lines[idx])
+                } else {
+                    addedRun.append(lines[idx])
+                }
+                idx += 1
+            }
+
+            let pairCount = min(removedRun.count, addedRun.count)
+            for p in 0..<pairCount {
+                let r = removedRun[p]
+                let a = addedRun[p]
+                let (lSpans, rSpans) = inlineDiff(left: r.text, right: a.text)
+                rows.append(TextDiffSideBySideRow(
+                    id: nextRowID,
+                    kind: .modified,
+                    hunkIndex: hunkIdx,
+                    leftLineNumber: r.leftLineNumber,
+                    rightLineNumber: a.rightLineNumber,
+                    leftText: r.text,
+                    rightText: a.text,
+                    leftSpans: lSpans,
+                    rightSpans: rSpans
+                ))
+                nextRowID += 1
+                modifiedCount += 1
+            }
+            if removedRun.count > pairCount {
+                for p in pairCount..<removedRun.count {
+                    let r = removedRun[p]
+                    let spans = r.text.isEmpty ? [] : [TextDiffSpan(text: r.text, isChanged: true)]
+                    rows.append(TextDiffSideBySideRow(
+                        id: nextRowID,
+                        kind: .removed,
+                        hunkIndex: hunkIdx,
+                        leftLineNumber: r.leftLineNumber,
+                        rightLineNumber: nil,
+                        leftText: r.text,
+                        rightText: nil,
+                        leftSpans: spans,
+                        rightSpans: []
+                    ))
+                    nextRowID += 1
+                    removedCount += 1
+                }
+            }
+            if addedRun.count > pairCount {
+                for p in pairCount..<addedRun.count {
+                    let a = addedRun[p]
+                    let spans = a.text.isEmpty ? [] : [TextDiffSpan(text: a.text, isChanged: true)]
+                    rows.append(TextDiffSideBySideRow(
+                        id: nextRowID,
+                        kind: .added,
+                        hunkIndex: hunkIdx,
+                        leftLineNumber: nil,
+                        rightLineNumber: a.rightLineNumber,
+                        leftText: nil,
+                        rightText: a.text,
+                        leftSpans: [],
+                        rightSpans: spans
+                    ))
+                    nextRowID += 1
+                    addedCount += 1
+                }
+            }
+
+            let leftNums = removedRun.compactMap(\.leftLineNumber)
+            let rightNums = addedRun.compactMap(\.rightLineNumber)
+            let leftRange = leftNums.min().flatMap { mn in leftNums.max().map { mn...$0 } }
+            let rightRange = rightNums.min().flatMap { mn in rightNums.max().map { mn...$0 } }
+            let kindLabel: String
+            if !removedRun.isEmpty && !addedRun.isEmpty { kindLabel = "修改" }
+            else if !addedRun.isEmpty { kindLabel = "新增" }
+            else { kindLabel = "删除" }
+
+            var parts: [String] = []
+            if let lStr = formatLineRange(leftRange) { parts.append("左 \(lStr)") }
+            if let rStr = formatLineRange(rightRange) { parts.append("右 \(rStr)") }
+            let summary = parts.joined(separator: " ↔ ")
+
+            hunks.append(TextDiffHunk(
+                id: hunkIdx,
+                firstRowID: firstRowID,
+                rowIDs: firstRowID...(nextRowID - 1),
+                leftLines: leftRange,
+                middleLines: nil,
+                rightLines: rightRange,
+                kindLabel: kindLabel,
+                locationSummary: summary
+            ))
+        }
+
+        return TextDiffSideBySideResult(
+            rows: rows,
+            hunks: hunks,
+            addedCount: addedCount,
+            removedCount: removedCount,
+            modifiedCount: modifiedCount,
+            unchangedCount: unchangedCount
+        )
+    }
+
+    /// Builds a 3-column (Left vs Middle Base vs Right) aligned diff with inline
+    /// highlights, conflict detection, and navigable difference hunks.
+    static func threeWayDiff(
+        left: String,
+        middle: String,
+        right: String,
+        ignoreWhitespace: Bool = false
+    ) -> TextDiffThreeWayResult {
+        if left.isEmpty && middle.isEmpty && right.isEmpty {
+            return TextDiffThreeWayResult(
+                rows: [], hunks: [],
+                leftChangedCount: 0, rightChangedCount: 0, conflictCount: 0, unchangedCount: 0
+            )
+        }
+
+        let baseLines = middle.isEmpty ? [] : middle.components(separatedBy: .newlines)
+        let norm: (String) -> String = { ignoreWhitespace ? $0.trimmingCharacters(in: .whitespaces) : $0 }
+
+        struct SideSlot {
+            var insertionsBefore: [(lineNum: Int, text: String)] = []
+            var mappedLine: (lineNum: Int, text: String)? = nil
+        }
+
+        func align(side: String) -> (slots: [SideSlot], trailing: [(lineNum: Int, text: String)]) {
+            let d = diff(left: middle, right: side, ignoreWhitespace: ignoreWhitespace)
+            var slots = Array(repeating: SideSlot(), count: baseLines.count)
+            var trailing: [(lineNum: Int, text: String)] = []
+            var pendingAdded: [(Int, String)] = []
+            var baseCursor = 0 // 0-based next middle line index
+
+            for line in d.lines {
+                switch line.kind {
+                case .added:
+                    if let rn = line.rightLineNumber {
+                        pendingAdded.append((rn, line.text))
+                    }
+                case .removed:
+                    if let ln = line.leftLineNumber {
+                        let bIdx = ln - 1
+                        if bIdx >= 0 && bIdx < slots.count {
+                            if !pendingAdded.isEmpty {
+                                slots[bIdx].insertionsBefore.append(contentsOf: pendingAdded)
+                                pendingAdded.removeAll()
+                            }
+                            baseCursor = max(baseCursor, bIdx + 1)
+                        }
+                    }
+                case .unchanged:
+                    if let ln = line.leftLineNumber, let rn = line.rightLineNumber {
+                        let bIdx = ln - 1
+                        if bIdx >= 0 && bIdx < slots.count {
+                            if !pendingAdded.isEmpty {
+                                // Check if previous base lines were removed and can pair with added lines as modifications
+                                var attachIdx = bIdx
+                                while attachIdx > 0 && slots[attachIdx - 1].mappedLine == nil &&
+                                      slots[attachIdx - 1].insertionsBefore.isEmpty && !pendingAdded.isEmpty {
+                                    attachIdx -= 1
+                                }
+                                var remCursor = attachIdx
+                                while remCursor < bIdx && !pendingAdded.isEmpty {
+                                    if slots[remCursor].mappedLine == nil {
+                                        slots[remCursor].mappedLine = pendingAdded.removeFirst()
+                                    }
+                                    remCursor += 1
+                                }
+                                if !pendingAdded.isEmpty {
+                                    slots[bIdx].insertionsBefore.append(contentsOf: pendingAdded)
+                                    pendingAdded.removeAll()
+                                }
+                            }
+                            slots[bIdx].mappedLine = (rn, line.text)
+                            baseCursor = max(baseCursor, bIdx + 1)
+                        }
+                    }
+                }
+            }
+            if !pendingAdded.isEmpty {
+                // Pair any trailing additions with unmapped trailing base removals first
+                var remCursor = baseLines.count
+                while remCursor > 0 && slots[remCursor - 1].mappedLine == nil {
+                    remCursor -= 1
+                }
+                while remCursor < baseLines.count && !pendingAdded.isEmpty {
+                    if slots[remCursor].mappedLine == nil {
+                        slots[remCursor].mappedLine = pendingAdded.removeFirst()
+                    }
+                    remCursor += 1
+                }
+                trailing.append(contentsOf: pendingAdded)
+            }
+            return (slots, trailing)
+        }
+
+        let leftAligned = align(side: left)
+        let rightAligned = align(side: right)
+
+        struct RawRow {
+            let kind: TextDiffThreeWayRow.Kind
+            let leftLineNumber: Int?
+            let middleLineNumber: Int?
+            let rightLineNumber: Int?
+            let leftText: String?
+            let middleText: String?
+            let rightText: String?
+            let leftSpans: [TextDiffSpan]
+            let middleSpans: [TextDiffSpan]
+            let rightSpans: [TextDiffSpan]
+        }
+
+        var rawRows: [RawRow] = []
+
+        func appendInsertionPair(leftIns: [(Int, String)], rightIns: [(Int, String)]) {
+            let count = max(leftIns.count, rightIns.count)
+            for k in 0..<count {
+                let l = k < leftIns.count ? leftIns[k] : nil
+                let r = k < rightIns.count ? rightIns[k] : nil
+                let kind: TextDiffThreeWayRow.Kind
+                let lSpans: [TextDiffSpan]
+                let rSpans: [TextDiffSpan]
+                switch (l, r) {
+                case (let l?, let r?):
+                    if norm(l.1) == norm(r.1) {
+                        kind = .bothSameChange
+                        lSpans = l.1.isEmpty ? [] : [TextDiffSpan(text: l.1, isChanged: true)]
+                        rSpans = r.1.isEmpty ? [] : [TextDiffSpan(text: r.1, isChanged: true)]
+                    } else {
+                        kind = .conflict
+                        let pair = inlineDiff(left: l.1, right: r.1)
+                        lSpans = pair.left
+                        rSpans = pair.right
+                    }
+                case (let l?, nil):
+                    kind = .leftChanged
+                    lSpans = l.1.isEmpty ? [] : [TextDiffSpan(text: l.1, isChanged: true)]
+                    rSpans = []
+                case (nil, let r?):
+                    kind = .rightChanged
+                    lSpans = []
+                    rSpans = r.1.isEmpty ? [] : [TextDiffSpan(text: r.1, isChanged: true)]
+                case (nil, nil):
+                    continue
+                }
+                rawRows.append(RawRow(
+                    kind: kind,
+                    leftLineNumber: l?.0,
+                    middleLineNumber: nil,
+                    rightLineNumber: r?.0,
+                    leftText: l?.1,
+                    middleText: nil,
+                    rightText: r?.1,
+                    leftSpans: lSpans,
+                    middleSpans: [],
+                    rightSpans: rSpans
+                ))
+            }
+        }
+
+        for bIdx in 0..<baseLines.count {
+            let lSlot = leftAligned.slots[bIdx]
+            let rSlot = rightAligned.slots[bIdx]
+            appendInsertionPair(leftIns: lSlot.insertionsBefore, rightIns: rSlot.insertionsBefore)
+
+            let midText = baseLines[bIdx]
+            let midNorm = norm(midText)
+            let lMap = lSlot.mappedLine
+            let rMap = rSlot.mappedLine
+            let lSame = lMap.map { norm($0.text) == midNorm } ?? false
+            let rSame = rMap.map { norm($0.text) == midNorm } ?? false
+
+            let kind: TextDiffThreeWayRow.Kind
+            if lSame && rSame {
+                kind = .unchanged
+            } else if !lSame && rSame {
+                kind = .leftChanged
+            } else if lSame && !rSame {
+                kind = .rightChanged
+            } else {
+                let bothDeleted = (lMap == nil && rMap == nil)
+                let bothSameEdit = (lMap != nil && rMap != nil && norm(lMap!.text) == norm(rMap!.text))
+                kind = (bothDeleted || bothSameEdit) ? .bothSameChange : .conflict
+            }
+
+            let midSpans: [TextDiffSpan]
+            let lSpans: [TextDiffSpan]
+            let rSpans: [TextDiffSpan]
+            if kind == .unchanged {
+                let unchangedSpan = midText.isEmpty ? [] : [TextDiffSpan(text: midText, isChanged: false)]
+                lSpans = unchangedSpan
+                midSpans = unchangedSpan
+                rSpans = unchangedSpan
+            } else {
+                let lDiff = lMap.map { inlineDiff(left: midText, right: $0.text) }
+                let rDiff = rMap.map { inlineDiff(left: midText, right: $0.text) }
+                lSpans = lMap == nil ? [] : (lSame ? [TextDiffSpan(text: lMap!.text, isChanged: false)] : lDiff!.right)
+                rSpans = rMap == nil ? [] : (rSame ? [TextDiffSpan(text: rMap!.text, isChanged: false)] : rDiff!.right)
+                if !lSame, let lDiff {
+                    midSpans = lDiff.left
+                } else if !rSame, let rDiff {
+                    midSpans = rDiff.left
+                } else {
+                    midSpans = midText.isEmpty ? [] : [TextDiffSpan(text: midText, isChanged: true)]
+                }
+            }
+
+            rawRows.append(RawRow(
+                kind: kind,
+                leftLineNumber: lMap?.lineNum,
+                middleLineNumber: bIdx + 1,
+                rightLineNumber: rMap?.lineNum,
+                leftText: lMap?.text,
+                middleText: midText,
+                rightText: rMap?.text,
+                leftSpans: lSpans,
+                middleSpans: midSpans,
+                rightSpans: rSpans
+            ))
+        }
+        appendInsertionPair(leftIns: leftAligned.trailing, rightIns: rightAligned.trailing)
+
+        var rows: [TextDiffThreeWayRow] = []
+        var hunks: [TextDiffHunk] = []
+        var leftChangedCount = 0
+        var rightChangedCount = 0
+        var conflictCount = 0
+        var unchangedCount = 0
+
+        var idx = 0
+        while idx < rawRows.count {
+            if rawRows[idx].kind == .unchanged {
+                let r = rawRows[idx]
+                rows.append(TextDiffThreeWayRow(
+                    id: idx, kind: .unchanged, hunkIndex: nil,
+                    leftLineNumber: r.leftLineNumber, middleLineNumber: r.middleLineNumber, rightLineNumber: r.rightLineNumber,
+                    leftText: r.leftText, middleText: r.middleText, rightText: r.rightText,
+                    leftSpans: r.leftSpans, middleSpans: r.middleSpans, rightSpans: r.rightSpans
+                ))
+                unchangedCount += 1
+                idx += 1
+                continue
+            }
+
+            let hunkIdx = hunks.count
+            let firstID = idx
+            var hasConflict = false
+            var hasLeft = false
+            var hasRight = false
+            var lNums: [Int] = []
+            var mNums: [Int] = []
+            var rNums: [Int] = []
+
+            while idx < rawRows.count && rawRows[idx].kind != .unchanged {
+                let r = rawRows[idx]
+                rows.append(TextDiffThreeWayRow(
+                    id: idx, kind: r.kind, hunkIndex: hunkIdx,
+                    leftLineNumber: r.leftLineNumber, middleLineNumber: r.middleLineNumber, rightLineNumber: r.rightLineNumber,
+                    leftText: r.leftText, middleText: r.middleText, rightText: r.rightText,
+                    leftSpans: r.leftSpans, middleSpans: r.middleSpans, rightSpans: r.rightSpans
+                ))
+                switch r.kind {
+                case .leftChanged: leftChangedCount += 1; hasLeft = true
+                case .rightChanged: rightChangedCount += 1; hasRight = true
+                case .bothSameChange: leftChangedCount += 1; rightChangedCount += 1; hasLeft = true; hasRight = true
+                case .conflict: conflictCount += 1; hasConflict = true
+                case .unchanged: break
+                }
+                if let n = r.leftLineNumber { lNums.append(n) }
+                if let n = r.middleLineNumber { mNums.append(n) }
+                if let n = r.rightLineNumber { rNums.append(n) }
+                idx += 1
+            }
+
+            let lRange = lNums.min().flatMap { mn in lNums.max().map { mn...$0 } }
+            let mRange = mNums.min().flatMap { mn in mNums.max().map { mn...$0 } }
+            let rRange = rNums.min().flatMap { mn in rNums.max().map { mn...$0 } }
+            let kindLabel: String
+            if hasConflict { kindLabel = "三方冲突" }
+            else if hasLeft && hasRight { kindLabel = "两侧变更" }
+            else if hasLeft { kindLabel = "左侧变更" }
+            else { kindLabel = "右侧变更" }
+
+            var parts: [String] = []
+            if let s = formatLineRange(lRange) { parts.append("左 \(s)") }
+            if let s = formatLineRange(mRange) { parts.append("基准 \(s)") }
+            if let s = formatLineRange(rRange) { parts.append("右 \(s)") }
+
+            hunks.append(TextDiffHunk(
+                id: hunkIdx,
+                firstRowID: firstID,
+                rowIDs: firstID...(idx - 1),
+                leftLines: lRange,
+                middleLines: mRange,
+                rightLines: rRange,
+                kindLabel: kindLabel,
+                locationSummary: parts.joined(separator: " · ")
+            ))
+        }
+
+        return TextDiffThreeWayResult(
+            rows: rows,
+            hunks: hunks,
+            leftChangedCount: leftChangedCount,
+            rightChangedCount: rightChangedCount,
+            conflictCount: conflictCount,
+            unchangedCount: unchangedCount
+        )
     }
 }
 
