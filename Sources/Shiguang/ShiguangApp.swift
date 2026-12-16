@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var window: NSWindow!
     private var editorWindow: NSWindow!
     private var statusItem: NSStatusItem!
+    private var statusUpdateBadge: StatusUpdateBadgeView?
+    private var updateRecheckTimer: Timer?
     private var statusMenu: NSMenu?
     private var appUpdateMenuItem: NSMenuItem?
     private var statusUpdateMenuItem: NSMenuItem?
@@ -286,6 +288,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.updater.checkForUpdates(silent: true)
             }
         }
+        // Re-check quietly while the app stays open, so the menu bar dot can
+        // appear (or update to a newer release) without a relaunch.
+        let recheck = Timer(timeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.model.autoCheckForUpdates,
+                      !self.updater.isBusy else { return }
+                self.updater.checkForUpdates(silent: true)
+            }
+        }
+        recheck.tolerance = 10 * 60
+        RunLoop.main.add(recheck, forMode: .common)
+        updateRecheckTimer = recheck
         if let request = pendingFinderRequest {
             pendingFinderRequest = nil
             handleFinderRequest(request)
@@ -1626,6 +1640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func refreshUpdateMenuItems() {
         let title: String
+        let hasUpdate = updater.availableRelease != nil
         if let release = updater.availableRelease {
             title = "\(L("更新到")) v\(release.version)…"
         } else {
@@ -1633,6 +1648,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         appUpdateMenuItem?.title = title
         statusUpdateMenuItem?.title = title
+        if hasUpdate {
+            let config = NSImage.SymbolConfiguration(paletteColors: [.white, .systemRed])
+            let icon = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
+            icon?.isTemplate = false
+            statusUpdateMenuItem?.image = icon
+        } else {
+            statusUpdateMenuItem?.image = NSImage(
+                systemSymbolName: "arrow.triangle.2.circlepath",
+                accessibilityDescription: nil
+            )
+        }
+        refreshStatusUpdateBadge()
+    }
+
+    /// Red dot on the top-right corner of the menu bar icon while a newer release is waiting.
+    private func refreshStatusUpdateBadge() {
+        guard let button = statusItem?.button else { return }
+        let release = updater.availableRelease
+        if release != nil, statusUpdateBadge == nil {
+            let badge = StatusUpdateBadgeView()
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(badge)
+            NSLayoutConstraint.activate([
+                badge.widthAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
+                badge.heightAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
+                badge.centerXAnchor.constraint(equalTo: button.centerXAnchor, constant: StatusUpdateBadgeView.offsetX),
+                badge.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: StatusUpdateBadgeView.offsetY)
+            ])
+            statusUpdateBadge = badge
+        }
+        statusUpdateBadge?.isHidden = release == nil
+        statusUpdateBadge?.needsDisplay = true
+        if let release {
+            button.toolTip = "NookBox · \(L("发现新版本")) v\(release.version)"
+            button.setAccessibilityLabel("NookBox \(L("菜单")) · \(L("发现新版本")) v\(release.version)")
+        } else {
+            button.toolTip = "NookBox · \(L("菜单栏工具箱"))"
+            button.setAccessibilityLabel("NookBox \(L("菜单"))")
+        }
     }
 
     @objc private func toggleStatusMenu() {
@@ -1650,8 +1705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             tintHex: model.menuBarIconStyle.colorHex,
             customImageData: model.menuBarIconStyle == .custom ? model.customMenuBarIconData : nil
         )
-        statusItem.button?.toolTip = "NookBox · \(L("菜单栏工具箱"))"
-        statusItem.button?.setAccessibilityLabel("NookBox \(L("菜单"))")
+        refreshStatusUpdateBadge()
     }
 
     private func refreshLocalization() {
@@ -3162,3 +3216,32 @@ private struct ColorPickedToastView: View {
     }
 }
 
+/// Small red dot drawn over the top-right corner of the menu bar icon.
+/// It is a separate layer-backed view because the icon itself is a template
+/// image, which macOS renders in one colour.
+final class StatusUpdateBadgeView: NSView {
+    static let side: CGFloat = 7.5
+    /// Keeps the badge strictly inside a standard 22×22 `NSStatusBarButton`
+    /// at the top-right corner (x: 13.0...20.5, y: 1.5...9.0) with no clipping.
+    static let offsetX: CGFloat = 5.75
+    static let offsetY: CGFloat = -5.75
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let ring = NSBezierPath(ovalIn: bounds)
+        NSColor.white.withAlphaComponent(0.95).setFill()
+        ring.fill()
+        NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 1.0, dy: 1.0)).fill()
+    }
+}

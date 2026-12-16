@@ -283,18 +283,7 @@ struct ToolboxView: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            headerRow(showsButtonLabels: true)
-            headerRow(showsButtonLabels: false)
-        }
-        .padding(.trailing, 18)
-        .frame(height: 50)
-        .background(Palette.barBg)
-        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
-    }
-
-    private func headerRow(showsButtonLabels: Bool) -> some View {
-        HStack(spacing: showsButtonLabels ? 10 : 8) {
+        HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "wrench.and.screwdriver")
                     .font(.system(size: 12, weight: .semibold))
@@ -308,12 +297,14 @@ struct ToolboxView: View {
             }
             .padding(.leading, 86)
 
-            Spacer(minLength: showsButtonLabels ? 14 : 8)
+            Spacer(minLength: 10)
 
             MSnipSegmentedControl(options: tabOptions, selection: $tab, compact: true)
-
-            MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
+        .padding(.trailing, 18)
+        .frame(height: 50)
+        .background(Palette.barBg)
+        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
     }
 
     // MARK: - JSON

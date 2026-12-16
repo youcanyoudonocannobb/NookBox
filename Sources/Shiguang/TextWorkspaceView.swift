@@ -54,18 +54,7 @@ struct TextWorkspaceView: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            headerRow(showsButtonLabels: true)
-            headerRow(showsButtonLabels: false)
-        }
-        .padding(.trailing, 18)
-        .frame(height: 50)
-        .background(Palette.barBg)
-        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
-    }
-
-    private func headerRow(showsButtonLabels: Bool) -> some View {
-        HStack(spacing: showsButtonLabels ? 10 : 7) {
+        HStack(spacing: 10) {
             Text(isRecognition ? "文字识别" : "翻译")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(Palette.ink)
@@ -73,7 +62,7 @@ struct TextWorkspaceView: View {
                 .fixedSize()
                 .padding(.leading, 86)
 
-            Spacer(minLength: showsButtonLabels ? 12 : 8)
+            Spacer(minLength: 10)
 
             if isRecognition {
                 Label("本机识别", systemImage: "lock.shield")
@@ -100,9 +89,11 @@ struct TextWorkspaceView: View {
                 .help(L("翻译设置…"))
                 .accessibilityLabel("翻译设置…")
             }
-
-            MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
+        .padding(.trailing, 18)
+        .frame(height: 50)
+        .background(Palette.barBg)
+        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
     }
 
     private var languageHeaderBar: some View {

@@ -275,7 +275,7 @@ final class AppUpdater: ObservableObject {
     private var activeTask: Task<Void, Never>?
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.5"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.6"
     }
 
     var currentBuild: String {
@@ -456,7 +456,7 @@ final class AppUpdater: ObservableObject {
     private static func makeGitHubRequest(url: URL, timeout: TimeInterval = 15) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.5"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.6"
         request.setValue("NookBox/\(version)", forHTTPHeaderField: "User-Agent")
         return request
     }

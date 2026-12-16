@@ -64,6 +64,7 @@ struct ImageWatermarkView: View {
     @StoredState private var isDropTargeted = false
 
     // Remove watermark state
+    @StoredState private var removalMode: WatermarkRemovalMode = .smartAlpha
     @StoredState private var maskTool: MaskTool = .brush
     @StoredState private var brushPixelWidth: Double = 28
     @StoredState private var maskShapes: [WatermarkMaskShape] = []
@@ -90,6 +91,13 @@ struct ImageWatermarkView: View {
 
     private var subModeOptions: [MSnipSegmentOption<SubMode>] {
         SubMode.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
+    }
+
+    private var removalModeOptions: [MSnipSegmentOption<WatermarkRemovalMode>] {
+        [
+            MSnipSegmentOption(id: .smartAlpha, title: "智能无损", symbol: "sparkles"),
+            MSnipSegmentOption(id: .inpaint, title: "遮挡修补", symbol: "bandage")
+        ]
     }
 
     private var maskToolOptions: [MSnipSegmentOption<MaskTool>] {
@@ -267,6 +275,10 @@ struct ImageWatermarkView: View {
     private var removeModeBody: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
+                MSnipSegmentedControl(options: removalModeOptions, selection: $removalMode, compact: true)
+                    .fixedSize()
+                    .help(L("智能无损：去除半透明文字/平铺水印并保留底层文字；遮挡修补：去除实心角标、Logo 等不透明水印"))
+
                 MSnipSegmentedControl(options: maskToolOptions, selection: $maskTool, compact: true)
                     .fixedSize()
 
@@ -814,17 +826,23 @@ struct ImageWatermarkView: View {
     private func runRemoveWatermark() {
         guard let source = workingImage ?? originalImage, !maskShapes.isEmpty else { return }
         let shapes = maskShapes
+        let mode = removalMode
         isRemoving = true
         setStatus(L("正在去除水印…"))
         Task.detached(priority: .userInitiated) {
-            let result = ImageWatermarkEngine.removeWatermark(from: source, shapes: shapes, mode: .smartAlpha)
+            let result = ImageWatermarkEngine.removeWatermark(from: source, shapes: shapes, mode: mode)
+            let removed = ImageWatermarkEngine.didRemoveWatermark
             await MainActor.run {
                 isRemoving = false
                 if let result {
-                    imageHistory.append(source)
-                    workingImage = result
-                    maskShapes.removeAll()
-                    setStatus(L("去水印完成，可继续涂抹精修或导出"))
+                    if removed {
+                        imageHistory.append(source)
+                        workingImage = result
+                        maskShapes.removeAll()
+                        setStatus(L("去水印完成，可继续涂抹精修或导出"))
+                    } else {
+                        setStatus(L("未识别到半透明水印，图片未改动；若为实心/不透明水印请切换「遮挡修补」"), error: true)
+                    }
                 } else {
                     setStatus(L("去水印处理失败"), error: true)
                 }
@@ -839,14 +857,19 @@ struct ImageWatermarkView: View {
         Task.detached(priority: .userInitiated) {
             let fullMask: [WatermarkMaskShape] = [.rect(rect: CGRect(x: 0, y: 0, width: 1, height: 1))]
             let result = ImageWatermarkEngine.removeWatermark(from: source, shapes: fullMask, mode: .smartAlpha)
+            let removed = ImageWatermarkEngine.didRemoveWatermark
             await MainActor.run {
                 isRemoving = false
                 if let result {
-                    imageHistory.append(source)
-                    workingImage = result
-                    maskShapes.removeAll()
-                    clearDraft()
-                    setStatus(L("全图智能去水印完成，可按住「对比原图」查看效果"))
+                    if removed {
+                        imageHistory.append(source)
+                        workingImage = result
+                        maskShapes.removeAll()
+                        clearDraft()
+                        setStatus(L("全图智能去水印完成，可按住「对比原图」查看效果"))
+                    } else {
+                        setStatus(L("未识别到半透明水印，图片未改动，请框选水印后重试"), error: true)
+                    }
                 } else {
                     setStatus(L("去水印处理失败"), error: true)
                 }

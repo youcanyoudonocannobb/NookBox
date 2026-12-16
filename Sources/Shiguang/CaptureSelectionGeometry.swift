@@ -1,4 +1,136 @@
 import AppKit
+import ApplicationServices
+
+struct SelectionWindowCandidate: Equatable {
+    let rect: CGRect
+    let pid: pid_t
+    let ownerName: String
+    let windowNumber: CGWindowID
+}
+
+enum SelectionRegionMemory {
+    private static let xKey = "selection.lastRegion.x"
+    private static let yKey = "selection.lastRegion.y"
+    private static let wKey = "selection.lastRegion.w"
+    private static let hKey = "selection.lastRegion.h"
+    private static let hasValueKey = "selection.lastRegion.hasValue"
+
+    static func save(_ globalRect: CGRect, in defaults: UserDefaults = .standard) {
+        guard !globalRect.isNull, globalRect.width >= 8, globalRect.height >= 8 else { return }
+        defaults.set(Double(globalRect.minX), forKey: xKey)
+        defaults.set(Double(globalRect.minY), forKey: yKey)
+        defaults.set(Double(globalRect.width), forKey: wKey)
+        defaults.set(Double(globalRect.height), forKey: hKey)
+        defaults.set(true, forKey: hasValueKey)
+    }
+
+    static func load(in defaults: UserDefaults = .standard) -> CGRect? {
+        guard defaults.bool(forKey: hasValueKey) else { return nil }
+        let rect = CGRect(
+            x: defaults.double(forKey: xKey),
+            y: defaults.double(forKey: yKey),
+            width: defaults.double(forKey: wKey),
+            height: defaults.double(forKey: hKey)
+        )
+        guard rect.width >= 8, rect.height >= 8 else { return nil }
+        return rect
+    }
+
+    static func localRect(on screenFrame: CGRect, savedRect: CGRect?) -> CGRect? {
+        guard let savedRect else { return nil }
+        let clipped = savedRect.intersection(screenFrame)
+        guard !clipped.isNull, clipped.width >= 8, clipped.height >= 8 else { return nil }
+        return clipped.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
+    }
+}
+
+/// Resolves hovered UI sub-elements via Accessibility (when trusted) so users
+/// can snap to buttons, sidebars, cards, or panes inside a window — matching
+/// Kitty Tools' element-detection mode.
+enum SelectionElementResolver {
+    static var isAvailable: Bool { AXIsProcessTrusted() }
+
+    /// Returns distinct element frames (smallest to largest) containing the
+    /// AppKit global `point`, clipped to `windowRect` and `screenFrame`.
+    static func elementRects(
+        atAppKitPoint point: CGPoint,
+        primaryTop: CGFloat,
+        in candidate: SelectionWindowCandidate,
+        screenFrame: CGRect
+    ) -> [CGRect] {
+        guard isAvailable, primaryTop > 0 else { return [] }
+        let cgX = Float(point.x)
+        let cgY = Float(primaryTop - point.y)
+        let appElement = AXUIElementCreateApplication(candidate.pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.04)
+
+        var hitElement: AXUIElement?
+        let status = AXUIElementCopyElementAtPosition(appElement, cgX, cgY, &hitElement)
+        guard status == .success, let startElement = hitElement else { return [] }
+
+        var results: [CGRect] = []
+        var current: AXUIElement? = startElement
+        let clippedWindow = candidate.rect.intersection(screenFrame)
+        guard !clippedWindow.isNull else { return [] }
+
+        for _ in 0..<10 {
+            guard let element = current else { break }
+            if let frame = axFrame(of: element, primaryTop: primaryTop) {
+                let clipped = frame.intersection(clippedWindow)
+                if !clipped.isNull,
+                   clipped.width >= 16,
+                   clipped.height >= 16,
+                   clipped.contains(point) {
+                    let almostWholeWindow =
+                        abs(clipped.width - clippedWindow.width) < 6 &&
+                        abs(clipped.height - clippedWindow.height) < 6
+                    if !almostWholeWindow {
+                        let local = clipped.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
+                        if !results.contains(where: { approxEqual($0, local) }) {
+                            results.append(local)
+                        }
+                    }
+                }
+            }
+            var parentRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parentRef) == .success,
+                  let parentRef,
+                  CFGetTypeID(parentRef) == AXUIElementGetTypeID() else { break }
+            let parent = parentRef as! AXUIElement
+            var roleRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(parent, kAXRoleAttribute as CFString, &roleRef) == .success,
+               let role = roleRef as? String,
+               role == kAXApplicationRole {
+                break
+            }
+            current = parent
+        }
+        return results
+    }
+
+    private static func axFrame(of element: AXUIElement, primaryTop: CGFloat) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posRef, let sizeRef,
+              CFGetTypeID(posRef) == AXValueGetTypeID(),
+              CFGetTypeID(sizeRef) == AXValueGetTypeID() else { return nil }
+        var pos = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pos),
+              AXValueGetValue(sizeRef as! AXValue, .cgSize, &size),
+              size.width > 0, size.height > 0 else { return nil }
+        return CGRect(x: pos.x, y: primaryTop - (pos.y + size.height), width: size.width, height: size.height)
+    }
+
+    private static func approxEqual(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 3 &&
+        abs(a.minY - b.minY) < 3 &&
+        abs(a.width - b.width) < 3 &&
+        abs(a.height - b.height) < 3
+    }
+}
 
 enum SelectionHandle: CaseIterable {
     case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
@@ -40,6 +172,13 @@ enum ToolbarHorizontalAlignment {
     case center
     case leading
     case trailing
+}
+
+enum ToolbarAttachment: CaseIterable {
+    case below
+    case above
+    case right
+    case left
 }
 
 enum CaptureSelectionGeometry {
@@ -89,7 +228,54 @@ enum CaptureSelectionGeometry {
     }
 
     static func resized(_ rect: CGRect, handle: SelectionHandle, delta: CGSize, bounds: CGRect,
-                        aspectRatio: CGFloat? = nil) -> CGRect {
+                        aspectRatio: CGFloat? = nil, fromCenter: Bool = false) -> CGRect {
+        if fromCenter {
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            var halfW = rect.width / 2
+            var halfH = rect.height / 2
+            if [.topLeft, .left, .bottomLeft].contains(handle) {
+                halfW = max(4, rect.width / 2 - delta.width)
+            } else if [.topRight, .right, .bottomRight].contains(handle) {
+                halfW = max(4, rect.width / 2 + delta.width)
+            }
+            if [.bottomLeft, .bottom, .bottomRight].contains(handle) {
+                halfH = max(4, rect.height / 2 - delta.height)
+            } else if [.topLeft, .top, .topRight].contains(handle) {
+                halfH = max(4, rect.height / 2 + delta.height)
+            }
+            if let aspectRatio, aspectRatio > 0 {
+                if handle == .top || handle == .bottom {
+                    halfW = max(4, halfH * aspectRatio)
+                } else if handle == .left || handle == .right {
+                    halfH = max(4, halfW / aspectRatio)
+                } else if halfW / max(halfH, 0.001) >= aspectRatio {
+                    halfH = max(4, halfW / aspectRatio)
+                } else {
+                    halfW = max(4, halfH * aspectRatio)
+                }
+            }
+            let maxHalfW = max(4, min(center.x - bounds.minX, bounds.maxX - center.x))
+            let maxHalfH = max(4, min(center.y - bounds.minY, bounds.maxY - center.y))
+            if let aspectRatio, aspectRatio > 0 {
+                let scale = min(1, maxHalfW / max(1, halfW), maxHalfH / max(1, halfH))
+                halfW = max(4, halfW * scale)
+                halfH = max(4, halfH * scale)
+                if halfW / halfH > aspectRatio {
+                    halfW = halfH * aspectRatio
+                } else {
+                    halfH = halfW / aspectRatio
+                }
+            } else {
+                halfW = min(halfW, maxHalfW)
+                halfH = min(halfH, maxHalfH)
+            }
+            return CGRect(
+                x: center.x - halfW,
+                y: center.y - halfH,
+                width: halfW * 2,
+                height: halfH * 2
+            ).intersection(bounds)
+        }
         if let aspectRatio, aspectRatio > 0 {
             if [.top, .bottom, .left, .right].contains(handle) {
                 return edgeRatioRect(rect, handle: handle, delta: delta,
@@ -115,6 +301,79 @@ enum CaptureSelectionGeometry {
         }
         return CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                       width: abs(end.x - start.x), height: abs(end.y - start.y)).intersection(bounds)
+    }
+
+    /// Computes a drag-selection rectangle supporting `Shift` (1:1 square lock)
+    /// and `Option` (symmetric expansion around `start`), clamped inside `bounds`.
+    static func dragSelectionRect(from start: CGPoint, to end: CGPoint, bounds: CGRect,
+                                  lockSquare: Bool = false, fromCenter: Bool = false) -> CGRect {
+        guard fromCenter else {
+            return selectionRect(from: start, to: end, bounds: bounds,
+                                 aspectRatio: lockSquare ? 1 : nil)
+        }
+        var halfW = abs(end.x - start.x)
+        var halfH = abs(end.y - start.y)
+        if lockSquare {
+            let side = max(halfW, halfH)
+            halfW = side
+            halfH = side
+        }
+        let maxHalfW = max(0, min(start.x - bounds.minX, bounds.maxX - start.x))
+        let maxHalfH = max(0, min(start.y - bounds.minY, bounds.maxY - start.y))
+        halfW = min(halfW, maxHalfW)
+        halfH = min(halfH, maxHalfH)
+        if lockSquare {
+            let clamped = min(halfW, halfH)
+            halfW = clamped
+            halfH = clamped
+        }
+        return CGRect(x: start.x - halfW, y: start.y - halfH,
+                      width: halfW * 2, height: halfH * 2).intersection(bounds)
+    }
+
+    /// Translates an in-progress drag (`start` + `current`) while holding Space
+    /// without pushing the resulting selection outside `bounds`.
+    static func translatedDrag(start: CGPoint, current: CGPoint, by delta: CGSize,
+                               bounds: CGRect, fromCenter: Bool = false,
+                               lockSquare: Bool = false) -> (start: CGPoint, current: CGPoint) {
+        let rect = dragSelectionRect(from: start, to: current, bounds: bounds,
+                                     lockSquare: lockSquare, fromCenter: fromCenter)
+        let clampedDX = min(max(delta.width, bounds.minX - rect.minX), bounds.maxX - rect.maxX)
+        let clampedDY = min(max(delta.height, bounds.minY - rect.minY), bounds.maxY - rect.maxY)
+        return (
+            CGPoint(x: start.x + clampedDX, y: start.y + clampedDY),
+            CGPoint(x: current.x + clampedDX, y: current.y + clampedDY)
+        )
+    }
+
+    /// Places the `W × H px` size pill cleanly above or below `selection`,
+    /// falling back inside the top-left corner when the selection fills the screen.
+    static func sizeBadgeRect(for selection: CGRect, badgeSize: CGSize, bounds: CGRect,
+                              margin: CGFloat = 6, preferAbove: Bool = true) -> CGRect {
+        let safe = bounds.insetBy(dx: margin, dy: margin)
+        let x = min(max(safe.minX, selection.minX), max(safe.minX, safe.maxX - badgeSize.width))
+        let aboveY = selection.maxY + 6
+        let belowY = selection.minY - badgeSize.height - 6
+        let insideY = selection.maxY - badgeSize.height - 8
+        let y: CGFloat
+        if preferAbove {
+            if aboveY + badgeSize.height <= safe.maxY {
+                y = aboveY
+            } else if belowY >= safe.minY {
+                y = belowY
+            } else {
+                y = min(max(safe.minY, insideY), max(safe.minY, safe.maxY - badgeSize.height))
+            }
+        } else {
+            if belowY >= safe.minY {
+                y = belowY
+            } else if aboveY + badgeSize.height <= safe.maxY {
+                y = aboveY
+            } else {
+                y = min(max(safe.minY, insideY), max(safe.minY, safe.maxY - badgeSize.height))
+            }
+        }
+        return CGRect(x: x, y: y, width: badgeSize.width, height: badgeSize.height)
     }
 
     /// Snaps every edge of a selection rect to physical display pixels so the
@@ -249,6 +508,22 @@ enum CaptureSelectionGeometry {
 
     static func toolbarFrame(selection: CGRect, size: CGSize, visible: CGRect, gap: CGFloat = 10,
                              horizontal: ToolbarHorizontalAlignment = .center) -> CGRect {
+        toolbarFrame(
+            selection: selection,
+            size: size,
+            visible: visible,
+            gap: gap,
+            horizontal: horizontal,
+            attachment: nil
+        )
+    }
+
+    /// Places the toolbar while keeping its current attachment whenever that
+    /// side still fits. This prevents the bar from jumping between edges while
+    /// the user continuously resizes a selection.
+    static func toolbarFrame(selection: CGRect, size: CGSize, visible: CGRect, gap: CGFloat = 10,
+                             horizontal: ToolbarHorizontalAlignment = .center,
+                             attachment: ToolbarAttachment?) -> CGRect {
         let safe = visible.insetBy(dx: 4, dy: 4)
         let centeredX = selection.midX - size.width / 2
         let centeredY = selection.midY - size.height / 2
@@ -264,26 +539,68 @@ enum CaptureSelectionGeometry {
         let x = min(max(safe.minX, preferredX), max(safe.minX, safe.maxX - size.width))
         let y = min(max(safe.minY, centeredY), max(safe.minY, safe.maxY - size.height))
 
-        // Prefer the bottom edge. If the selection is near the bottom, move above;
-        // for a near full-height selection, attach to its right or left edge.
-        let candidates = [
-            CGRect(x: x, y: selection.minY - gap - size.height, width: size.width, height: size.height),
-            CGRect(x: x, y: selection.maxY + gap, width: size.width, height: size.height),
-            CGRect(x: selection.maxX + gap, y: y, width: size.width, height: size.height),
-            CGRect(x: selection.minX - gap - size.width, y: y, width: size.width, height: size.height)
+        let candidates: [ToolbarAttachment: CGRect] = [
+            .below: CGRect(x: x, y: selection.minY - gap - size.height, width: size.width, height: size.height),
+            .above: CGRect(x: x, y: selection.maxY + gap, width: size.width, height: size.height),
+            .right: CGRect(x: selection.maxX + gap, y: y, width: size.width, height: size.height),
+            .left: CGRect(x: selection.minX - gap - size.width, y: y, width: size.width, height: size.height)
         ]
-        if let fitting = candidates.first(where: { safe.contains($0) }) { return fitting }
+        let preferredOrder: [ToolbarAttachment] = [.below, .above, .right, .left]
+        if let attachment, let current = candidates[attachment], safe.contains(current) {
+            return current
+        }
+        if let fitting = preferredOrder.compactMap({ candidates[$0] }).first(where: { safe.contains($0) }) {
+            return fitting
+        }
 
-        let fallback = candidates.max {
+        let fallback = preferredOrder.compactMap { candidates[$0] }.max {
             $0.intersection(safe).width * $0.intersection(safe).height <
                 $1.intersection(safe).width * $1.intersection(safe).height
-        } ?? candidates[0]
+        } ?? candidates[.below]!
         return CGRect(
             x: min(max(safe.minX, fallback.minX), max(safe.minX, safe.maxX - size.width)),
             y: min(max(safe.minY, fallback.minY), max(safe.minY, safe.maxY - size.height)),
             width: size.width,
             height: size.height
         )
+    }
+
+    static func toolbarAttachment(
+        selection: CGRect,
+        size: CGSize,
+        visible: CGRect,
+        gap: CGFloat = 10,
+        horizontal: ToolbarHorizontalAlignment = .center,
+        current: ToolbarAttachment?
+    ) -> ToolbarAttachment {
+        let safe = visible.insetBy(dx: 4, dy: 4)
+        let frame = toolbarFrame(
+            selection: selection,
+            size: size,
+            visible: visible,
+            gap: gap,
+            horizontal: horizontal,
+            attachment: current
+        )
+        if safe.contains(frame) {
+            if let current {
+                let currentFrame = toolbarFrame(
+                    selection: selection,
+                    size: size,
+                    visible: visible,
+                    gap: gap,
+                    horizontal: horizontal,
+                    attachment: current
+                )
+                if currentFrame == frame { return current }
+            }
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            if abs(center.y - (selection.minY - gap - size.height / 2)) < 0.5 { return .below }
+            if abs(center.y - (selection.maxY + gap + size.height / 2)) < 0.5 { return .above }
+            if abs(center.x - (selection.maxX + gap + size.width / 2)) < 0.5 { return .right }
+            if abs(center.x - (selection.minX - gap - size.width / 2)) < 0.5 { return .left }
+        }
+        return .below
     }
 
     static func crop(_ image: NSImage, rect: CGRect, displaySize: CGSize) -> NSImage? {
@@ -626,30 +943,78 @@ enum ScrollCaptureChrome {
 
 enum SelectionChrome {
     static let accent = NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1)
-    static let mask = NSColor(srgbRed: 0.03, green: 0.05, blue: 0.09, alpha: 0.46)
+    static let outerContrast = NSColor.black.withAlphaComponent(0.55)
+    static let innerHighlight = NSColor.white.withAlphaComponent(0.48)
+    static let mask = NSColor(srgbRed: 0.03, green: 0.05, blue: 0.09, alpha: 0.36)
 
-    static func draw(in rect: CGRect, context: CGContext, showsHandles: Bool = true) {
+    static func draw(in rect: CGRect, context: CGContext, showsHandles: Bool = true,
+                     activeHandle: SelectionHandle? = nil) {
         guard rect.width > 0, rect.height > 0 else { return }
         context.saveGState()
 
+        // High-contrast outer dark rim keeps the border crisp on bright white
+        // and blue UI surfaces alike (inspired by Kitty Tools ContrastSelectionBorder).
+        context.setStrokeColor(outerContrast.cgColor)
+        context.setLineWidth(3.0)
+        context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
+
         let border = rect.insetBy(dx: 1, dy: 1)
-        context.setShadow(offset: .zero, blur: 5, color: accent.withAlphaComponent(0.28).cgColor)
+        context.setShadow(offset: .zero, blur: 5, color: accent.withAlphaComponent(0.32).cgColor)
         context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(2)
+        context.setLineWidth(1.75)
         context.stroke(border)
 
         context.setShadow(offset: .zero, blur: 0, color: nil)
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.34).cgColor)
-        context.setLineWidth(0.5)
-        context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
+        context.setStrokeColor(innerHighlight.cgColor)
+        context.setLineWidth(0.6)
+        context.stroke(rect.insetBy(dx: 1.9, dy: 1.9))
+
+        // Highlight the full hovered/dragged edge for unmistakable tactile feedback.
+        if let activeHandle, !activeHandle.isCorner {
+            context.saveGState()
+            context.setStrokeColor(accent.withAlphaComponent(0.45).cgColor)
+            context.setLineWidth(4.5)
+            context.setLineCap(.round)
+            let p1: CGPoint
+            let p2: CGPoint
+            switch activeHandle {
+            case .top:
+                p1 = CGPoint(x: rect.minX + 2, y: rect.maxY - 1)
+                p2 = CGPoint(x: rect.maxX - 2, y: rect.maxY - 1)
+            case .bottom:
+                p1 = CGPoint(x: rect.minX + 2, y: rect.minY + 1)
+                p2 = CGPoint(x: rect.maxX - 2, y: rect.minY + 1)
+            case .left:
+                p1 = CGPoint(x: rect.minX + 1, y: rect.minY + 2)
+                p2 = CGPoint(x: rect.minX + 1, y: rect.maxY - 2)
+            case .right:
+                p1 = CGPoint(x: rect.maxX - 1, y: rect.minY + 2)
+                p2 = CGPoint(x: rect.maxX - 1, y: rect.maxY - 2)
+            default:
+                p1 = .zero; p2 = .zero
+            }
+            if p1 != p2 {
+                context.move(to: p1)
+                context.addLine(to: p2)
+                context.strokePath()
+            }
+            context.restoreGState()
+        }
 
         if showsHandles && rect.width >= 34 && rect.height >= 34 {
             let corners: Set<SelectionHandle> = [.topLeft, .topRight, .bottomRight, .bottomLeft]
             for handle in SelectionHandle.allCases {
                 let point = handle.point(in: rect)
                 let isCorner = corners.contains(handle)
+                let isActive = handle == activeHandle
                 if isCorner {
-                    let dot = CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)
+                    let radius: CGFloat = isActive ? 5.5 : 4
+                    let dot = CGRect(x: point.x - radius, y: point.y - radius,
+                                     width: radius * 2, height: radius * 2)
+                    if isActive {
+                        context.setFillColor(accent.withAlphaComponent(0.28).cgColor)
+                        context.fillEllipse(in: dot.insetBy(dx: -4.5, dy: -4.5))
+                    }
                     context.setFillColor(NSColor.white.withAlphaComponent(0.98).cgColor)
                     context.fillEllipse(in: dot)
                     context.setStrokeColor(accent.cgColor)
@@ -661,13 +1026,22 @@ enum SelectionChrome {
                                       y: point.y - (horizontal ? 2 : 9),
                                       width: horizontal ? 18 : 4,
                                       height: horizontal ? 4 : 18)
+                    let drawnGrip = isActive ? grip.insetBy(dx: horizontal ? -2.5 : -1.5,
+                                                            dy: horizontal ? -1.5 : -2.5) : grip
                     let path = CGPath(roundedRect: grip,
                                       cornerWidth: 2, cornerHeight: 2, transform: nil)
-                    context.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+                    if isActive {
+                        let halo = CGPath(roundedRect: drawnGrip,
+                                          cornerWidth: 3, cornerHeight: 3, transform: nil)
+                        context.setFillColor(accent.withAlphaComponent(0.32).cgColor)
+                        context.addPath(halo)
+                        context.fillPath()
+                    }
+                    context.setFillColor(NSColor.white.withAlphaComponent(0.95).cgColor)
                     context.addPath(path)
                     context.fillPath()
-                    context.setStrokeColor(accent.withAlphaComponent(0.88).cgColor)
-                    context.setLineWidth(1)
+                    context.setStrokeColor(accent.withAlphaComponent(0.92).cgColor)
+                    context.setLineWidth(1.1)
                     context.addPath(path)
                     context.strokePath()
                 }

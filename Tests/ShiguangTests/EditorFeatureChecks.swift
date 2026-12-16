@@ -4471,7 +4471,8 @@ struct EditorFeatureChecks {
             ("code_converter_and_json_model_checks", codeConverterAndJSONModelChecks),
             ("image_watermark_add_and_remove_checks", imageWatermarkAddAndRemoveChecks),
             ("selection_pixel_alignment_checks", selectionPixelAlignmentChecks),
-            ("selection_translation_outside_dismiss_checks", selectionTranslationOutsideDismissChecks)
+            ("selection_translation_outside_dismiss_checks", selectionTranslationOutsideDismissChecks),
+            ("selection_ux_enhancement_checks", selectionUXEnhancementChecks)
         ]
         if !ProcessInfo.processInfo.arguments.contains("--skip-video") { checks.append(("playable_mp4_and_animated_gif_export", movieAndGIF)) }
         var failures = 0
@@ -4895,6 +4896,70 @@ struct EditorFeatureChecks {
                     "Colored tiled watermark not cleanly removed: \(rWmCleaned)/\(rWmCount)")
         try require(Double(rNonWmDmg) / Double(max(1, rNonWm)) < 0.005,
                     "Colored tiled watermark removal damaged clean content: \(rNonWmDmg)/\(rNonWm)")
+
+        // 7. Faint (5%) tiled dark watermark over repeating text rows must still
+        // separate cleanly without locking onto the 1D text-row period.
+        var faintCfg = ImageWatermarkConfig()
+        faintCfg.text = "NookBox 2026"
+        faintCfg.fontSize = 22
+        faintCfg.opacity = 0.05
+        faintCfg.colorHex = "111827"
+        faintCfg.placement = .tiled
+        faintCfg.angleDegrees = -28
+        faintCfg.tileSpacing = 130
+        let markedFaint = try requireValue(ImageWatermarkEngine.applyWatermark(to: singleCleanImg, config: faintCfg), "markedFaint")
+        let restoredFaint = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: markedFaint, shapes: [fullMask], mode: .smartAlpha),
+            "restoredFaint"
+        )
+        try require(ImageWatermarkEngine.didRemoveWatermark, "Faint 5% tiled watermark must be detected and removed")
+        let markedFaintPx = try readRGBA(markedFaint, w: w4, h: h4)
+        let restoredFaintPx = try readRGBA(restoredFaint, w: w4, h: h4)
+        var fWmCount = 0, fWmCleaned = 0, fNonWm = 0, fNonWmDmg = 0
+        for i in 0..<(w4 * h4) {
+            let b = i * 4
+            let dM = max(abs(Int(markedFaintPx[b]) - Int(singleCleanPx[b])),
+                         max(abs(Int(markedFaintPx[b + 1]) - Int(singleCleanPx[b + 1])),
+                             abs(Int(markedFaintPx[b + 2]) - Int(singleCleanPx[b + 2]))))
+            let dR = max(abs(Int(restoredFaintPx[b]) - Int(singleCleanPx[b])),
+                         max(abs(Int(restoredFaintPx[b + 1]) - Int(singleCleanPx[b + 1])),
+                             abs(Int(restoredFaintPx[b + 2]) - Int(singleCleanPx[b + 2]))))
+            if dM > 6 {
+                fWmCount += 1
+                if dR <= 8 { fWmCleaned += 1 }
+            } else {
+                fNonWm += 1
+                if dR > 8 { fNonWmDmg += 1 }
+            }
+        }
+        try require(fWmCount > 500, "Expected faint 5% watermark pixels, got \(fWmCount)")
+        try require(Double(fWmCleaned) / Double(fWmCount) > 0.90,
+                    "Faint 5% tiled watermark not cleanly removed: \(fWmCleaned)/\(fWmCount)")
+        try require(Double(fNonWmDmg) / Double(max(1, fNonWm)) < 0.005,
+                    "Faint 5% watermark removal damaged clean content: \(fNonWmDmg)/\(fNonWm)")
+
+        // 8. Brushing over clean body text (no watermark) in smartAlpha mode must
+        // leave the text untouched and report didRemoveWatermark == false.
+        let cleanBrush: [WatermarkMaskShape] = [.brush(
+            points: [CGPoint(x: 0.20, y: 0.50), CGPoint(x: 0.70, y: 0.50)],
+            normalizedRadius: 0.08
+        )]
+        let cleanAfterBrush = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: singleCleanImg, shapes: cleanBrush, mode: .smartAlpha),
+            "cleanAfterBrush"
+        )
+        try require(!ImageWatermarkEngine.didRemoveWatermark, "Clean text image must not report false watermark removal")
+        let cleanAfterPx = try readRGBA(cleanAfterBrush, w: w4, h: h4)
+        var falseEdits = 0
+        for i in 0..<(w4 * h4) {
+            let b = i * 4
+            if abs(Int(cleanAfterPx[b]) - Int(singleCleanPx[b])) > 2 ||
+               abs(Int(cleanAfterPx[b + 1]) - Int(singleCleanPx[b + 1])) > 2 ||
+               abs(Int(cleanAfterPx[b + 2]) - Int(singleCleanPx[b + 2])) > 2 {
+                falseEdits += 1
+            }
+        }
+        try require(falseEdits == 0, "SmartAlpha brush on clean text must modify 0 pixels, got \(falseEdits)")
     }
 
     static func selectionPixelAlignmentChecks() async throws {
@@ -4949,5 +5014,107 @@ struct EditorFeatureChecks {
             ),
             "Clicking the language picker popup menu must not dismiss the translation panel"
         )
+    }
+
+    static func selectionUXEnhancementChecks() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // 1. Shift square lock & Option center expansion during drag
+        let square = CaptureSelectionGeometry.dragSelectionRect(
+            from: CGPoint(x: 200, y: 200),
+            to: CGPoint(x: 340, y: 260),
+            bounds: bounds,
+            lockSquare: true,
+            fromCenter: false
+        )
+        try require(abs(square.width - square.height) < 0.01 && abs(square.width - 140) < 0.01,
+                    "Shift drag must lock a 1:1 square: \(square)")
+
+        let centered = CaptureSelectionGeometry.dragSelectionRect(
+            from: CGPoint(x: 500, y: 400),
+            to: CGPoint(x: 620, y: 480),
+            bounds: bounds,
+            lockSquare: false,
+            fromCenter: true
+        )
+        try require(abs(centered.midX - 500) < 0.01 && abs(centered.midY - 400) < 0.01 &&
+                    abs(centered.width - 240) < 0.01 && abs(centered.height - 160) < 0.01,
+                    "Option drag must expand symmetrically from start center: \(centered)")
+
+        let centeredSquare = CaptureSelectionGeometry.dragSelectionRect(
+            from: CGPoint(x: 500, y: 400),
+            to: CGPoint(x: 620, y: 430),
+            bounds: bounds,
+            lockSquare: true,
+            fromCenter: true
+        )
+        try require(abs(centeredSquare.midX - 500) < 0.01 && abs(centeredSquare.midY - 400) < 0.01 &&
+                    abs(centeredSquare.width - centeredSquare.height) < 0.01 &&
+                    abs(centeredSquare.width - 240) < 0.01,
+                    "Shift+Option drag must expand a centered square: \(centeredSquare)")
+
+        // 2. Space pan translation clamped within screen bounds
+        let panned = CaptureSelectionGeometry.translatedDrag(
+            start: CGPoint(x: 100, y: 100),
+            current: CGPoint(x: 300, y: 250),
+            by: CGSize(width: -500, height: 40),
+            bounds: bounds
+        )
+        try require(abs(panned.start.x) < 0.01 && abs(panned.current.x - 200) < 0.01 &&
+                    abs(panned.start.y - 140) < 0.01 && abs(panned.current.y - 290) < 0.01,
+                    "Space pan must preserve selection size while clamping inside bounds: \(panned)")
+
+        // 3. Option symmetric handle resize & Shift+Option locked-ratio center resize
+        let initial = CGRect(x: 400, y: 300, width: 200, height: 100)
+        let symResized = CaptureSelectionGeometry.resized(
+            initial,
+            handle: .topRight,
+            delta: CGSize(width: 40, height: 20),
+            bounds: bounds,
+            aspectRatio: nil,
+            fromCenter: true
+        )
+        try require(abs(symResized.midX - initial.midX) < 0.01 && abs(symResized.midY - initial.midY) < 0.01 &&
+                    abs(symResized.width - 280) < 0.01 && abs(symResized.height - 140) < 0.01,
+                    "Option handle resize must scale symmetrically around center: \(symResized)")
+
+        let ratioSym = CaptureSelectionGeometry.resized(
+            initial,
+            handle: .right,
+            delta: CGSize(width: 50, height: 0),
+            bounds: bounds,
+            aspectRatio: 2.0,
+            fromCenter: true
+        )
+        try require(abs(ratioSym.midX - initial.midX) < 0.01 && abs(ratioSym.midY - initial.midY) < 0.01 &&
+                    abs(ratioSym.width / ratioSym.height - 2.0) < 0.01 &&
+                    abs(ratioSym.width - 300) < 0.01,
+                    "Shift+Option edge resize must keep center and aspect ratio: \(ratioSym)")
+
+        // 4. Smart size badge placement stays inside bounds even for full-screen selections
+        let fullBadge = CaptureSelectionGeometry.sizeBadgeRect(
+            for: bounds,
+            badgeSize: CGSize(width: 140, height: 22),
+            bounds: bounds
+        )
+        try require(bounds.contains(fullBadge), "Full-screen size badge must fall back inside bounds: \(fullBadge)")
+
+        // 5. Last selection region persistence & multi-screen local projection
+        let suiteName = "dev.shiguang.tests.selectionMemory.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let savedGlobal = CGRect(x: 1500, y: 120, width: 420, height: 280)
+        SelectionRegionMemory.save(savedGlobal, in: defaults)
+        let loaded = try requireValue(SelectionRegionMemory.load(in: defaults), "Last region must persist")
+        try require(loaded == savedGlobal, "Loaded last region must match saved rect")
+        let secondScreen = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+        let projected = try requireValue(
+            SelectionRegionMemory.localRect(on: secondScreen, savedRect: loaded),
+            "Saved region on secondary display must project into local screen coordinates"
+        )
+        try require(projected == CGRect(x: 60, y: 120, width: 420, height: 280),
+                    "Unexpected projected local rect: \(projected)")
+        try require(SelectionRegionMemory.localRect(on: bounds, savedRect: loaded) == nil,
+                    "Saved region on another display must not project onto non-intersecting screen")
     }
 }

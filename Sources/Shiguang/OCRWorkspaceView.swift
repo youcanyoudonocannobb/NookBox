@@ -53,18 +53,7 @@ struct OCRWorkspaceView: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            headerRow(showsButtonLabels: true)
-            headerRow(showsButtonLabels: false)
-        }
-        .padding(.trailing, 18)
-        .frame(height: 50)
-        .background(Palette.barBg)
-        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
-    }
-
-    private func headerRow(showsButtonLabels: Bool) -> some View {
-        HStack(spacing: showsButtonLabels ? 10 : 7) {
+        HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Text("OCR 文字识别")
                     .font(.system(size: 14.5, weight: .bold))
@@ -91,7 +80,7 @@ struct OCRWorkspaceView: View {
             }
             .padding(.leading, 86)
 
-            Spacer(minLength: showsButtonLabels ? 12 : 8)
+            Spacer(minLength: 10)
 
             MSnipSegmentedControl(
                 options: modeOptions,
@@ -99,9 +88,11 @@ struct OCRWorkspaceView: View {
                 compact: true
             )
             .disabled(model.isBusy)
-
-            MSnipThemeToggleButton(model: model, showsLabel: showsButtonLabels)
         }
+        .padding(.trailing, 18)
+        .frame(height: 50)
+        .background(Palette.barBg)
+        .alignWindowTrafficLights(headerHeight: 50, leadingInset: 18)
     }
 
     private var imagePanel: some View {

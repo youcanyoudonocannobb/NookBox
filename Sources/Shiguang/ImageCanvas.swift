@@ -120,6 +120,7 @@ private struct CanvasStyle: Equatable {
 final class NativeImageCanvas: NSView, NSTextViewDelegate {
     enum SelectionDrag { case began, changed, ended }
     var onSelectionDrag: ((NSEvent, SelectionDrag) -> Void)?
+    var onDoubleClickEmpty: (() -> Void)?
     var onMark: ((Mark) -> Void)?
     var onBeginMarkEdit: ((UUID) -> Void)?
     var onUpdateMark: ((Mark) -> Void)?
@@ -889,6 +890,11 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         }
 
         if tool == .pointer || event.modifierFlags.contains(.option) {
+            if inPlace && tool == .pointer && enabled && event.clickCount == 2 &&
+               event.modifierFlags.intersection([.option, .command, .control, .shift]).isEmpty {
+                onDoubleClickEmpty?()
+                return
+            }
             if inPlace && viewport.zoom <= 1.001 && enabled {
                 isMovingSelection = true
                 NSCursor.closedHand.set()
