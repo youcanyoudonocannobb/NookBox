@@ -3,6 +3,12 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct PDFEditUndoSnapshot {
+    let documentData: Data
+    let session: PDFEditSession
+    let selectedPageIndex: Int
+}
+
 struct PDFToolboxView: View {
     @ObservedObject var model: AppModel
 
@@ -26,14 +32,16 @@ struct PDFToolboxView: View {
     }
 
     enum InspectorSection: String, CaseIterable, Identifiable {
-        case text
+        case content
+        case annotation
         case watermark
         case splitAndInfo
 
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .text: return "文字"
+            case .content: return "内容"
+            case .annotation: return "批注"
             case .watermark: return "水印"
             case .splitAndInfo: return "拆分/信息"
             }
@@ -55,11 +63,23 @@ struct PDFToolboxView: View {
     @StoredState private var editSourceURL: URL?
     @StoredState private var editRevision = 0
     @StoredState private var selectedPageIndex = 0
-    @StoredState private var undoStack: [Data] = []
-    @StoredState private var inspectorSection: InspectorSection = .text
+    @StoredState private var undoStack: [PDFEditUndoSnapshot] = []
+    @StoredState private var inspectorSection: InspectorSection = .content
     @StoredState private var zoomScale: CGFloat = 1.0
     @StoredState private var zoomRequestSerial = 0
     @StoredState private var autoFitSerial = 0
+
+    // In-place content editing (text + images)
+    @StoredState private var editSession = PDFEditSession()
+    @StoredState private var selectedElementID: UUID?
+    @StoredState private var insertTextMode = false
+
+    // Draft values for the selected text element
+    @StoredState private var draftText = ""
+    @StoredState private var draftFontSize: Double = 16
+    @StoredState private var draftColorHex = "111827"
+    @StoredState private var draftBold = false
+    @StoredState private var draftItalic = false
 
     // Text annotation controls
     @StoredState private var annotationText = ""
@@ -83,6 +103,7 @@ struct PDFToolboxView: View {
     @StoredState private var statusIsError = false
 
     private static let colorPresets = ["111827", "E11D48", "0C6EF3", "16A34A", "D97706", "6B7280"]
+    private static let textColorPresets = ["111827", "E11D48", "0C6EF3", "16A34A", "D97706", "6B7280", "FFFFFF"]
 
     private var subModeOptions: [MSnipSegmentOption<SubMode>] {
         SubMode.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
@@ -94,6 +115,10 @@ struct PDFToolboxView: View {
 
     private var inspectorOptions: [MSnipSegmentOption<InspectorSection>] {
         InspectorSection.allCases.map { MSnipSegmentOption(id: $0, title: $0.title) }
+    }
+
+    private var imageContentModeOptions: [MSnipSegmentOption<PDFImageContentMode>] {
+        PDFImageContentMode.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, localized: false) }
     }
 
     var body: some View {
@@ -193,7 +218,7 @@ struct PDFToolboxView: View {
                     Button {
                         if let doc = editDocument {
                             let base = editSourceURL?.deletingPathExtension().lastPathComponent ?? "NookBox-Edited"
-                            savePDFWithPanel(doc, suggestedName: "\(base)-edited.pdf")
+                            savePDFWithPanel(exportedDocument(doc), suggestedName: "\(base)-edited.pdf")
                         }
                     } label: {
                         Label("导出 PDF", systemImage: "square.and.arrow.down")
@@ -435,7 +460,7 @@ struct PDFToolboxView: View {
                         .foregroundStyle(Palette.accent)
                     Text("拖入 PDF 文件，或点击打开开始修改")
                         .font(.system(size: 13.5, weight: .semibold))
-                    Text("支持页面重排、旋转、删除、合并其他 PDF/图片、添加文字批注、加水印、拆分页面与编辑文档属性")
+                    Text("支持直接点击修改 PDF 中的文字与图片（替换文字、改字号颜色、替换/移动/缩放图片），以及页面重排、旋转、删除、合并、水印、拆分与属性修改")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Palette.muted)
                         .multilineTextAlignment(.center)
@@ -452,6 +477,9 @@ struct PDFToolboxView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(isDropTargeted ? Palette.accentSoft.opacity(0.4) : Palette.background)
             }
+        }
+        .onChange(of: selectedPageIndex) { _, newIndex in
+            handlePageSelectionChange(newIndex)
         }
     }
 
@@ -504,7 +532,17 @@ struct PDFToolboxView: View {
 
     private func thumbnailCard(document: PDFDocument, index: Int) -> some View {
         let isSelected = index == selectedPageIndex
-        let thumb = document.page(at: index)?.thumbnail(of: NSSize(width: 96, height: 126), for: .mediaBox)
+        let thumb: NSImage?
+        if let page = document.page(at: index),
+           editSession.pages[index]?.hasChanges == true {
+            thumb = PDFEditRenderer.thumbnailImage(
+                page: page,
+                pageState: editSession.pageState(index),
+                maxSize: CGSize(width: 192, height: 252)
+            )
+        } else {
+            thumb = document.page(at: index)?.thumbnail(of: NSSize(width: 96, height: 126), for: .mediaBox)
+        }
         return Button {
             selectedPageIndex = index
         } label: {
@@ -563,13 +601,28 @@ struct PDFToolboxView: View {
 
     private func centerCanvas(document: PDFDocument) -> some View {
         VStack(spacing: 0) {
-            PDFKitCanvasView(
+            PDFEditCanvasView(
                 document: document,
                 revision: editRevision,
-                selectedPageIndex: $selectedPageIndex,
-                zoomScale: zoomScale,
-                zoomRequestSerial: zoomRequestSerial,
-                autoFitSerial: autoFitSerial
+                pageIndex: selectedPageIndex,
+                session: editSession,
+                selectedID: selectedElementID,
+                insertTextMode: insertTextMode,
+                zoomScale: $zoomScale,
+                resetSerial: autoFitSerial,
+                onSelect: { id in selectElement(id) },
+                onBeginUndoableChange: { pushUndoSnapshot() },
+                onSessionChange: { updated in editSession = updated },
+                onInteractionEnd: {
+                    editRevision += 1
+                    setStatus("已更新图片位置或尺寸")
+                },
+                onInsertText: { point in insertTextOnCurrentPage(at: point) },
+                onDeleteSelected: { deleteSelectedElement() },
+                onCancelModes: {
+                    insertTextMode = false
+                    selectElement(nil)
+                }
             )
             Rectangle().fill(Palette.line).frame(height: 1)
             HStack(spacing: 8) {
@@ -620,7 +673,9 @@ struct PDFToolboxView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch inspectorSection {
-                    case .text:
+                    case .content:
+                        contentControls(document: document)
+                    case .annotation:
                         textAnnotationControls
                     case .watermark:
                         watermarkControls
@@ -634,6 +689,316 @@ struct PDFToolboxView: View {
         .padding(12)
         .frame(width: 248)
         .background(Palette.panel)
+    }
+
+    // MARK: - Content Editing Controls
+
+    private var currentPageEditState: PDFPageEditState {
+        editSession.pageState(selectedPageIndex)
+    }
+
+    private var selectedTextElement: PDFEditableText? {
+        guard let selectedElementID else { return nil }
+        return currentPageEditState.texts.first { $0.id == selectedElementID }
+    }
+
+    private var selectedImageElement: PDFEditableImage? {
+        guard let selectedElementID else { return nil }
+        return currentPageEditState.images.first { $0.id == selectedElementID }
+    }
+
+    private var textDraftIsDirty: Bool {
+        guard let text = selectedTextElement else { return false }
+        return draftText != text.text
+            || abs(Double(text.fontSize) - draftFontSize) > 0.01
+            || draftColorHex.uppercased() != text.colorHex.uppercased()
+            || draftBold != text.isBold
+            || draftItalic != text.isItalic
+    }
+
+    private var draftColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(hex: draftColorHex) },
+            set: { newColor in
+                let nsColor = NSColor(newColor).usingColorSpace(.sRGB) ?? .black
+                let r = Int((min(max(nsColor.redComponent, 0), 1) * 255).rounded())
+                let g = Int((min(max(nsColor.greenComponent, 0), 1) * 255).rounded())
+                let b = Int((min(max(nsColor.blueComponent, 0), 1) * 255).rounded())
+                draftColorHex = String(format: "%02X%02X%02X", r, g, b)
+            }
+        )
+    }
+
+    private func contentControls(document: PDFDocument) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let text = selectedTextElement {
+                selectedTextEditor(text)
+            } else if let image = selectedImageElement {
+                selectedImageEditor(image)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("编辑页面文字与图片")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("点击页面中的文字可修改内容、字号与颜色；点击图片可替换、移动、缩放或删除。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Rectangle().fill(Palette.divider).frame(height: 1)
+            addContentControls()
+        }
+    }
+
+    private func selectedTextEditor(_ element: PDFEditableText) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "textformat")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                Text(element.isInserted ? "新增文字" : "编辑文字")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 4)
+                if element.isModified && !element.isInserted {
+                    Button("还原") {
+                        resetSelectedText()
+                    }
+                    .buttonStyle(QuietButton())
+                }
+            }
+
+            TextField("文字内容", text: $draftText, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+                .lineLimit(2...6)
+
+            HStack(spacing: 8) {
+                Text("字号 \(Int(draftFontSize.rounded())) pt")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.secondaryInk)
+                Slider(value: $draftFontSize, in: 6...96, step: 1)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    draftBold.toggle()
+                } label: {
+                    Text("B")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 26, height: 26)
+                        .foregroundStyle(draftBold ? Color.white : Palette.ink)
+                        .background(draftBold ? Palette.accent : Palette.controlBg,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Palette.line, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("加粗")
+
+                Button {
+                    draftItalic.toggle()
+                } label: {
+                    Text("I")
+                        .font(.system(size: 12, weight: .medium))
+                        .italic()
+                        .frame(width: 26, height: 26)
+                        .foregroundStyle(draftItalic ? Color.white : Palette.ink)
+                        .background(draftItalic ? Palette.accent : Palette.controlBg,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Palette.line, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("斜体")
+
+                Spacer(minLength: 4)
+
+                Text("文字颜色")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.secondaryInk)
+                ColorPicker("", selection: draftColorBinding, supportsOpacity: false)
+                    .labelsHidden()
+            }
+
+            HStack(spacing: 6) {
+                ForEach(Self.textColorPresets, id: \.self) { hex in
+                    Button {
+                        draftColorHex = hex
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: hex))
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle()
+                                    .stroke(draftColorHex.uppercased() == hex
+                                            ? Palette.accent
+                                            : (hex == "FFFFFF" ? Palette.line : Color.clear),
+                                            lineWidth: draftColorHex.uppercased() == hex ? 2.2 : 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("#\(hex)")
+                }
+            }
+
+            HStack(spacing: 6) {
+                Button {
+                    applyTextDraft()
+                } label: {
+                    Text(element.isInserted ? "应用文字" : "应用修改")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AccentButton())
+                .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !textDraftIsDirty)
+
+                Button {
+                    deleteSelectedElement()
+                } label: {
+                    Text("删除文字")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(QuietButton())
+            }
+
+            Text("应用后会以原文字的底色覆盖原位置并绘制新文字，支持自动换行。")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func selectedImageEditor(_ image: PDFEditableImage) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "photo")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                Text(image.isInserted ? "新增图片" : "编辑图片")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 4)
+                if image.isModified && !image.isInserted {
+                    Button("还原") {
+                        resetSelectedImage()
+                    }
+                    .buttonStyle(QuietButton())
+                }
+            }
+
+            Group {
+                if let data = image.imageData ?? image.originalData, let nsImage = NSImage(data: data) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 24, weight: .light))
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: 120)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Palette.line, lineWidth: 1)
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("页面尺寸：\(Int(image.bounds.width.rounded())) × \(Int(image.bounds.height.rounded())) pt")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.secondaryInk)
+                if let pixelSize = image.pixelSize {
+                    Text("图片像素：\(Int(pixelSize.width)) × \(Int(pixelSize.height))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.secondaryInk)
+                }
+                if let name = image.imageName {
+                    Text(name)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+
+            if image.imageData != nil || image.isInserted {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("显示方式")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.secondaryInk)
+                    MSnipSegmentedControl(
+                        options: imageContentModeOptions,
+                        selection: Binding(
+                            get: { image.contentMode },
+                            set: { setImageContentMode($0) }
+                        ),
+                        compact: true
+                    )
+                }
+            }
+
+            Button {
+                replaceSelectedImage()
+            } label: {
+                Label("替换图片…", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(AccentButton())
+
+            Button {
+                deleteSelectedElement()
+            } label: {
+                Text("删除图片")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(QuietButton())
+
+            Text("在页面上拖动图片可移动位置，拖动四角可等比缩放；按 Delete 也可删除。")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func addContentControls() -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("添加内容")
+                .font(.system(size: 12, weight: .semibold))
+
+            Button {
+                toggleInsertTextMode()
+            } label: {
+                Label(insertTextMode ? "取消添加文字" : "在页面添加文字",
+                      systemImage: insertTextMode ? "xmark.circle" : "text.badge.plus")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(QuietButton())
+
+            if insertTextMode {
+                Text("请在页面中点击要放置文字的位置")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.accent)
+            }
+
+            Button {
+                insertImageWithPanel()
+            } label: {
+                Label("添加图片…", systemImage: "photo.badge.plus")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(QuietButton())
+        }
     }
 
     private var textAnnotationControls: some View {
@@ -875,8 +1240,10 @@ struct PDFToolboxView: View {
         editDocument = editable
         editSourceURL = nil
         undoStack.removeAll()
+        resetContentEditing()
         selectedPageIndex = 0
         syncMetadataFields(from: editable)
+        ensurePageDetected()
         editRevision += 1
         autoFitSerial += 1
         subMode = .edit
@@ -901,8 +1268,10 @@ struct PDFToolboxView: View {
         editDocument = doc
         editSourceURL = url
         undoStack.removeAll()
+        resetContentEditing()
         selectedPageIndex = 0
         syncMetadataFields(from: doc)
+        ensurePageDetected()
         editRevision += 1
         autoFitSerial += 1
         setStatus("已打开 \(url.lastPathComponent)（\(doc.pageCount) 页）")
@@ -910,15 +1279,20 @@ struct PDFToolboxView: View {
 
     private func pushUndoSnapshot() {
         guard let data = editDocument?.dataRepresentation() else { return }
-        undoStack.append(data)
+        undoStack.append(PDFEditUndoSnapshot(documentData: data, session: editSession, selectedPageIndex: selectedPageIndex))
         if undoStack.count > 15 { undoStack.removeFirst() }
     }
 
     private func undoEdit() {
-        guard let previous = undoStack.popLast(), let restored = PDFDocument(data: previous) else { return }
+        guard let snapshot = undoStack.popLast(),
+              let restored = PDFDocument(data: snapshot.documentData) else { return }
         editDocument = restored
-        selectedPageIndex = min(selectedPageIndex, max(0, restored.pageCount - 1))
+        editSession = snapshot.session
+        selectedElementID = nil
+        insertTextMode = false
+        selectedPageIndex = min(max(0, snapshot.selectedPageIndex), max(0, restored.pageCount - 1))
         syncMetadataFields(from: restored)
+        ensurePageDetected()
         editRevision += 1
         setStatus("已撤销上一步修改")
     }
@@ -928,8 +1302,12 @@ struct PDFToolboxView: View {
         let target = selectedPageIndex + delta
         guard target >= 0, target < doc.pageCount else { return }
         pushUndoSnapshot()
-        PDFToolbox.movePage(in: doc, from: selectedPageIndex, to: target)
+        let source = selectedPageIndex
+        PDFToolbox.movePage(in: doc, from: source, to: target)
+        editSession.movePage(from: source, to: target)
+        selectedElementID = nil
         selectedPageIndex = target
+        ensurePageDetected()
         editRevision += 1
         setStatus("已移动到第 \(target + 1) 页")
     }
@@ -946,8 +1324,13 @@ struct PDFToolboxView: View {
         guard let doc = editDocument else { return }
         pushUndoSnapshot()
         do {
-            try PDFToolbox.deletePage(in: doc, at: selectedPageIndex)
-            selectedPageIndex = min(selectedPageIndex, max(0, doc.pageCount - 1))
+            let removedIndex = selectedPageIndex
+            try PDFToolbox.deletePage(in: doc, at: removedIndex)
+            editSession.removePage(at: removedIndex)
+            selectedElementID = nil
+            insertTextMode = false
+            selectedPageIndex = min(removedIndex, max(0, doc.pageCount - 1))
+            ensurePageDetected()
             editRevision += 1
             setStatus("已删除页面，剩余 \(doc.pageCount) 页")
         } catch {
@@ -971,7 +1354,9 @@ struct PDFToolboxView: View {
         do {
             let incoming = try PDFToolbox.convertFiles(urls, pageSize: .a4Portrait)
             pushUndoSnapshot()
+            let insertIndex = min(max(0, selectedPageIndex + 1), doc.pageCount)
             PDFToolbox.appendDocument(incoming, to: doc, after: selectedPageIndex)
+            editSession.insertPages(count: incoming.pageCount, at: insertIndex)
             editRevision += 1
             setStatus("已合并插入 \(incoming.pageCount) 页")
         } catch {
@@ -1021,8 +1406,9 @@ struct PDFToolboxView: View {
 
     private func extractPagesWithPanel(from document: PDFDocument) {
         do {
-            let indices = try PDFToolbox.parsePageRanges(extractRangeText, totalPages: document.pageCount)
-            let extracted = try PDFToolbox.extractPages(from: document, zeroBasedIndices: indices)
+            let source = exportedDocument(document)
+            let indices = try PDFToolbox.parsePageRanges(extractRangeText, totalPages: source.pageCount)
+            let extracted = try PDFToolbox.extractPages(from: source, zeroBasedIndices: indices)
             let base = editSourceURL?.deletingPathExtension().lastPathComponent ?? "NookBox"
             savePDFWithPanel(extracted, suggestedName: "\(base)-pages.pdf")
         } catch {
@@ -1046,11 +1432,339 @@ struct PDFToolboxView: View {
 
     private func saveEditedInPlace(to url: URL) {
         guard let doc = editDocument else { return }
-        if doc.write(to: url) {
-            setStatus("已保存到 \(url.lastPathComponent)")
+        let output = exportedDocument(doc)
+        if output.write(to: url) {
+            let count = editSession.modificationCount
+            setStatus(count > 0 ? "已保存 \(count) 处内容修改到 \(url.lastPathComponent)" : "已保存到 \(url.lastPathComponent)")
         } else {
             setStatus("保存失败，请尝试「导出 PDF」另存为新文件", isError: true)
         }
+    }
+
+    private func exportedDocument(_ doc: PDFDocument) -> PDFDocument {
+        guard editSession.hasChanges else { return doc }
+        if let flattened = PDFEditRenderer.flatten(document: doc, session: editSession) {
+            return flattened
+        }
+        setStatus("应用内容修改失败，已保留原文档内容", isError: true)
+        return doc
+    }
+
+
+    // MARK: - Content Editing Actions
+
+    private func resetContentEditing() {
+        editSession = PDFEditSession()
+        selectedElementID = nil
+        insertTextMode = false
+        draftText = ""
+        draftFontSize = 16
+        draftColorHex = "111827"
+        draftBold = false
+        draftItalic = false
+    }
+
+    private func ensurePageDetected() {
+        guard let doc = editDocument,
+              selectedPageIndex >= 0, selectedPageIndex < doc.pageCount,
+              let page = doc.page(at: selectedPageIndex) else { return }
+        editSession.ensureDetected(page: page, pageIndex: selectedPageIndex)
+    }
+
+    private func handlePageSelectionChange(_ newIndex: Int) {
+        insertTextMode = false
+        if let id = selectedElementID {
+            let state = editSession.pageState(newIndex)
+            let exists = state.texts.contains { $0.id == id } || state.images.contains { $0.id == id }
+            if !exists { selectedElementID = nil }
+        }
+        ensurePageDetected()
+    }
+
+    private func selectElement(_ id: UUID?) {
+        guard selectedElementID != id else { return }
+        selectedElementID = id
+        guard let id else { return }
+        inspectorSection = .content
+        insertTextMode = false
+        if let text = selectedTextElement {
+            syncDrafts(from: text)
+        } else {
+            ensureImagePreviewIfNeeded(for: id)
+        }
+    }
+
+    private func syncDrafts(from text: PDFEditableText) {
+        draftText = text.text
+        draftFontSize = Double(text.fontSize)
+        draftColorHex = text.colorHex
+        draftBold = text.isBold
+        draftItalic = text.isItalic
+    }
+
+    private func ensureImagePreviewIfNeeded(for id: UUID) {
+        guard let doc = editDocument, let page = doc.page(at: selectedPageIndex) else { return }
+        var state = editSession.pageState(selectedPageIndex)
+        guard let idx = state.images.firstIndex(where: { $0.id == id }) else { return }
+        let image = state.images[idx]
+        guard image.imageData == nil, image.originalData == nil, let rect = image.originalBounds else { return }
+        let pixelWidth = image.pixelSize?.width ?? 0
+        let scale = min(3, max(2, pixelWidth > 0 ? pixelWidth / max(1, rect.width) : 2))
+        guard let data = PDFContentDetector.renderRegionPNGData(page: page, rect: rect, scale: scale) else { return }
+        state.images[idx].originalData = data
+        editSession.pages[selectedPageIndex] = state
+    }
+
+    private func applyTextDraft() {
+        guard let id = selectedElementID else { return }
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            setStatus("文字内容不能为空", isError: true)
+            return
+        }
+        var state = editSession.pageState(selectedPageIndex)
+        guard let idx = state.texts.firstIndex(where: { $0.id == id }) else { return }
+        let element = state.texts[idx]
+        let newSize = CGFloat(min(200, max(4, draftFontSize))).rounded()
+        let newColor = draftColorHex.uppercased()
+        let changed = element.text != draftText
+            || abs(element.fontSize - newSize) > 0.01
+            || element.colorHex.uppercased() != newColor
+            || element.isBold != draftBold
+            || element.isItalic != draftItalic
+            || element.isDeleted
+        guard changed else { return }
+        pushUndoSnapshot()
+        var updated = element
+        updated.text = draftText
+        updated.fontSize = newSize
+        updated.colorHex = newColor
+        updated.isBold = draftBold
+        updated.isItalic = draftItalic
+        updated.isDeleted = false
+        state.texts[idx] = updated
+        editSession.pages[selectedPageIndex] = state
+        draftFontSize = Double(newSize)
+        editRevision += 1
+        setStatus(element.isInserted ? "已添加文字" : "已更新第 \(selectedPageIndex + 1) 页文字")
+    }
+
+    private func deleteSelectedElement() {
+        guard let id = selectedElementID else { return }
+        var state = editSession.pageState(selectedPageIndex)
+        if let idx = state.texts.firstIndex(where: { $0.id == id }) {
+            let inserted = state.texts[idx].isInserted
+            pushUndoSnapshot()
+            if inserted {
+                state.texts.remove(at: idx)
+            } else {
+                state.texts[idx].isDeleted = true
+            }
+            editSession.pages[selectedPageIndex] = state
+            selectedElementID = nil
+            editRevision += 1
+            setStatus(inserted ? "已删除新增文字" : "已删除该文字（保留底色覆盖）")
+        } else if let idx = state.images.firstIndex(where: { $0.id == id }) {
+            let inserted = state.images[idx].isInserted
+            pushUndoSnapshot()
+            if inserted {
+                state.images.remove(at: idx)
+            } else {
+                state.images[idx].isDeleted = true
+            }
+            editSession.pages[selectedPageIndex] = state
+            selectedElementID = nil
+            editRevision += 1
+            setStatus(inserted ? "已删除新增图片" : "已删除该图片（保留底色覆盖）")
+        }
+    }
+
+    private func resetSelectedText() {
+        guard let id = selectedElementID else { return }
+        var state = editSession.pageState(selectedPageIndex)
+        guard let idx = state.texts.firstIndex(where: { $0.id == id }) else { return }
+        let element = state.texts[idx]
+        guard !element.isInserted, let originalText = element.originalText,
+              let originalBounds = element.originalBounds, element.isModified else { return }
+        pushUndoSnapshot()
+        var updated = element
+        updated.text = originalText
+        updated.fontSize = element.originalFontSize
+        updated.colorHex = element.originalColorHex
+        updated.isBold = element.originalBold
+        updated.isItalic = element.originalItalic
+        updated.bounds = originalBounds
+        updated.isDeleted = false
+        state.texts[idx] = updated
+        editSession.pages[selectedPageIndex] = state
+        syncDrafts(from: updated)
+        editRevision += 1
+        setStatus("已还原为原文")
+    }
+
+    private func resetSelectedImage() {
+        guard let id = selectedElementID else { return }
+        var state = editSession.pageState(selectedPageIndex)
+        guard let idx = state.images.firstIndex(where: { $0.id == id }) else { return }
+        let element = state.images[idx]
+        guard !element.isInserted, let originalBounds = element.originalBounds, element.isModified else { return }
+        pushUndoSnapshot()
+        var updated = element
+        updated.bounds = originalBounds
+        updated.imageData = nil
+        updated.imageName = nil
+        updated.pixelSize = element.originalPixelSize
+        updated.contentMode = .fit
+        updated.isDeleted = false
+        state.images[idx] = updated
+        editSession.pages[selectedPageIndex] = state
+        editRevision += 1
+        setStatus("已还原图片")
+    }
+
+    private func setImageContentMode(_ mode: PDFImageContentMode) {
+        guard let id = selectedElementID else { return }
+        var state = editSession.pageState(selectedPageIndex)
+        guard let idx = state.images.firstIndex(where: { $0.id == id }),
+              state.images[idx].contentMode != mode else { return }
+        pushUndoSnapshot()
+        state.images[idx].contentMode = mode
+        editSession.pages[selectedPageIndex] = state
+        editRevision += 1
+        setStatus(mode == .fit ? "图片显示方式：等比适应" : "图片显示方式：填充裁剪")
+    }
+
+    private func toggleInsertTextMode() {
+        insertTextMode.toggle()
+        if insertTextMode {
+            selectedElementID = nil
+            inspectorSection = .content
+            setStatus("请在页面上点击要添加文字的位置")
+        } else {
+            clearStatus()
+        }
+    }
+
+    private func insertTextOnCurrentPage(at pagePoint: CGPoint) {
+        guard let doc = editDocument, let page = doc.page(at: selectedPageIndex) else { return }
+        let box = page.bounds(for: .mediaBox)
+        let fontSize: CGFloat = min(28, max(12, box.width * 0.028)).rounded()
+        let width = min(320, max(120, box.width * 0.45))
+        let height = ceil(fontSize * 1.35)
+        let margin: CGFloat = 12
+        let x = min(max(pagePoint.x, box.minX + margin), max(box.minX + margin, box.maxX - width - margin))
+        let top = min(max(pagePoint.y, box.minY + height + margin), max(box.minY + height + margin, box.maxY - margin))
+        let bounds = CGRect(x: x, y: top - height, width: width, height: height)
+        let element = PDFEditableText(
+            id: UUID(),
+            bounds: bounds,
+            originalText: nil,
+            originalBounds: nil,
+            originalFontSize: fontSize,
+            originalColorHex: "111827",
+            originalBold: false,
+            originalItalic: false,
+            fontName: nil,
+            text: "新文字",
+            fontSize: fontSize,
+            colorHex: "111827",
+            isBold: false,
+            isItalic: false,
+            backgroundHex: "FFFFFF",
+            isDeleted: false
+        )
+        pushUndoSnapshot()
+        var state = editSession.pageState(selectedPageIndex)
+        state.texts.append(element)
+        editSession.pages[selectedPageIndex] = state
+        insertTextMode = false
+        selectedElementID = element.id
+        inspectorSection = .content
+        syncDrafts(from: element)
+        editRevision += 1
+        setStatus("已添加文字，可在右侧修改内容")
+    }
+
+    private func insertImageWithPanel() {
+        guard let doc = editDocument, let page = doc.page(at: selectedPageIndex) else { return }
+        let panel = NSOpenPanel()
+        panel.title = L("选择要插入的图片")
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let data = try? Data(contentsOf: url),
+              let pixelSize = PDFImageCodec.pixelSize(of: data),
+              PDFImageCodec.cgImage(from: data) != nil else {
+            setStatus("无法读取该图片文件", isError: true)
+            return
+        }
+        let box = page.bounds(for: .mediaBox)
+        let maxWidth = box.width * 0.5
+        let maxHeight = box.height * 0.5
+        let fit = min(maxWidth / max(1, pixelSize.width), maxHeight / max(1, pixelSize.height), 3)
+        var width = pixelSize.width * fit
+        var height = pixelSize.height * fit
+        let shortest = min(width, height)
+        if shortest < 24 {
+            let upscale = 24 / max(0.001, shortest)
+            width *= upscale
+            height *= upscale
+            let overflow = max(width / maxWidth, height / maxHeight)
+            if overflow > 1 {
+                width /= overflow
+                height /= overflow
+            }
+        }
+        let rect = CGRect(x: box.midX - width / 2, y: box.midY - height / 2, width: width, height: height)
+        let element = PDFEditableImage(
+            id: UUID(),
+            bounds: rect,
+            originalBounds: nil,
+            pixelSize: pixelSize,
+            originalPixelSize: nil,
+            backgroundHex: "FFFFFF",
+            imageData: data,
+            originalData: nil,
+            imageName: url.lastPathComponent,
+            contentMode: .fit,
+            isDeleted: false
+        )
+        pushUndoSnapshot()
+        var state = editSession.pageState(selectedPageIndex)
+        state.images.append(element)
+        editSession.pages[selectedPageIndex] = state
+        selectedElementID = element.id
+        inspectorSection = .content
+        insertTextMode = false
+        editRevision += 1
+        setStatus("已添加图片，可拖动或拖动四角缩放")
+    }
+
+    private func replaceSelectedImage() {
+        guard let id = selectedElementID, selectedImageElement != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = L("选择要替换的图片")
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let data = try? Data(contentsOf: url),
+              let pixelSize = PDFImageCodec.pixelSize(of: data),
+              PDFImageCodec.cgImage(from: data) != nil else {
+            setStatus("无法读取该图片文件", isError: true)
+            return
+        }
+        var state = editSession.pageState(selectedPageIndex)
+        guard let idx = state.images.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        state.images[idx].imageData = data
+        state.images[idx].imageName = url.lastPathComponent
+        state.images[idx].pixelSize = pixelSize
+        state.images[idx].isDeleted = false
+        editSession.pages[selectedPageIndex] = state
+        editRevision += 1
+        setStatus("已替换图片：\(url.lastPathComponent)")
     }
 
     private func savePDFWithPanel(_ document: PDFDocument, suggestedName: String) {

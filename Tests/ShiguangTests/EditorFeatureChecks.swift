@@ -4520,6 +4520,383 @@ struct EditorFeatureChecks {
         try require(threwLastPageError, "Deleting the only remaining page must fail safely")
     }
 
+    static func pdfContentEditChecks() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nookbox-pdf-content-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        func makePNG(_ color: NSColor, width: Int, height: Int) throws -> Data {
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0
+            )!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            color.setFill()
+            NSRect(x: 0, y: 0, width: width, height: height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            return try requireValue(rep.representation(using: .png, properties: [:]), "PNG encoding failed")
+        }
+
+        func rasterContainsColor(
+            _ raster: PDFPageRaster,
+            in rect: CGRect,
+            step: CGFloat = 0.6,
+            match: (CGFloat, CGFloat, CGFloat) -> Bool
+        ) -> Bool {
+            let area = rect.intersection(raster.box)
+            guard area.width > 1, area.height > 1 else { return false }
+            var y = area.minY
+            while y <= area.maxY {
+                var x = area.minX
+                while x <= area.maxX {
+                    if let c = raster.color(at: CGPoint(x: x, y: y)), match(c.r, c.g, c.b) {
+                        return true
+                    }
+                    x += step
+                }
+                y += step
+            }
+            return false
+        }
+
+        let mdURL = tempDir.appendingPathComponent("content.md")
+        try "# Alpha Heading\n\nBeta body line for editing.\n".write(to: mdURL, atomically: true, encoding: .utf8)
+        let redData = try makePNG(NSColor(srgbRed: 0.82, green: 0.15, blue: 0.15, alpha: 1), width: 240, height: 160)
+        let greenData = try makePNG(NSColor(srgbRed: 0.10, green: 0.72, blue: 0.22, alpha: 1), width: 240, height: 160)
+        let blueData = try makePNG(NSColor(srgbRed: 0.10, green: 0.30, blue: 0.85, alpha: 1), width: 80, height: 60)
+        let redURL = tempDir.appendingPathComponent("red.png")
+        let greenURL = tempDir.appendingPathComponent("green.png")
+        try redData.write(to: redURL)
+        try greenData.write(to: greenURL)
+
+        let document = try PDFToolbox.convertFiles([mdURL, redURL, greenURL], pageSize: .a4Portrait)
+        try require(document.pageCount == 3, "Expected 3 converted pages, got \(document.pageCount)")
+        let textPage = try requireValue(document.page(at: 0), "Missing text page")
+        let imagePage = try requireValue(document.page(at: 1), "Missing image page")
+        let untouchedPage = try requireValue(document.page(at: 2), "Missing untouched page")
+
+        // 1. Detect text lines and image XObjects with usable bounds/colors.
+        var session = PDFEditSession()
+        session.ensureDetected(page: textPage, pageIndex: 0)
+        session.ensureDetected(page: imagePage, pageIndex: 1)
+        let textState = session.pageState(0)
+        try require(!textState.texts.isEmpty, "Markdown page should expose detected text lines")
+        try require(textState.texts.contains { $0.text.contains("Alpha") },
+                    "Detected text should include Alpha heading: \(textState.texts.map(\.text))")
+        for text in textState.texts {
+            try require(text.originalBounds != nil && text.bounds.width > 1 && text.bounds.height > 1,
+                        "Detected text must carry original bounds: \(text.text)")
+            try require(text.fontSize > 0 && text.originalFontSize > 0,
+                        "Detected text must carry font size: \(text.text)")
+            try require(text.backgroundHex.count == 6 && text.colorHex.count == 6,
+                        "Detected text must carry sampled colors: \(text.backgroundHex) / \(text.colorHex)")
+        }
+
+        let imageState = session.pageState(1)
+        let detectedImage = try requireValue(
+            imageState.images.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }),
+            "Image page should expose a detected image"
+        )
+        try require(detectedImage.originalBounds != nil, "Detected image must keep original bounds")
+        try require(detectedImage.bounds.width > 40 && detectedImage.bounds.height > 40,
+                    "Detected image bounds look too small: \(detectedImage.bounds)")
+        try require(detectedImage.pixelSize?.width == 240 && detectedImage.pixelSize?.height == 160,
+                    "Detected image pixel size mismatch: \(String(describing: detectedImage.pixelSize))")
+        try require(detectedImage.pixelSize != nil, "Detected image should know pixel dimensions")
+
+        // 2. Session page remapping keeps edits attached to the right pages.
+        var remapped = session
+        remapped.insertPages(count: 1, at: 0)
+        try require(remapped.pageState(0).texts.isEmpty, "Inserted page should not inherit page 0 state")
+        try require(!remapped.pageState(1).texts.isEmpty && !remapped.pageState(2).images.isEmpty,
+                    "Inserted pages must shift existing page states")
+        remapped.removePage(at: 0)
+        try require(!remapped.pageState(0).texts.isEmpty && !remapped.pageState(1).images.isEmpty,
+                    "Removing page state must shift keys back")
+        var swapped = remapped
+        swapped.movePage(from: 0, to: 1)
+        try require(!swapped.pageState(1).texts.isEmpty && !swapped.pageState(0).images.isEmpty,
+                    "Moving page state must swap with original pages")
+
+        // 3. Modify existing text and insert new text.
+        var editedText = textState
+        guard let headingIndex = editedText.texts.firstIndex(where: { $0.text.contains("Alpha") }) else {
+            throw FeatureFailure(message: "Missing Alpha heading element")
+        }
+        editedText.texts[headingIndex].text = "Updated Heading 内容"
+        editedText.texts[headingIndex].fontSize = 26
+        editedText.texts[headingIndex].colorHex = "E11D48"
+        editedText.texts[headingIndex].isBold = true
+        try require(editedText.texts[headingIndex].isModified, "Edited text should be marked modified")
+        let insertedText = PDFEditableText(
+            id: UUID(),
+            bounds: CGRect(x: 60, y: 150, width: 260, height: 30),
+            originalText: nil,
+            originalBounds: nil,
+            originalFontSize: 18,
+            originalColorHex: "0C6EF3",
+            originalBold: false,
+            originalItalic: false,
+            fontName: nil,
+            text: "插入的新文字 Inserted",
+            fontSize: 18,
+            colorHex: "0C6EF3",
+            isBold: false,
+            isItalic: false,
+            backgroundHex: "FFFFFF",
+            isDeleted: false
+        )
+        editedText.texts.append(insertedText)
+        session.pages[0] = editedText
+
+        // Long text should wrap inside the page and grow vertically.
+        let pageBounds = textPage.bounds(for: .mediaBox)
+        let longText = String(repeating: "换行测试 Long paragraph ", count: 14)
+        let longLayout = try requireValue(
+            PDFEditRenderer.layoutText(
+                text: longText,
+                bounds: CGRect(x: 60, y: 380, width: 120, height: 20),
+                fontSize: 16, colorHex: "111827", bold: false, italic: false,
+                fontName: nil, pageBounds: pageBounds, isInserted: false
+            ),
+            "Long text layout should succeed"
+        )
+        try require(longLayout.frameRect.height > 40,
+                    "Long text should grow vertically when wrapped: \(longLayout.frameRect)")
+        try require(longLayout.frameRect.maxX <= pageBounds.maxX,
+                    "Wrapped text must stay inside page bounds: \(longLayout.frameRect)")
+
+        // Zooming in above 1x must still map the full page into the target rect.
+        let zoomRect = CGRect(x: 15, y: 25, width: pageBounds.width * 1.8, height: pageBounds.height * 1.8)
+        let zoomTransform = PDFEditRenderer.pageToRectTransform(for: textPage, rect: zoomRect)
+        let mappedCorners = [
+            CGPoint(x: pageBounds.minX, y: pageBounds.minY),
+            CGPoint(x: pageBounds.maxX, y: pageBounds.minY),
+            CGPoint(x: pageBounds.maxX, y: pageBounds.maxY),
+            CGPoint(x: pageBounds.minX, y: pageBounds.maxY)
+        ].map { $0.applying(zoomTransform) }
+        let mappedXs: [CGFloat] = mappedCorners.map { $0.x }
+        let mappedYs: [CGFloat] = mappedCorners.map { $0.y }
+        let mappedBounds = CGRect(
+            x: mappedXs.min() ?? 0, y: mappedYs.min() ?? 0,
+            width: (mappedXs.max() ?? 0) - (mappedXs.min() ?? 0),
+            height: (mappedYs.max() ?? 0) - (mappedYs.min() ?? 0)
+        )
+        try require(abs(mappedBounds.minX - zoomRect.minX) < 0.5
+                        && abs(mappedBounds.minY - zoomRect.minY) < 0.5
+                        && abs(mappedBounds.width - zoomRect.width) < 0.5
+                        && abs(mappedBounds.height - zoomRect.height) < 0.5,
+                    "Zoomed page transform should fill target rect above 1x: \(mappedBounds) vs \(zoomRect)")
+
+        // 4. Replace/move an existing image and insert another image.
+        var editedImagePage = imageState
+        guard let imageIndex = editedImagePage.images.firstIndex(where: { $0.id == detectedImage.id }) else {
+            throw FeatureFailure(message: "Missing detected image element")
+        }
+        let originalImageBounds = detectedImage.bounds
+        editedImagePage.images[imageIndex].imageData = greenData
+        editedImagePage.images[imageIndex].contentMode = .fill
+        let shiftedBounds = originalImageBounds.offsetBy(
+            dx: min(18, max(0, pageBounds.maxX - originalImageBounds.maxX - 4)),
+            dy: -min(14, max(0, originalImageBounds.minY - pageBounds.minY - 4))
+        )
+        editedImagePage.images[imageIndex].bounds = shiftedBounds
+        try require(editedImagePage.images[imageIndex].isModified, "Replaced image should be marked modified")
+        let insertedImage = PDFEditableImage(
+            id: UUID(),
+            bounds: CGRect(x: 50, y: 50, width: 90, height: 68),
+            originalBounds: nil,
+            pixelSize: CGSize(width: 80, height: 60),
+            originalPixelSize: nil,
+            backgroundHex: "FFFFFF",
+            imageData: blueData,
+            originalData: nil,
+            imageName: "blue.png",
+            contentMode: .fit,
+            isDeleted: false
+        )
+        editedImagePage.images.append(insertedImage)
+        session.pages[1] = editedImagePage
+
+        try require(session.hasChanges, "Session with edits should report changes")
+        try require(session.modificationCount >= 4,
+                    "Session should count edited/inserted elements, got \(session.modificationCount)")
+
+        let greenNote = try requireValue(
+            PDFToolbox.addTextAnnotation(
+                to: document, pageIndex: 0, text: "批注", fontSize: 20,
+                color: .systemGreen, anchor: .topRight
+            ),
+            "Adding a FreeText annotation to the edited page failed"
+        )
+        let greenNoteBounds = greenNote.bounds.insetBy(dx: -6, dy: -6)
+
+        // 5. Flatten and verify rendered output.
+        let flattened = try requireValue(PDFEditRenderer.flatten(document: document, session: session),
+                                         "Flattening edited document failed")
+        try require(flattened.pageCount == document.pageCount, "Flatten must preserve page count")
+        let flatTextPage = try requireValue(flattened.page(at: 0), "Missing flattened text page")
+        let flatImagePage = try requireValue(flattened.page(at: 1), "Missing flattened image page")
+        let flatUntouchedPage = try requireValue(flattened.page(at: 2), "Missing untouched page")
+        try require(flatUntouchedPage.string == untouchedPage.string,
+                    "Untouched page should keep its text content")
+
+        let flatTextString = flatTextPage.string ?? ""
+        try require(flatTextString.contains("Updated Heading"),
+                    "Flattened page should expose replacement text: \(flatTextString.prefix(160))")
+        try require(flatTextString.contains("Inserted") || flatTextString.contains("插入的新文字"),
+                    "Flattened page should expose inserted text: \(flatTextString.prefix(160))")
+
+        let textRaster = try requireValue(PDFPageRaster.make(page: flatTextPage, requestedScale: 2.0),
+                                          "Failed to rasterize flattened text page")
+        let headingRect = PDFEditRenderer.displayBounds(
+            for: editedText.texts[headingIndex], pageBounds: pageBounds
+        ).insetBy(dx: -4, dy: -4)
+        try require(rasterContainsColor(textRaster, in: headingRect) { r, g, b in
+            r > 0.55 && r - g > 0.25 && r - b > 0.15
+        }, "Replacement text should render in the chosen red color inside \(headingRect)")
+        let insertedRect = PDFEditRenderer.displayBounds(for: insertedText, pageBounds: pageBounds).insetBy(dx: -4, dy: -4)
+        try require(rasterContainsColor(textRaster, in: insertedRect) { r, g, b in
+            b > 0.5 && b - r > 0.25
+        }, "Inserted text should render in the chosen blue color inside \(insertedRect)")
+        try require(rasterContainsColor(textRaster, in: greenNoteBounds) { r, g, b in
+            g > 0.45 && g - r > 0.2 && g - b > 0.15
+        }, "Flattened edited page should preserve annotations visually inside \(greenNoteBounds)")
+        // Old heading area should be covered with background, not left as dark ink.
+        let originalHeadingRect = try requireValue(editedText.texts[headingIndex].originalBounds, "Missing original heading bounds")
+        let oldInk = try requireValue(
+            PDFPageRaster.make(page: textPage, requestedScale: 2.0),
+            "Failed to rasterize original text page"
+        )
+        try require(rasterContainsColor(oldInk, in: originalHeadingRect) { r, g, b in
+            r < 0.35 && g < 0.35 && b < 0.35
+        }, "Original heading should contain dark ink before editing")
+
+        let imageRaster = try requireValue(PDFPageRaster.make(page: flatImagePage, requestedScale: 2.0),
+                                           "Failed to rasterize flattened image page")
+        let shiftedCenter = CGPoint(x: shiftedBounds.midX, y: shiftedBounds.midY)
+        let centerColor = try requireValue(imageRaster.color(at: shiftedCenter),
+                                           "Could not sample flattened image center")
+        try require(centerColor.g > 0.45 && centerColor.g > centerColor.r + 0.2 && centerColor.g > centerColor.b + 0.2,
+                    "Replaced image should render green at its new position, got \(centerColor)")
+        let insertedImageCenter = CGPoint(x: insertedImage.bounds.midX, y: insertedImage.bounds.midY)
+        let insertedImageColor = try requireValue(imageRaster.color(at: insertedImageCenter),
+                                                  "Could not sample inserted image center")
+        try require(insertedImageColor.b > 0.45 && insertedImageColor.b > insertedImageColor.r + 0.2,
+                    "Inserted image should render blue, got \(insertedImageColor)")
+        if shiftedBounds != originalImageBounds {
+            let uncoveredPoint: CGPoint
+            if shiftedBounds.minX > originalImageBounds.minX + 1 {
+                uncoveredPoint = CGPoint(
+                    x: (originalImageBounds.minX + shiftedBounds.minX) / 2,
+                    y: originalImageBounds.midY
+                )
+            } else {
+                uncoveredPoint = CGPoint(
+                    x: originalImageBounds.midX,
+                    y: (shiftedBounds.maxY + originalImageBounds.maxY) / 2
+                )
+            }
+            let oldImageColor = try requireValue(imageRaster.color(at: uncoveredPoint),
+                                                 "Could not sample old image position")
+            try require(oldImageColor.r > 0.75 && oldImageColor.g > 0.75 && oldImageColor.b > 0.75,
+                        "Old image position should be covered with sampled background, got \(oldImageColor)")
+        }
+
+        // Thumbnail preview should render edits too.
+        let thumbnail = try requireValue(
+            PDFEditRenderer.thumbnailImage(page: imagePage, pageState: editedImagePage, maxSize: CGSize(width: 200, height: 280)),
+            "Edited thumbnail rendering failed"
+        )
+        try require(thumbnail.size.width > 0 && thumbnail.size.height > 0, "Thumbnail should have a valid size")
+
+        // 6. Rotated pages keep rotation after flattening.
+        guard let documentData = document.dataRepresentation(),
+              let rotatedDocument = PDFDocument(data: documentData) else {
+            throw FeatureFailure(message: "Could not duplicate document for rotation checks")
+        }
+        PDFToolbox.rotatePage(in: rotatedDocument, at: 1, deltaDegrees: 90)
+        let rotatedPage = try requireValue(rotatedDocument.page(at: 1), "Missing rotated page")
+        var rotatedSession = PDFEditSession()
+        rotatedSession.ensureDetected(page: rotatedPage, pageIndex: 1)
+        var rotatedState = rotatedSession.pageState(1)
+        let rotatedImage = try requireValue(
+            rotatedState.images.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }),
+            "Rotated page should still detect image bounds in unrotated page coordinates"
+        )
+        guard let rotatedImageIndex = rotatedState.images.firstIndex(where: { $0.id == rotatedImage.id }) else {
+            throw FeatureFailure(message: "Missing rotated image element")
+        }
+        rotatedState.images[rotatedImageIndex].imageData = greenData
+        rotatedSession.pages[1] = rotatedState
+        let rotatedFlattened = try requireValue(
+            PDFEditRenderer.flatten(document: rotatedDocument, session: rotatedSession),
+            "Flattening a rotated page failed"
+        )
+        try require(rotatedFlattened.page(at: 1)?.rotation == 90,
+                    "Flattened rotated page must keep 90-degree rotation")
+        try require(rotatedFlattened.page(at: 1)?.bounds(for: .mediaBox).size == rotatedPage.bounds(for: .mediaBox).size,
+                    "Flattened rotated page must keep its media box size")
+        let flattenedRotatedPage = try requireValue(rotatedFlattened.page(at: 1), "Missing flattened rotated page")
+        let rotatedDisplay = PDFEditRenderer.displaySize(for: flattenedRotatedPage)
+        let rotatedWidth = max(1, Int(rotatedDisplay.width.rounded()))
+        let rotatedHeight = max(1, Int(rotatedDisplay.height.rounded()))
+        let rotatedTarget = CGRect(x: 0, y: 0, width: CGFloat(rotatedWidth), height: CGFloat(rotatedHeight))
+        let rotatedTransform = PDFEditRenderer.pageToRectTransform(for: flattenedRotatedPage, rect: rotatedTarget)
+        var rotatedPixels = [UInt8](repeating: 0, count: rotatedWidth * rotatedHeight * 4)
+        let rotatedDrawn: Bool = rotatedPixels.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                  let context = CGContext(
+                    data: base, width: rotatedWidth, height: rotatedHeight,
+                    bitsPerComponent: 8, bytesPerRow: rotatedWidth * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ),
+                  let cgPage = flattenedRotatedPage.pageRef else { return false }
+            context.setFillColor(NSColor.white.cgColor)
+            context.fill(rotatedTarget)
+            context.concatenate(rotatedTransform)
+            context.drawPDFPage(cgPage)
+            return true
+        }
+        try require(rotatedDrawn, "Could not render flattened rotated page")
+        let rotatedImageCenter = CGPoint(x: rotatedImage.bounds.midX, y: rotatedImage.bounds.midY)
+            .applying(rotatedTransform)
+        let rotatedPixelX = min(rotatedWidth - 1, max(0, Int(rotatedImageCenter.x)))
+        let rotatedPixelY = min(rotatedHeight - 1, max(0, Int(rotatedImageCenter.y)))
+        let rotatedRow = rotatedHeight - 1 - rotatedPixelY
+        let rotatedOffset = (rotatedRow * rotatedWidth + rotatedPixelX) * 4
+        let rotatedR = CGFloat(rotatedPixels[rotatedOffset]) / 255
+        let rotatedG = CGFloat(rotatedPixels[rotatedOffset + 1]) / 255
+        let rotatedB = CGFloat(rotatedPixels[rotatedOffset + 2]) / 255
+        try require(rotatedG > 0.45 && rotatedG > rotatedR + 0.2 && rotatedG > rotatedB + 0.2,
+                    "Replacement image on rotated page should render green at rotated display position: (\(rotatedR), \(rotatedG), \(rotatedB))")
+
+        // 7. Deleting an original element fades it to background instead of keeping content.
+        var deleteSession = PDFEditSession()
+        deleteSession.ensureDetected(page: imagePage, pageIndex: 1)
+        var deleteState = deleteSession.pageState(1)
+        guard let deleteIndex = deleteState.images.firstIndex(where: { $0.bounds == detectedImage.bounds }) else {
+            throw FeatureFailure(message: "Missing image to delete")
+        }
+        deleteState.images[deleteIndex].isDeleted = true
+        deleteSession.pages[1] = deleteState
+        let deletedFlattened = try requireValue(
+            PDFEditRenderer.flatten(document: document, session: deleteSession),
+            "Flattening a deleted image failed"
+        )
+        let deletedPage = try requireValue(deletedFlattened.page(at: 1), "Missing page after deletion flatten")
+        let deletedRaster = try requireValue(PDFPageRaster.make(page: deletedPage, requestedScale: 2.0),
+                                             "Failed to rasterize deleted image page")
+        let deletedCenter = try requireValue(deletedRaster.color(at: CGPoint(x: originalImageBounds.midX, y: originalImageBounds.midY)),
+                                             "Could not sample deleted image position")
+        try require(deletedCenter.r > 0.75 && deletedCenter.g > 0.75 && deletedCenter.b > 0.75,
+                    "Deleted image region should be covered with background, got \(deletedCenter)")
+    }
+
     static func main() async {
         var checks: [(String, () async throws -> Void)] = [
             ("legacy_history_and_text_roundtrip", legacyMarks),
@@ -4593,6 +4970,7 @@ struct EditorFeatureChecks {
             ("screen_color_picker_formatter_checks", screenColorPickerFormatterChecks),
             ("qr_result_popover_placement_checks", qrResultPopoverPlacementChecks),
             ("pdf_toolbox_convert_and_edit_checks", pdfToolboxConvertAndEditChecks),
+            ("pdf_content_edit_checks", pdfContentEditChecks),
             ("text_diff_and_json_repair_checks", textDiffAndJSONRepairChecks),
             ("code_converter_and_json_model_checks", codeConverterAndJSONModelChecks),
             ("image_watermark_add_and_remove_checks", imageWatermarkAddAndRemoveChecks),
