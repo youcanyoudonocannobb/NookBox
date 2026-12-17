@@ -78,6 +78,7 @@ private final class ScreenRegionEditorView: NSView {
     private var refreshScheduled = false
     private var cachedToolbarSize = CGSize.zero
     private var toolbarManualOrigin: CGPoint?
+    private var toolbarHiddenForDrag = false
     private var toolbarDragStartMouse = CGPoint.zero
     private var toolbarDragStartOrigin = CGPoint.zero
     private var holdingSpacePreview = false
@@ -92,9 +93,19 @@ private final class ScreenRegionEditorView: NSView {
         selection.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
     }
     var toolbarScreenRect: CGRect {
-        var rect = toolbar.frame
-        rect.size.height = max(20, rect.size.height - AnnotationToolbar.hoverSpace)
-        return rect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+        let interactive = CaptureSelectionGeometry.toolbarInteractiveFrame(
+            toolbarFrame: toolbar.frame,
+            hoverSpace: AnnotationToolbar.hoverSpace
+        )
+        return interactive.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+    }
+
+    private var toolbarInteractiveFrame: CGRect {
+        guard !toolbar.isHidden else { return .zero }
+        return CaptureSelectionGeometry.toolbarInteractiveFrame(
+            toolbarFrame: toolbar.frame,
+            hoverSpace: AnnotationToolbar.hoverSpace
+        )
     }
 
     init(snapshot: NSImage, screen: NSScreen, selection: CGRect, model: AppModel) {
@@ -133,25 +144,28 @@ private final class ScreenRegionEditorView: NSView {
         canvas.onZoom = { [weak model] in model?.zoomFactor = $0 }
         canvas.onSelectionDrag = { [weak self] event, phase in
             guard let self, !model.isBusy else { return }
+            let location = self.convert(event.locationInWindow, from: nil)
             switch phase {
             case .began:
                 self.startRect = self.selection
-                self.startPoint = event.locationInWindow
+                self.startPoint = location
                 self.beginInteractiveSelectionDrag()
             case .changed:
-                let delta = CGSize(width: event.locationInWindow.x - self.startPoint.x,
-                                   height: event.locationInWindow.y - self.startPoint.y)
+                let delta = CGSize(width: location.x - self.startPoint.x,
+                                   height: location.y - self.startPoint.y)
                 let moved = CaptureSelectionGeometry.clamped(
                     self.startRect.offsetBy(dx: delta.width, dy: delta.height), to: self.bounds
                 )
                 self.updateInteractiveSelection(moved, isMove: true)
             case .ended:
-                let delta = CGSize(width: event.locationInWindow.x - self.startPoint.x,
-                                   height: event.locationInWindow.y - self.startPoint.y)
+                let delta = CGSize(width: location.x - self.startPoint.x,
+                                   height: location.y - self.startPoint.y)
                 let moved = CaptureSelectionGeometry.clamped(
                     self.startRect.offsetBy(dx: delta.width, dy: delta.height), to: self.bounds
                 )
                 self.finishInteractiveSelectionDrag(finalRect: moved, isMove: true)
+                self.window?.invalidateCursorRects(for: self)
+                self.window?.invalidateCursorRects(for: self.canvas)
             }
         }
         // ✓, pin, OCR and translate also take a size still being typed.
@@ -173,6 +187,9 @@ private final class ScreenRegionEditorView: NSView {
         super.viewDidMoveToWindow()
         if window == nil {
             endSpacePreview(restoreVisibility: false)
+        } else {
+            window?.invalidateCursorRects(for: self)
+            window?.invalidateCursorRects(for: canvas)
         }
     }
 
@@ -215,10 +232,13 @@ private final class ScreenRegionEditorView: NSView {
         shadeView.frame = bounds
         shadeView.update(selection: chromeRect)
         decoration.frame = bounds
-        decoration.selection = chromeRect
-        decoration.activeHandle = dragHandle ?? hoveredHandle
-        decoration.scale = scale
-        decoration.needsDisplay = true
+        decoration.update(
+            selection: chromeRect,
+            bounds: bounds,
+            scale: scale,
+            activeHandle: dragHandle ?? hoveredHandle
+        )
+        guard !toolbarHiddenForDrag else { return }
         if cachedToolbarSize.width <= 100 || cachedToolbarSize.height <= 20 {
             toolbar.layoutSubtreeIfNeeded()
             let fitted = toolbar.fittingSize
@@ -275,36 +295,54 @@ private final class ScreenRegionEditorView: NSView {
     }
 
     private func handle(at point: CGPoint) -> SelectionHandle? {
-        CaptureSelectionGeometry.handle(at: point, in: selection, tolerance: 9)
+        CaptureSelectionGeometry.handle(
+            at: point,
+            in: selection,
+            tolerance: 8,
+            outerTolerance: 14,
+            cornerSpan: 16
+        )
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if toolbar.frame.contains(point) { return super.hitTest(point) }
+        if toolbarInteractiveFrame.contains(point) { return super.hitTest(point) }
         if handle(at: point) != nil { return self }
         if selection.contains(point) { return canvas.hitTest(point) ?? canvas }
         return self
     }
 
     override func resetCursorRects() {
-        let band: CGFloat = 9
+        let innerX = min(8, selection.width * 0.28)
+        let innerY = min(8, selection.height * 0.28)
+        let outer: CGFloat = 14
+        let cornerX = min(16, selection.width * 0.30)
+        let cornerY = min(16, selection.height * 0.30)
+
         let edgeRects: [(SelectionHandle, CGRect)] = [
-            (.top, CGRect(x: selection.minX, y: selection.maxY - band,
-                          width: selection.width, height: band * 2)),
-            (.bottom, CGRect(x: selection.minX, y: selection.minY - band,
-                             width: selection.width, height: band * 2)),
-            (.left, CGRect(x: selection.minX - band, y: selection.minY,
-                           width: band * 2, height: selection.height)),
-            (.right, CGRect(x: selection.maxX - band, y: selection.minY,
-                            width: band * 2, height: selection.height))
+            (.top, CGRect(x: selection.minX + cornerX, y: selection.maxY - innerY,
+                          width: max(0, selection.width - cornerX * 2), height: innerY + outer)),
+            (.bottom, CGRect(x: selection.minX + cornerX, y: selection.minY - outer,
+                             width: max(0, selection.width - cornerX * 2), height: innerY + outer)),
+            (.left, CGRect(x: selection.minX - outer, y: selection.minY + cornerY,
+                           width: innerX + outer, height: max(0, selection.height - cornerY * 2))),
+            (.right, CGRect(x: selection.maxX - innerX, y: selection.minY + cornerY,
+                            width: innerX + outer, height: max(0, selection.height - cornerY * 2)))
         ]
-        for (item, rect) in edgeRects {
+        for (item, rect) in edgeRects where !rect.isEmpty {
             addCursorRect(rect, cursor: item.resizeCursor)
         }
-        for item in SelectionHandle.allCases where item.isCorner {
-            let point = item.point(in: selection)
-            addCursorRect(CGRect(x: point.x - band, y: point.y - band,
-                                 width: band * 2, height: band * 2),
-                          cursor: item.resizeCursor)
+        let cornerRects: [(SelectionHandle, CGRect)] = [
+            (.topLeft, CGRect(x: selection.minX - outer, y: selection.maxY - cornerY,
+                              width: outer + cornerX, height: outer + cornerY)),
+            (.topRight, CGRect(x: selection.maxX - cornerX, y: selection.maxY - cornerY,
+                               width: outer + cornerX, height: outer + cornerY)),
+            (.bottomLeft, CGRect(x: selection.minX - outer, y: selection.minY - outer,
+                                 width: outer + cornerX, height: outer + cornerY)),
+            (.bottomRight, CGRect(x: selection.maxX - cornerX, y: selection.minY - outer,
+                                  width: outer + cornerX, height: outer + cornerY))
+        ]
+        for (item, rect) in cornerRects where !rect.isEmpty {
+            addCursorRect(rect, cursor: item.resizeCursor)
         }
     }
 
@@ -313,32 +351,71 @@ private final class ScreenRegionEditorView: NSView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
             owner: self
         ))
+    }
+
+    private func preferredCursor(at point: CGPoint) -> NSCursor? {
+        if let dragHandle { return dragHandle.resizeCursor }
+        if selecting { return .crosshair }
+        if toolbarInteractiveFrame.contains(point) { return nil }
+        if let hit = handle(at: point) { return hit.resizeCursor }
+        if !selection.contains(point) { return .crosshair }
+        return nil
+    }
+
+    private func updateCursor(at point: CGPoint) {
+        if let cursor = preferredCursor(at: point) {
+            cursor.set()
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let cursor = preferredCursor(at: point) {
+            cursor.set()
+        } else {
+            super.cursorUpdate(with: event)
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
         guard !isLiveDraggingSelection else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let nextHover: SelectionHandle? = toolbar.frame.contains(point) ? nil : handle(at: point)
+        let nextHover: SelectionHandle? = toolbarInteractiveFrame.contains(point) ? nil : handle(at: point)
         if nextHover != hoveredHandle {
             hoveredHandle = nextHover
-            decoration.activeHandle = dragHandle ?? hoveredHandle
-            decoration.needsDisplay = true
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            decoration.update(
+                selection: selection,
+                bounds: bounds,
+                scale: max(1, screen.backingScaleFactor),
+                activeHandle: dragHandle ?? hoveredHandle
+            )
+            CATransaction.commit()
         }
+        updateCursor(at: point)
     }
 
     override func mouseExited(with event: NSEvent) {
         guard hoveredHandle != nil else { return }
         hoveredHandle = nil
-        decoration.activeHandle = dragHandle
-        decoration.needsDisplay = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        decoration.update(
+            selection: selection,
+            bounds: bounds,
+            scale: max(1, screen.backingScaleFactor),
+            activeHandle: dragHandle
+        )
+        CATransaction.commit()
     }
 
     override func rightMouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if !selection.contains(point) && !toolbar.frame.contains(point) {
+        if !selection.contains(point) && !toolbarInteractiveFrame.contains(point) {
             model.discardDraft()
             return
         }
@@ -350,7 +427,7 @@ private final class ScreenRegionEditorView: NSView {
         canvas.applyPendingToolbarStyle()
         canvas.commitPendingText()
         window?.makeFirstResponder(self)
-        startPoint = event.locationInWindow
+        startPoint = convert(event.locationInWindow, from: nil)
         lastDragPoint = startPoint
         activeDragModifiers = event.modifierFlags
         isSpaceDownDuringSelect = false
@@ -359,14 +436,16 @@ private final class ScreenRegionEditorView: NSView {
         hoveredHandle = dragHandle
         selecting = dragHandle == nil
         beginInteractiveSelectionDrag()
+        updateCursor(at: startPoint)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard !model.isBusy else { return }
-        let point = event.locationInWindow
+        let point = convert(event.locationInWindow, from: nil)
         activeDragModifiers = event.modifierFlags
         applyInteractiveDrag(at: point, modifiers: event.modifierFlags)
         lastDragPoint = point
+        updateCursor(at: point)
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -419,7 +498,7 @@ private final class ScreenRegionEditorView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        let point = event.locationInWindow
+        let point = convert(event.locationInWindow, from: nil)
         activeDragModifiers = event.modifierFlags
         // A click without a meaningful drag keeps the current selection.
         var finalRect = dragStartCommittedSelection
@@ -449,8 +528,20 @@ private final class ScreenRegionEditorView: NSView {
         dragHandle = nil
         isSpaceDownDuringSelect = false
         finishInteractiveSelectionDrag(finalRect: finalRect)
+        hoveredHandle = toolbarInteractiveFrame.contains(point) ? nil : handle(at: point)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        decoration.update(
+            selection: selection,
+            bounds: bounds,
+            scale: max(1, screen.backingScaleFactor),
+            activeHandle: hoveredHandle
+        )
+        CATransaction.commit()
         window?.makeFirstResponder(canvas)
         window?.invalidateCursorRects(for: self)
+        window?.invalidateCursorRects(for: canvas)
+        updateCursor(at: point)
     }
 
     private func beginInteractiveSelectionDrag() {
@@ -458,10 +549,10 @@ private final class ScreenRegionEditorView: NSView {
         isLiveDraggingSelection = true
         dragStartCommittedSelection = selection
         toolbarManualOrigin = nil
-        // When there are no marks or translation overlays, hide the canvas so
-        // the GPU-backed full-screen snapshot shows through directly with zero
-        // per-frame cropping or sub-pixel stretch jitter.
-        if model.marks.isEmpty && model.imageTranslation == nil {
+        // When there are no annotations, hide the canvas so the GPU-backed
+        // full-screen snapshot shows through 1:1 with zero per-frame cropping
+        // or sub-pixel stretch jitter.
+        if model.marks.isEmpty {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             // The canvas also owns annotation clicks; hide only its drawing,
@@ -480,12 +571,14 @@ private final class ScreenRegionEditorView: NSView {
         selection = next
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if isMove, !model.marks.isEmpty {
-            // Resizing the frame is a pure GPU transform, so the visible
-            // selection follows the pointer immediately. Re-rendering the
-            // annotated bitmap is deferred to one update per run-loop turn.
-            canvas.alphaValue = 1
-            canvas.frame = selection
+        if !toolbarHiddenForDrag {
+            toolbarHiddenForDrag = true
+            toolbar.isHidden = true
+        }
+        if !model.marks.isEmpty {
+            // Re-cropping the frozen snapshot and remapping marks atomically
+            // keeps annotations pinned to real screen pixels during both move
+            // and resize without bitmap stretch distortion.
             scheduleLiveCanvasPreview(selection)
         }
         syncSelectionChrome()
@@ -515,6 +608,8 @@ private final class ScreenRegionEditorView: NSView {
         let remapped = model.marks.map {
             CaptureSelectionGeometry.remap($0, from: dragStartCommittedSelection, to: rect)
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         canvas.alphaValue = 1
         canvas.frame = rect
         canvas.configure(image: image, marks: remapped, tool: model.tool, color: model.markColor,
@@ -525,6 +620,7 @@ private final class ScreenRegionEditorView: NSView {
             textFontSize: model.textFontSize, textPresentation: model.textPresentation,
             maskStyle: model.maskStyle, maskSizePoints: model.maskSizePoints,
             spotlightStrength: model.spotlightStrength)
+        CATransaction.commit()
     }
 
     private func finishInteractiveSelectionDrag(finalRect rawRect: CGRect, isMove: Bool = false) {
@@ -534,6 +630,8 @@ private final class ScreenRegionEditorView: NSView {
         let previous = dragStartCommittedSelection
         isLiveDraggingSelection = false
         pendingLivePreviewRect = nil
+        toolbarHiddenForDrag = false
+        toolbar.isHidden = false
         if aligned == previous {
             selection = previous
             CATransaction.begin()
@@ -642,6 +740,7 @@ private final class ScreenRegionEditorView: NSView {
                 changeSelection(CaptureSelectionGeometry.clamped(selection.offsetBy(dx: dx, dy: dy), to: bounds))
             }
             window?.invalidateCursorRects(for: self)
+            window?.invalidateCursorRects(for: canvas)
         }
     }
 
@@ -690,7 +789,9 @@ private struct ScreenCaptureToolbar: View {
     var onDragToolbar: ((CGPoint, NSEvent.Phase) -> Void)? = nil
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: AnnotationToolbar.hoverSpace)
+            Color.clear
+                .frame(height: AnnotationToolbar.hoverSpace)
+                .allowsHitTesting(false)
             AnnotationToolbar(model: model, showsSelectionTools: false, showsChevrons: false,
                               onDragToolbar: onDragToolbar)
         }
@@ -753,37 +854,193 @@ private final class SelectionShadeView: NSView {
     }
 }
 
+/// Pure Core Animation selection border, resize handles, active-edge highlight,
+/// and `W × H` size badge. Updates in sub-millisecond GPU time with zero
+/// full-screen CPU rasterization while stretching.
 private final class SelectionDecorationView: NSView {
-    var selection = CGRect.zero
-    var scale: CGFloat = 1
-    var activeHandle: SelectionHandle?
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        if let context = NSGraphicsContext.current?.cgContext {
-            SelectionChrome.draw(in: selection, context: context, activeHandle: activeHandle)
+    private let outerBorderLayer = CAShapeLayer()
+    private let borderLayer = CAShapeLayer()
+    private let activeEdgeLayer = CAShapeLayer()
+    private var handleLayers: [SelectionHandle: CAShapeLayer] = [:]
+    private let badgeBackground = CALayer()
+    private let badgeLayer = CATextLayer()
+    private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        guard let root = layer else { return }
+
+        outerBorderLayer.fillColor = nil
+        outerBorderLayer.strokeColor = SelectionChrome.outerContrast.cgColor
+        outerBorderLayer.lineWidth = 2.4
+        root.addSublayer(outerBorderLayer)
+
+        borderLayer.fillColor = nil
+        borderLayer.strokeColor = SelectionChrome.accent.cgColor
+        borderLayer.lineWidth = 1.5
+        root.addSublayer(borderLayer)
+
+        activeEdgeLayer.fillColor = nil
+        activeEdgeLayer.strokeColor = SelectionChrome.accent.cgColor
+        activeEdgeLayer.lineWidth = 2.6
+        activeEdgeLayer.lineCap = .round
+        activeEdgeLayer.isHidden = true
+        root.addSublayer(activeEdgeLayer)
+
+        for handle in SelectionHandle.allCases {
+            let item = CAShapeLayer()
+            item.shadowColor = NSColor.black.withAlphaComponent(0.28).cgColor
+            item.shadowOffset = CGSize(width: 0, height: -0.5)
+            item.shadowRadius = 1.5
+            item.shadowOpacity = 1
+            root.addSublayer(item)
+            handleLayers[handle] = item
         }
-        let text = "\(Int((selection.width * scale).rounded())) × \(Int((selection.height * scale).rounded()))" as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let size = text.size(withAttributes: attributes)
+
+        badgeBackground.cornerRadius = 6
+        badgeBackground.backgroundColor = NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 0.88).cgColor
+        badgeBackground.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        badgeBackground.borderWidth = 0.75
+        root.addSublayer(badgeBackground)
+
+        badgeLayer.font = Self.badgeFont
+        badgeLayer.fontSize = 10.5
+        badgeLayer.foregroundColor = NSColor.white.cgColor
+        badgeLayer.alignmentMode = .center
+        badgeBackground.addSublayer(badgeLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(selection: CGRect, bounds rectBounds: CGRect, scale: CGFloat,
+                activeHandle: SelectionHandle?) {
+        let contentScale = max(1, scale)
+        outerBorderLayer.frame = rectBounds
+        borderLayer.frame = rectBounds
+        activeEdgeLayer.frame = rectBounds
+        badgeLayer.contentsScale = contentScale
+
+        guard !selection.isEmpty, selection.width > 0, selection.height > 0 else {
+            outerBorderLayer.isHidden = true
+            borderLayer.isHidden = true
+            activeEdgeLayer.isHidden = true
+            handleLayers.values.forEach { $0.isHidden = true }
+            badgeBackground.isHidden = true
+            return
+        }
+
+        outerBorderLayer.isHidden = false
+        outerBorderLayer.path = CGPath(rect: selection.insetBy(dx: 0.5, dy: 0.5), transform: nil)
+        borderLayer.isHidden = false
+        borderLayer.path = CGPath(rect: selection.insetBy(dx: 0.75, dy: 0.75), transform: nil)
+
+        if let activeHandle, !activeHandle.isCorner {
+            let edgePath = CGMutablePath()
+            switch activeHandle {
+            case .top:
+                edgePath.move(to: CGPoint(x: selection.minX, y: selection.maxY - 0.75))
+                edgePath.addLine(to: CGPoint(x: selection.maxX, y: selection.maxY - 0.75))
+            case .bottom:
+                edgePath.move(to: CGPoint(x: selection.minX, y: selection.minY + 0.75))
+                edgePath.addLine(to: CGPoint(x: selection.maxX, y: selection.minY + 0.75))
+            case .left:
+                edgePath.move(to: CGPoint(x: selection.minX + 0.75, y: selection.minY))
+                edgePath.addLine(to: CGPoint(x: selection.minX + 0.75, y: selection.maxY))
+            case .right:
+                edgePath.move(to: CGPoint(x: selection.maxX - 0.75, y: selection.minY))
+                edgePath.addLine(to: CGPoint(x: selection.maxX - 0.75, y: selection.maxY))
+            default:
+                break
+            }
+            activeEdgeLayer.path = edgePath
+            activeEdgeLayer.isHidden = false
+        } else {
+            activeEdgeLayer.isHidden = true
+        }
+
+        let showCorners = selection.width >= 20 && selection.height >= 20
+        let showHorizontalEdges = selection.width >= 48
+        let showVerticalEdges = selection.height >= 48
+
+        for handle in SelectionHandle.allCases {
+            guard let item = handleLayers[handle] else { continue }
+            item.frame = rectBounds
+            let visible: Bool
+            switch handle {
+            case .topLeft, .topRight, .bottomRight, .bottomLeft:
+                visible = showCorners
+            case .top, .bottom:
+                visible = showHorizontalEdges
+            case .left, .right:
+                visible = showVerticalEdges
+            }
+            item.isHidden = !visible
+            guard visible else { continue }
+
+            let isActive = handle == activeHandle
+            let point = CaptureSelectionGeometry.visibleHandlePoint(
+                for: handle, in: selection, bounds: rectBounds, inset: 5
+            )
+            if handle.isCorner {
+                let radius: CGFloat = isActive ? 5.0 : 4.0
+                let dot = CGRect(x: point.x - radius, y: point.y - radius,
+                                 width: radius * 2, height: radius * 2)
+                item.path = CGPath(ellipseIn: dot, transform: nil)
+                item.fillColor = isActive
+                    ? SelectionChrome.accent.cgColor
+                    : NSColor.white.withAlphaComponent(0.98).cgColor
+                item.strokeColor = isActive
+                    ? NSColor.white.cgColor
+                    : SelectionChrome.accent.cgColor
+                item.lineWidth = isActive ? 1.8 : 1.5
+            } else {
+                let horizontal = handle == .top || handle == .bottom
+                let length: CGFloat = isActive ? 22 : 16
+                let thickness: CGFloat = isActive ? 4.6 : 3.6
+                let grip = CGRect(
+                    x: point.x - (horizontal ? length / 2 : thickness / 2),
+                    y: point.y - (horizontal ? thickness / 2 : length / 2),
+                    width: horizontal ? length : thickness,
+                    height: horizontal ? thickness : length
+                )
+                item.path = CGPath(
+                    roundedRect: grip,
+                    cornerWidth: thickness / 2,
+                    cornerHeight: thickness / 2,
+                    transform: nil
+                )
+                item.fillColor = isActive
+                    ? SelectionChrome.accent.cgColor
+                    : NSColor.white.withAlphaComponent(0.96).cgColor
+                item.strokeColor = isActive
+                    ? NSColor.white.cgColor
+                    : SelectionChrome.accent.withAlphaComponent(0.92).cgColor
+                item.lineWidth = isActive ? 1.5 : 1.1
+            }
+        }
+
+        let text = "\(Int((selection.width * contentScale).rounded())) × \(Int((selection.height * contentScale).rounded()))"
+        let attributes: [NSAttributedString.Key: Any] = [.font: Self.badgeFont]
+        let textSize = (text as NSString).size(withAttributes: attributes)
+        let pillSize = CGSize(width: textSize.width + 14, height: textSize.height + 6)
         let badge = CaptureSelectionGeometry.sizeBadgeRect(
             for: selection,
-            badgeSize: CGSize(width: size.width + 14, height: size.height + 6),
-            bounds: bounds,
+            badgeSize: pillSize,
+            bounds: rectBounds,
             margin: 6,
             preferAbove: true
         )
-        NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 0.88).setFill()
-        NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
-        NSColor.white.withAlphaComponent(0.14).setStroke()
-        let badgeBorder = NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6)
-        badgeBorder.lineWidth = 0.75
-        badgeBorder.stroke()
-        text.draw(at: CGPoint(x: badge.minX + 7,
-                              y: badge.minY + (badge.height - size.height) / 2),
-                  withAttributes: attributes)
-        setAccessibilityLabel(text as String)
+        badgeBackground.isHidden = false
+        badgeBackground.frame = badge
+        badgeLayer.frame = CGRect(
+            x: 7,
+            y: (badge.height - textSize.height) / 2,
+            width: textSize.width,
+            height: textSize.height
+        )
+        badgeLayer.string = text
+        setAccessibilityLabel(text)
     }
 }

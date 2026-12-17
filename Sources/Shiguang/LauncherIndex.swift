@@ -35,6 +35,7 @@ final class LauncherIndex: ObservableObject {
 
     @Published private(set) var applications: [LauncherEntry] = []
     @Published private(set) var localFiles: [LauncherEntry] = []
+    @Published private(set) var systemSettings: [SystemSettingEntry] = SystemSettingsCatalog.builtInEntries
     private var isLoading = false
     private var pendingApplicationRescan = false
     private var lastApplicationsScan: Date?
@@ -169,9 +170,12 @@ final class LauncherIndex: ObservableObject {
         let topLevel = Self.topLevelAppFolders()
         Task.detached(priority: .userInitiated) {
             let entries = Self.scanApplications(roots: roots, topLevelAppFolders: topLevel)
+            let extraPanes = SystemSettingsCatalog.scanThirdPartyPreferencePanes()
+            let allSettings = SystemSettingsCatalog.allEntries(extraPreferencePanes: extraPanes)
             let scannedSignature = Self.directoryModificationSignature(for: watched)
             await MainActor.run {
                 self.applications = entries
+                self.systemSettings = allSettings
                 self.lastApplicationsScan = Date()
                 self.lastApplicationsSignature = scannedSignature
                 self.isLoading = false
@@ -336,6 +340,10 @@ final class LauncherIndex: ObservableObject {
         return scored.sorted { lhs, rhs in
             lhs.1 == rhs.1 ? lhs.0.title.localizedStandardCompare(rhs.0.title) == .orderedAscending : lhs.1 < rhs.1
         }.prefix(limit).map(\.0)
+    }
+
+    func matchingSystemSettings(_ query: String, limit: Int = 5) -> [SystemSettingMatch] {
+        SystemSettingsCatalog.matches(for: query, in: systemSettings, limit: limit)
     }
 
     func suggestedApplications(limit: Int) -> [LauncherEntry] {

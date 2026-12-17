@@ -426,7 +426,18 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: cursor(for: pointerTargetUnderMouse()))
+        let targetRect: CGRect
+        if inPlace {
+            // Keep the inner resize-handle band clear so ScreenRegionEditorView
+            // owns the resize cursor cleanly without subview flicker.
+            let insetX = min(8, bounds.width * 0.28)
+            let insetY = min(8, bounds.height * 0.28)
+            targetRect = bounds.insetBy(dx: insetX, dy: insetY)
+        } else {
+            targetRect = bounds
+        }
+        guard !targetRect.isEmpty else { return }
+        addCursorRect(targetRect, cursor: cursor(for: pointerTargetUnderMouse()))
     }
 
     // MARK: Pointer feedback

@@ -4976,7 +4976,9 @@ struct EditorFeatureChecks {
             ("image_watermark_add_and_remove_checks", imageWatermarkAddAndRemoveChecks),
             ("selection_pixel_alignment_checks", selectionPixelAlignmentChecks),
             ("selection_translation_outside_dismiss_checks", selectionTranslationOutsideDismissChecks),
-            ("selection_ux_enhancement_checks", selectionUXEnhancementChecks)
+            ("selection_ux_enhancement_checks", selectionUXEnhancementChecks),
+            ("selection_resize_ergonomics_checks", selectionResizeErgonomicsChecks),
+            ("launcher_system_settings_search_checks", launcherSystemSettingsSearchChecks)
         ]
         if !ProcessInfo.processInfo.arguments.contains("--skip-video") { checks.append(("playable_mp4_and_animated_gif_export", movieAndGIF)) }
         var failures = 0
@@ -5656,5 +5658,174 @@ struct EditorFeatureChecks {
                     "Unexpected projected local rect: \(projected)")
         try require(SelectionRegionMemory.localRect(on: bounds, savedRect: loaded) == nil,
                     "Saved region on another display must not project onto non-intersecting screen")
+    }
+
+    static func selectionResizeErgonomicsChecks() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let selection = CGRect(x: 200, y: 200, width: 400, height: 260)
+
+        // 1. Toolbar interactive frame excludes transparent hoverSpace (30pt) so
+        // the bottom edge & bottom corners of the selection stay completely unobstructed.
+        let barSize = CGSize(width: 600, height: 46)
+        var toolbarFrame = CaptureSelectionGeometry.toolbarFrame(
+            selection: selection, size: barSize, visible: bounds
+        )
+        let hoverSpace: CGFloat = 30
+        toolbarFrame.size.height += hoverSpace
+        try require(toolbarFrame.contains(CGPoint(x: selection.midX, y: selection.minY)),
+                    "Raw toolbar frame with hoverSpace overlaps the bottom selection edge")
+        let interactive = CaptureSelectionGeometry.toolbarInteractiveFrame(
+            toolbarFrame: toolbarFrame, hoverSpace: hoverSpace
+        )
+        try require(!interactive.contains(CGPoint(x: selection.midX, y: selection.minY)),
+                    "Interactive toolbar frame must not swallow the selection bottom edge: \(interactive)")
+        try require(abs(interactive.maxY - (selection.minY - 10)) < 0.01,
+                    "Interactive toolbar frame must preserve the 10pt gap below selection")
+
+        // 2. Ergonomic outer grab band & generous corner span
+        try require(
+            CaptureSelectionGeometry.handle(
+                at: CGPoint(x: selection.midX, y: selection.minY - 12),
+                in: selection, tolerance: 8, outerTolerance: 14, cornerSpan: 16
+            ) == .bottom,
+            "Outer grab zone (12pt outside) must capture the bottom edge handle"
+        )
+        try require(
+            CaptureSelectionGeometry.handle(
+                at: CGPoint(x: selection.minX + 12, y: selection.minY - 6),
+                in: selection, tolerance: 8, outerTolerance: 14, cornerSpan: 16
+            ) == .bottomLeft,
+            "Corner catch zone (12pt along edge from corner) must snap to diagonal corner handle"
+        )
+        try require(
+            CaptureSelectionGeometry.handle(
+                at: CGPoint(x: selection.minX + 12, y: selection.minY + 12),
+                in: selection, tolerance: 8, outerTolerance: 14, cornerSpan: 16
+            ) == nil,
+            "Interior point outside inner tolerance must remain free for moving/annotating"
+        )
+
+        // 3. Tiny selections keep their center free to move while outer edges stay grabbable
+        let tiny = CGRect(x: 300, y: 300, width: 16, height: 16)
+        try require(
+            CaptureSelectionGeometry.handle(
+                at: CGPoint(x: tiny.midX, y: tiny.midY),
+                in: tiny, tolerance: 8, outerTolerance: 14, cornerSpan: 16
+            ) == nil,
+            "Center of a small 16×16 selection must stay grabbable for moving"
+        )
+        try require(
+            CaptureSelectionGeometry.handle(
+                at: CGPoint(x: tiny.maxX + 8, y: tiny.midY),
+                in: tiny, tolerance: 8, outerTolerance: 14, cornerSpan: 16
+            ) == .right,
+            "Outer band of a small selection must still grab resize handles cleanly"
+        )
+
+        // 4. Visual handle positions on full-screen / screen-edge selections clamp inside bounds
+        let flushPoint = CaptureSelectionGeometry.visibleHandlePoint(
+            for: .bottomLeft, in: bounds, bounds: bounds, inset: 5
+        )
+        try require(flushPoint == CGPoint(x: 5, y: 5),
+                    "Bottom-left handle on full-screen selection must inset inside bounds: \(flushPoint)")
+        let topRightFlush = CaptureSelectionGeometry.visibleHandlePoint(
+            for: .topRight, in: bounds, bounds: bounds, inset: 5
+        )
+        try require(topRightFlush == CGPoint(x: bounds.maxX - 5, y: bounds.maxY - 5),
+                    "Top-right handle on full-screen selection must inset inside bounds: \(topRightFlush)")
+    }
+
+    static func launcherSystemSettingsSearchChecks() async throws {
+        // 1. Catalog integrity: unique IDs, valid x-apple.systempreferences URLs, non-empty search terms
+        let builtIn = SystemSettingsCatalog.builtInEntries
+        try require(builtIn.count >= 40, "Expected comprehensive built-in System Settings catalog, got \(builtIn.count)")
+        let uniqueIDs = Set(builtIn.map(\.id))
+        try require(uniqueIDs.count == builtIn.count, "System Settings entry IDs must be unique")
+        for entry in builtIn {
+            try require(entry.urlString.hasPrefix("x-apple.systempreferences:") && URL(string: entry.urlString) != nil,
+                        "Invalid System Settings URL for \(entry.id): \(entry.urlString)")
+            try require(!entry.searchTerms.isEmpty && !entry.symbol.isEmpty,
+                        "System Settings entry must have search terms and symbol: \(entry.id)")
+        }
+
+        // 2. Chinese, English, Pinyin, initials & deep-link privacy queries
+        let bt = SystemSettingsCatalog.matches(for: "蓝牙")
+        try require(bt.first?.entry.id == "sys.bluetooth" && bt.first?.isHighPriority == true,
+                    "Query '蓝牙' must rank Bluetooth #1 with high priority: \(bt.map(\.entry.id))")
+
+        let wifi = SystemSettingsCatalog.matches(for: "wifi")
+        try require(wifi.first?.entry.id == "sys.wifi" && wifi.first?.isHighPriority == true,
+                    "Query 'wifi' must rank Wi-Fi #1: \(wifi.map(\.entry.id))")
+
+        let resolution = SystemSettingsCatalog.matches(for: "分辨率")
+        try require(resolution.first?.entry.id == "sys.displays",
+                    "Query '分辨率' must find Displays: \(resolution.map(\.entry.id))")
+
+        let darkMode = SystemSettingsCatalog.matches(for: "深色模式")
+        try require(darkMode.first?.entry.id == "sys.appearance",
+                    "Query '深色模式' must find Appearance: \(darkMode.map(\.entry.id))")
+
+        let screenRec = SystemSettingsCatalog.matches(for: "录屏权限")
+        try require(screenRec.first?.entry.id == "sys.privacyScreenRecording" &&
+                    screenRec.first?.entry.urlString == "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                    "Query '录屏权限' must deep-link to Screen Recording privacy: \(screenRec.map(\.entry.id))")
+
+        let loginItems = SystemSettingsCatalog.matches(for: "开机自启")
+        try require(loginItems.first?.entry.id == "sys.loginItems",
+                    "Query '开机自启' must find Login Items: \(loginItems.map(\.entry.id))")
+
+        let pinyin = SystemSettingsCatalog.matches(for: "chukongban")
+        try require(pinyin.first?.entry.id == "sys.trackpad",
+                    "Pinyin query 'chukongban' must find Trackpad: \(pinyin.map(\.entry.id))")
+
+        let initials = SystemSettingsCatalog.matches(for: "xsq")
+        try require(initials.first?.entry.id == "sys.displays",
+                    "Initials query 'xsq' must find Displays: \(initials.map(\.entry.id))")
+
+        let multiToken = SystemSettingsCatalog.matches(for: "keyboard shortcuts")
+        try require(multiToken.first?.entry.id == "sys.keyboard",
+                    "Multi-token English query 'keyboard shortcuts' must find Keyboard: \(multiToken.map(\.entry.id))")
+
+        // 3. Explicit browse prefixes ("系统设置 键盘", "settings wifi", "系统设置")
+        let prefixedZh = SystemSettingsCatalog.matches(for: "系统设置 键盘")
+        try require(prefixedZh.first?.entry.id == "sys.keyboard" && prefixedZh.first?.isHighPriority == true,
+                    "Prefixed query '系统设置 键盘' must rank Keyboard #1: \(prefixedZh.map(\.entry.id))")
+
+        let prefixedEn = SystemSettingsCatalog.matches(for: "settings wifi")
+        try require(prefixedEn.first?.entry.id == "sys.wifi" && prefixedEn.first?.isHighPriority == true,
+                    "Prefixed query 'settings wifi' must rank Wi-Fi #1: \(prefixedEn.map(\.entry.id))")
+
+        let browseAll = SystemSettingsCatalog.matches(for: "系统设置", limit: 5)
+        try require(browseAll.count == 5 && browseAll.allSatisfy { !$0.isHighPriority },
+                    "Bare '系统设置' must return browse suggestions without hijacking exact app match")
+
+        // 4. Single ASCII letters must never hijack app searches ("s" -> Safari, "c" -> Chrome)
+        try require(SystemSettingsCatalog.matches(for: "s").isEmpty &&
+                    SystemSettingsCatalog.matches(for: "c").isEmpty,
+                    "Single ASCII letter must not match System Settings")
+
+        // 5. Dynamic third-party .prefPane discovery
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shiguang-prefpane-test-\(UUID().uuidString)", isDirectory: true)
+        let paneDir = tempDir.appendingPathComponent("DemoCustom.prefPane/Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: paneDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "com.example.democustom.prefpane",
+            "CFBundleDisplayName": "自定义驱动设置"
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: paneDir.appendingPathComponent("Info.plist"))
+
+        let scanned = SystemSettingsCatalog.scanThirdPartyPreferencePanes(directories: [tempDir])
+        try require(scanned.count == 1 && scanned[0].title == "自定义驱动设置" && scanned[0].prefPaneURL != nil,
+                    "Third-party .prefPane scanner must discover custom preference panes: \(scanned)")
+        let combined = SystemSettingsCatalog.allEntries(extraPreferencePanes: scanned)
+        let customHits = SystemSettingsCatalog.matches(for: "驱动", in: combined)
+        try require(customHits.first?.entry.title == "自定义驱动设置",
+                    "Discovered third-party .prefPane must be searchable by Chinese title: \(customHits.map(\.entry.title))")
+        let customPinyin = SystemSettingsCatalog.matches(for: "zidingyiqudong", in: combined)
+        try require(customPinyin.first?.entry.title == "自定义驱动设置",
+                    "Discovered third-party .prefPane must be searchable by Pinyin: \(customPinyin.map(\.entry.title))")
     }
 }

@@ -197,23 +197,46 @@ enum CaptureSelectionGeometry {
 
     /// The whole edge is interactive, like macOS screenshot and Kitty Tools,
     /// rather than requiring the pointer to land on a tiny corner dot.
+    /// - `tolerance`: inner reach inside the border (clamped proportionally on
+    ///   small selections so the interior stays grabbable for moving).
+    /// - `outerTolerance`: outer reach outside the border (defaults to
+    ///   `tolerance` when omitted; larger values make grabbing edges effortless).
+    /// - `cornerSpan`: distance from each corner along the edges that snaps to
+    ///   a diagonal corner resize (defaults to `tolerance`).
     static func handle(at point: CGPoint, in rect: CGRect,
-                       tolerance: CGFloat = 8) -> SelectionHandle? {
+                       tolerance: CGFloat = 8,
+                       outerTolerance: CGFloat? = nil,
+                       cornerSpan: CGFloat? = nil) -> SelectionHandle? {
         guard !rect.isEmpty else { return nil }
+        let outer = max(tolerance, outerTolerance ?? tolerance)
+        guard point.x >= rect.minX - outer, point.x <= rect.maxX + outer,
+              point.y >= rect.minY - outer, point.y <= rect.maxY + outer else {
+            return nil
+        }
 
-        func side(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> Int? {
-            guard value >= low - tolerance, value <= high + tolerance else { return nil }
-            let nearLow = value <= low + tolerance
-            let nearHigh = value >= high - tolerance
+        let innerX = min(tolerance, rect.width * 0.28)
+        let innerY = min(tolerance, rect.height * 0.28)
+        if point.x > rect.minX + innerX && point.x < rect.maxX - innerX &&
+           point.y > rect.minY + innerY && point.y < rect.maxY - innerY {
+            return nil
+        }
+
+        let cornerReach = max(tolerance, cornerSpan ?? tolerance)
+        let cornerX = min(cornerReach, rect.width * 0.30)
+        let cornerY = min(cornerReach, rect.height * 0.30)
+
+        func axis(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat, _ span: CGFloat) -> Int {
+            let nearLow = value <= low + span
+            let nearHigh = value >= high - span
             if nearLow && nearHigh {
                 return abs(value - low) <= abs(high - value) ? -1 : 1
             }
             return nearLow ? -1 : (nearHigh ? 1 : 0)
         }
 
-        guard let x = side(point.x, rect.minX, rect.maxX),
-              let y = side(point.y, rect.minY, rect.maxY),
-              x != 0 || y != 0 else { return nil }
+        let x = axis(point.x, rect.minX, rect.maxX, cornerX)
+        let y = axis(point.y, rect.minY, rect.maxY, cornerY)
+        guard x != 0 || y != 0 else { return nil }
         switch (x, y) {
         case (-1, -1): return .bottomLeft
         case (1, -1): return .bottomRight
@@ -225,6 +248,31 @@ enum CaptureSelectionGeometry {
         case (1, 0): return .right
         default: return nil
         }
+    }
+
+    /// Returns the clickable bar rect of a floating annotation toolbar,
+    /// excluding the transparent `hoverSpace` above it reserved for tooltips
+    /// so it never swallows selection bottom-edge / corner resize drags.
+    static func toolbarInteractiveFrame(toolbarFrame: CGRect, hoverSpace: CGFloat) -> CGRect {
+        guard !toolbarFrame.isEmpty else { return .zero }
+        return CGRect(
+            x: toolbarFrame.minX,
+            y: toolbarFrame.minY,
+            width: toolbarFrame.width,
+            height: max(20, toolbarFrame.height - hoverSpace)
+        )
+    }
+
+    /// Clamps a visual handle center inside `bounds` so handles on selections
+    /// flush with display edges remain fully visible and inviting to grab.
+    static func visibleHandlePoint(for handle: SelectionHandle, in selection: CGRect,
+                                   bounds: CGRect, inset: CGFloat = 5) -> CGPoint {
+        let raw = handle.point(in: selection)
+        guard bounds.width > inset * 2, bounds.height > inset * 2 else { return raw }
+        return CGPoint(
+            x: min(max(bounds.minX + inset, raw.x), bounds.maxX - inset),
+            y: min(max(bounds.minY + inset, raw.y), bounds.maxY - inset)
+        )
     }
 
     static func resized(_ rect: CGRect, handle: SelectionHandle, delta: CGSize, bounds: CGRect,

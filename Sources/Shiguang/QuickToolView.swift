@@ -363,6 +363,7 @@ struct QuickToolView: View {
         case custom(CustomQuickAction)
         case modeEntry(LauncherActiveMode)
         case entry(LauncherEntry)
+        case systemSetting(SystemSettingEntry)
         case builtin(LauncherBuiltinAction)
         case system(SystemPowerAction)
         case codec(decoding: Bool)
@@ -376,6 +377,7 @@ struct QuickToolView: View {
             case .custom(let action): return "custom.\(action.id.uuidString)"
             case .modeEntry(let mode): return mode.id
             case .entry(let entry): return entry.id
+            case .systemSetting(let entry): return "syssetting.\(entry.id)"
             case .builtin(let action): return "builtin.\(action.id)"
             case .system(let action): return "system.\(action.id)"
             case .codec(let decoding): return decoding ? "codec.decode" : "codec.encode"
@@ -579,6 +581,9 @@ struct QuickToolView: View {
         let systemMatches = SystemPowerAction.matches(for: trimmedQuery)
         let highPrioritySystem = systemMatches.filter(\.isHighPriority)
         let otherSystem = systemMatches.filter { !$0.isHighPriority }
+        let settingMatches = index.matchingSystemSettings(trimmedQuery, limit: maximumEntries)
+        let highPrioritySettings = settingMatches.filter(\.isHighPriority)
+        let otherSettings = settingMatches.filter { !$0.isHighPriority }
 
         var result: [Row] = []
         if exactColorPicker {
@@ -601,8 +606,17 @@ struct QuickToolView: View {
         let entryModes = LauncherActiveMode.matchingEntryModes(trimmedQuery)
         result += entryModes.prefix(2).map(Row.modeEntry)
         let appMatches = index.matchingApplications(trimmedQuery, limit: maximumEntries)
-        result += appMatches.map(Row.entry)
+        let exactApps = appMatches.filter { app in
+            app.title.lowercased() == lower || app.searchTerms.contains(lower)
+        }
+        let nonExactApps = appMatches.filter { app in
+            !(app.title.lowercased() == lower || app.searchTerms.contains(lower))
+        }
+        result += exactApps.map(Row.entry)
+        result += highPrioritySettings.prefix(4).map { .systemSetting($0.entry) }
+        result += nonExactApps.map(Row.entry)
         result += otherSystem.prefix(2).map { .system($0.action) }
+        result += otherSettings.prefix(4).map { .systemSetting($0.entry) }
         let promotedBuiltins: Set<LauncherBuiltinAction> = Set(
             [
                 exactColorPicker ? .colorPicker : nil,
@@ -991,7 +1005,7 @@ struct QuickToolView: View {
             }
 
             TextField(
-                activeMode?.placeholder ?? L("搜索应用、文件，或输入快捷语 / #HEX / 随机数据"),
+                activeMode?.placeholder ?? L("搜索应用、系统设置、文件，或输入快捷语 / #HEX"),
                 text: $query
             )
                 .textFieldStyle(.plain)
@@ -1171,6 +1185,8 @@ struct QuickToolView: View {
             )
         case .entry(let entry):
             entryRow(entry, index: rowIndex)
+        case .systemSetting(let entry):
+            systemSettingRow(entry, index: rowIndex)
         case .builtin(let action):
             actionCardRow(
                 index: rowIndex,
@@ -1455,6 +1471,52 @@ struct QuickToolView: View {
         .accessibilityLabel("\(entry.title)，\(entry.kind.title)")
     }
 
+    private func systemSettingRow(_ entry: SystemSettingEntry, index rowIndex: Int) -> some View {
+        let selected = rowIndex == selectedDisplayIndex
+        let tint = Color(hex: entry.tintHex)
+        let highlightNeedle = activeMode == nil ? trimmedQuery : ""
+        return Button {
+            selectedIndex = rowIndex
+            activateSelection()
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: entry.symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(Color.white.opacity(selected ? 0.45 : 0.16), lineWidth: 1)
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    highlightedText(entry.displayTitle, matching: highlightNeedle)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    Text(entry.displaySubtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(L("系统设置"))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(selected ? Palette.accent : Palette.muted)
+                    .padding(.horizontal, 5)
+                    .frame(height: 17)
+                    .background(selected ? Palette.panel : Palette.background,
+                                in: RoundedRectangle(cornerRadius: 4))
+                shortcutAccessory(rowIndex: rowIndex, selected: selected, showReturn: true)
+            }
+            .modifier(LauncherRowChrome(selected: selected, height: rowHeight))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { selectedIndex = rowIndex }
+        }
+        .accessibilityLabel("\(entry.displayTitle)，\(entry.displaySubtitle)")
+    }
+
     private var selectedDisplayIndex: Int {
         min(max(selectedIndex, 0), max(rows.count - 1, 0))
     }
@@ -1609,6 +1671,12 @@ struct QuickToolView: View {
             } else {
                 // Hand off focus to the newly opened app/file/folder instead
                 // of reactivating the previous app behind it.
+                onClose(false)
+            }
+        case .systemSetting(let entry):
+            if let error = SystemSettingsOpener.open(entry) {
+                errorMessage = error
+            } else {
                 onClose(false)
             }
         case .command(let command):
