@@ -16,22 +16,92 @@ enum RecordingError: LocalizedError {
     }
 }
 
+struct RecordingAudioOptions: Equatable, Sendable {
+    var captureSystemAudio: Bool
+    var captureMicrophone: Bool
+
+    static let systemAudioKey = "recording.captureSystemAudio"
+    static let microphoneKey = "recording.captureMicrophone"
+
+    static func load(from defaults: UserDefaults = .standard) -> Self {
+        let system = defaults.object(forKey: systemAudioKey) as? Bool ?? true
+        let mic = defaults.object(forKey: microphoneKey) as? Bool ?? false
+        return Self(captureSystemAudio: system, captureMicrophone: mic)
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        defaults.set(captureSystemAudio, forKey: Self.systemAudioKey)
+        defaults.set(captureMicrophone, forKey: Self.microphoneKey)
+    }
+
+    /// GIF has no audio track; MP4 captures system audio and/or microphone
+    /// when enabled (microphone additionally requires AVFoundation permission).
+    func effective(for format: RecordingFormat, microphoneAuthorized: Bool) -> Self {
+        guard format == .video else {
+            return Self(captureSystemAudio: false, captureMicrophone: false)
+        }
+        return Self(
+            captureSystemAudio: captureSystemAudio,
+            captureMicrophone: captureMicrophone && microphoneAuthorized
+        )
+    }
+}
+
 enum RecordingExport {
     static func concatenate(_ movies: [URL], to destination: URL) async throws {
         guard !movies.isEmpty else { throw RecordingError.empty }
         let composition = AVMutableComposition()
-        guard let combined = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw RecordingError.empty }
+        guard let combinedVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw RecordingError.empty
+        }
+        var combinedAudioTracks: [AVMutableCompositionTrack] = []
         var cursor = CMTime.zero
         for (index, url) in movies.enumerated() {
             try Task.checkCancellation()
             let asset = AVURLAsset(url: url)
-            guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw RecordingError.empty }
-            let range = try await track.load(.timeRange)
-            if index == 0 { combined.preferredTransform = try await track.load(.preferredTransform) }
-            try combined.insertTimeRange(range, of: track, at: cursor)
-            cursor = cursor + range.duration
+            guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else { throw RecordingError.empty }
+            let videoRange = try await videoTrack.load(.timeRange)
+            if index == 0 { combinedVideo.preferredTransform = try await videoTrack.load(.preferredTransform) }
+            try combinedVideo.insertTimeRange(videoRange, of: videoTrack, at: cursor)
+
+            let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+            for (audioIndex, audioTrack) in audioTracks.enumerated() {
+                while combinedAudioTracks.count <= audioIndex {
+                    guard let track = composition.addMutableTrack(
+                        withMediaType: .audio,
+                        preferredTrackID: kCMPersistentTrackID_Invalid
+                    ) else { break }
+                    combinedAudioTracks.append(track)
+                }
+                guard audioIndex < combinedAudioTracks.count else { continue }
+                let rawAudioRange = try await audioTrack.load(.timeRange)
+                let clampedDuration = CMTimeMinimum(rawAudioRange.duration, videoRange.duration)
+                guard clampedDuration > .zero else { continue }
+                let audioRange = CMTimeRange(start: rawAudioRange.start, duration: clampedDuration)
+                try combinedAudioTracks[audioIndex].insertTimeRange(audioRange, of: audioTrack, at: cursor)
+            }
+            cursor = cursor + videoRange.duration
         }
-        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { throw RecordingError.empty }
+        do {
+            try await exportComposition(composition, presetName: AVAssetExportPresetPassthrough, to: destination)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // If segments have heterogeneous audio formats (e.g. audio toggled
+            // mid-recording), re-encode cleanly with highest quality.
+            try? FileManager.default.removeItem(at: destination)
+            try await exportComposition(composition, presetName: AVAssetExportPresetHighestQuality, to: destination)
+        }
+    }
+
+    private static func exportComposition(
+        _ composition: AVMutableComposition,
+        presetName: String,
+        to destination: URL
+    ) async throws {
+        guard let export = AVAssetExportSession(asset: composition, presetName: presetName) else {
+            throw RecordingError.empty
+        }
         try await withTaskCancellationHandler {
             try await export.export(to: destination, as: .mp4)
             try Task.checkCancellation()
@@ -151,6 +221,7 @@ final class RecordingSession: ObservableObject {
     @Published private(set) var phase = Phase.ready
     @Published private(set) var movieURL: URL?
     @Published private(set) var copyError: String?
+    @Published var audioNotice: String?
     private(set) var confirmRequested = false
     var cancelled: Bool { phase == .cancelled }
 
@@ -232,6 +303,7 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
     @Published private(set) var stopping = false
     @Published private(set) var paused = false
     @Published private(set) var format = RecordingFormat.video
+    @Published private(set) var audioOptions = RecordingAudioOptions.load()
     var onStarted: (() -> Void)?
     var onPaused: (() -> Void)?
     var onFinished: ((Result<URL, Error>) -> Void)?
@@ -248,15 +320,21 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
     private var joining: Task<Void, Never>?
     private var completed = false
     private var pauseRequested = false
-    var isActive: Bool { stream != nil || paused }
+    private var restartForAudioChange = false
+    var isActive: Bool { stream != nil || paused || restartForAudioChange }
     var elapsedSeconds: TimeInterval { accumulatedSeconds + (startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0) }
 
     func start(screen: NSScreen, selection: CGRect, format: RecordingFormat,
+               audioOptions: RecordingAudioOptions? = nil,
                excludingWindowIDs: Set<CGWindowID> = []) async throws {
         self.format = format
+        if let audioOptions {
+            self.audioOptions = audioOptions
+        }
         completed = false
         stopping = false
         paused = false
+        restartForAudioChange = false
         startedAt = nil
         accumulatedSeconds = 0
         segments = []
@@ -267,6 +345,17 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
         folder = directory
         do { try await startSegment() }
         catch { await cancel(); throw error }
+    }
+
+    /// Updates system-audio / microphone recording options. When called mid-recording
+    /// on MP4, splits cleanly into a new segment so SCRecordingOutput picks up the
+    /// updated audio tracks without interrupting the session.
+    func updateAudioOptions(_ options: RecordingAudioOptions) async {
+        guard audioOptions != options else { return }
+        audioOptions = options
+        guard format == .video, stream != nil, !completed, !stopping, !paused, !pauseRequested else { return }
+        restartForAudioChange = true
+        await stopCurrentSegment()
     }
 
     private func startSegment() async throws {
@@ -293,8 +382,15 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
         configuration.height = Int(size.height)
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: format == .gif ? 10 : 30)
         configuration.showsCursor = true
-        configuration.capturesAudio = false
-        configuration.captureMicrophone = false
+        let micAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let effectiveAudio = audioOptions.effective(for: format, microphoneAuthorized: micAuthorized)
+        configuration.capturesAudio = effectiveAudio.captureSystemAudio
+        configuration.excludesCurrentProcessAudio = true
+        configuration.captureMicrophone = effectiveAudio.captureMicrophone
+        if effectiveAudio.captureSystemAudio || effectiveAudio.captureMicrophone {
+            configuration.sampleRate = 48000
+            configuration.channelCount = 2
+        }
         let url = folder.appendingPathComponent("segment-\(segments.count).mp4")
         segmentURL = url
         let recordingConfiguration = SCRecordingOutputConfiguration()
@@ -320,6 +416,7 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
 
     func pause() async {
         guard stream != nil, !stopping, !completed else { return }
+        restartForAudioChange = false
         pauseRequested = true
         await stopCurrentSegment()
     }
@@ -329,11 +426,13 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
         paused = false
         stopping = false
         pauseRequested = false
+        restartForAudioChange = false
         try await startSegment()
     }
 
     func cancel() async {
         completed = true
+        restartForAudioChange = false
         timeout?.cancel()
         limit?.cancel()
         joining?.cancel()
@@ -360,8 +459,18 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
     }
 
     func stop() async {
-        guard !completed, !stopping else { return }
+        guard !completed else { return }
+        if stopping {
+            // If we were mid-segment-split for an audio toggle, convert it
+            // cleanly into a final stop once the segment finishes writing.
+            if restartForAudioChange {
+                restartForAudioChange = false
+                pauseRequested = false
+            }
+            return
+        }
         pauseRequested = false
+        restartForAudioChange = false
         if paused {
             paused = false
             stopping = true
@@ -452,9 +561,18 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
             else { try? FileManager.default.removeItem(at: url) }
             if self.pauseRequested {
                 self.pauseRequested = false
+                self.restartForAudioChange = false
                 self.paused = true
                 self.stopping = false
                 self.onPaused?()
+            } else if self.restartForAudioChange {
+                self.restartForAudioChange = false
+                self.stopping = false
+                do {
+                    try await self.startSegment()
+                } catch {
+                    self.finish(.failure(error))
+                }
             } else { self.finishSegments() }
         }
     }

@@ -39,6 +39,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>在启动台执行关机、重启、退出登录或清空废纸篓时，需要向系统发送对应指令。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>在你开启麦克风录屏时，录制麦克风语音并合并到视频中。</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>在你主动截图时，截取所选区域以便识别和翻译文字。</string>
 </dict>

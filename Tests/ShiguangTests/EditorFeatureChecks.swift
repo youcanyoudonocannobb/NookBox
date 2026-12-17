@@ -4978,7 +4978,8 @@ struct EditorFeatureChecks {
             ("selection_translation_outside_dismiss_checks", selectionTranslationOutsideDismissChecks),
             ("selection_ux_enhancement_checks", selectionUXEnhancementChecks),
             ("selection_resize_ergonomics_checks", selectionResizeErgonomicsChecks),
-            ("launcher_system_settings_search_checks", launcherSystemSettingsSearchChecks)
+            ("launcher_system_settings_search_checks", launcherSystemSettingsSearchChecks),
+            ("recording_audio_and_live_annotation_checks", recordingAudioAndLiveAnnotationChecks)
         ]
         if !ProcessInfo.processInfo.arguments.contains("--skip-video") { checks.append(("playable_mp4_and_animated_gif_export", movieAndGIF)) }
         var failures = 0
@@ -5827,5 +5828,224 @@ struct EditorFeatureChecks {
         let customPinyin = SystemSettingsCatalog.matches(for: "zidingyiqudong", in: combined)
         try require(customPinyin.first?.entry.title == "自定义驱动设置",
                     "Discovered third-party .prefPane must be searchable by Pinyin: \(customPinyin.map(\.entry.title))")
+    }
+
+    static func recordingAudioAndLiveAnnotationChecks() async throws {
+        // 1. RecordingAudioOptions defaults, persistence, and effective format/permission rules
+        let suite = "dev.shiguang.tests.recordingAudio.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let initial = RecordingAudioOptions.load(from: defaults)
+        try require(initial.captureSystemAudio && !initial.captureMicrophone,
+                    "Default audio options must enable system audio and disable microphone: \(initial)")
+
+        let saved = RecordingAudioOptions(captureSystemAudio: true, captureMicrophone: true)
+        saved.save(to: defaults)
+        let reloaded = RecordingAudioOptions.load(from: defaults)
+        try require(reloaded == saved, "Saved recording audio options must round-trip cleanly")
+
+        let gifEffective = saved.effective(for: .gif, microphoneAuthorized: true)
+        try require(!gifEffective.captureSystemAudio && !gifEffective.captureMicrophone,
+                    "GIF recordings must disable both system audio and microphone")
+
+        let mp4DeniedMic = saved.effective(for: .video, microphoneAuthorized: false)
+        try require(mp4DeniedMic.captureSystemAudio && !mp4DeniedMic.captureMicrophone,
+                    "Unauthorized microphone must fall back to system audio only")
+
+        let mp4Full = saved.effective(for: .video, microphoneAuthorized: true)
+        try require(mp4Full.captureSystemAudio && mp4Full.captureMicrophone,
+                    "Authorized MP4 recording must preserve both system audio and microphone")
+
+        // 2. RecordingAnnotationState live drawing workflow
+        let state = await MainActor.run { RecordingAnnotationState() }
+        try await MainActor.run {
+            try require(!state.isToolbarVisible && !state.isDrawingEnabled && !state.canUndo,
+                        "Annotation state must start click-through with hidden drawer")
+
+            try require(RecordingAnnotationTool.allCases == [.pen, .arrow, .rectangle, .ellipse],
+                        "Live recording annotation bar must expose only Pen, Arrow, Rectangle, and Ellipse")
+
+            state.toggleAnnotationDrawer()
+            try require(state.isToolbarVisible && state.activeTool == .pen && state.isDrawingEnabled,
+                        "Opening annotation drawer must activate pen tool immediately")
+
+            state.selectTool(.pen)
+            try require(state.isToolbarVisible && !state.isDrawingEnabled,
+                        "Clicking active pen tool again must toggle to click-through while keeping drawer visible")
+
+            state.selectColor("0C6EF3")
+            try require(state.colorHex == "0C6EF3" && state.activeTool == .pen,
+                        "Picking a color while click-through must re-enter pen drawing mode")
+
+            let beforeWidth = state.lineWidth
+            state.cycleLineWidth()
+            try require(state.lineWidth != beforeWidth, "Cycling stroke width must change width preset")
+
+            // Single-point taps are ignored; real strokes are recorded and undo/redoable
+            state.appendStroke(RecordingAnnotationStroke(tool: .pen, colorHex: "F05A52", lineWidth: 4, points: [.zero]))
+            try require(!state.hasAnnotations, "Single-point tap must not create a stroke")
+
+            let stroke1 = RecordingAnnotationStroke(
+                tool: .pen, colorHex: "F05A52", lineWidth: 4,
+                points: [CGPoint(x: 10, y: 10), CGPoint(x: 40, y: 40)]
+            )
+            let stroke2 = RecordingAnnotationStroke(
+                tool: .arrow, colorHex: "0C6EF3", lineWidth: 4,
+                points: [CGPoint(x: 50, y: 50), CGPoint(x: 120, y: 90)]
+            )
+            state.appendStroke(stroke1)
+            state.appendStroke(stroke2)
+            try require(state.strokes.count == 2 && state.canUndo && !state.canRedo,
+                        "Committed strokes must append and clear redo stack")
+
+            state.undo()
+            try require(state.strokes.count == 1 && state.canRedo, "Undo must pop latest stroke to redo stack")
+            state.redo()
+            try require(state.strokes.count == 2 && !state.canRedo, "Redo must restore popped stroke")
+
+            state.exitDrawingMode()
+            try require(!state.isDrawingEnabled && state.strokes.count == 2,
+                        "Exiting drawing mode (Esc) must restore click-through while keeping drawn strokes visible")
+
+            state.clear()
+            try require(!state.hasAnnotations && !state.canUndo && !state.canRedo,
+                        "Clear must remove all strokes and reset undo/redo history")
+
+            state.toggleAnnotationDrawer()
+            try require(!state.isToolbarVisible && !state.isDrawingEnabled,
+                        "Toggling drawer off must hide toolbar and disable drawing")
+        }
+
+        // 3. Multi-segment concatenation preserves audio tracks alongside video
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shiguang-audio-concat-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let seg1 = tempDir.appendingPathComponent("seg1.mp4")
+        let seg2 = tempDir.appendingPathComponent("seg2.mp4")
+        let joined = tempDir.appendingPathComponent("joined.mp4")
+        try await writeVideoWithAudioFixture(to: seg1, durationSeconds: 0.3)
+        try await writeVideoWithAudioFixture(to: seg2, durationSeconds: 0.3)
+        try await RecordingExport.concatenate([seg1, seg2], to: joined)
+
+        let joinedAsset = AVURLAsset(url: joined)
+        let videoTracks = try await joinedAsset.loadTracks(withMediaType: .video)
+        let audioTracks = try await joinedAsset.loadTracks(withMediaType: .audio)
+        let joinedDuration = try await joinedAsset.load(.duration).seconds
+        try require(!videoTracks.isEmpty && !audioTracks.isEmpty,
+                    "Concatenated recording must preserve both video and audio tracks")
+        try require(joinedDuration >= 0.45,
+                    "Concatenated recording duration must span both segments, got \(joinedDuration)")
+    }
+
+    private static func writeVideoWithAudioFixture(to url: URL, durationSeconds: Double) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64
+        ]
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: videoInput,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 64,
+                kCVPixelBufferHeightKey as String: 64
+            ]
+        )
+        let audioSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 64000
+        ]
+        let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        writer.add(videoInput)
+        writer.add(audioInput)
+        guard writer.startWriting() else { throw FeatureFailure(message: "Failed to start AVAssetWriter") }
+        writer.startSession(atSourceTime: .zero)
+
+        // Append 2 video frames across durationSeconds
+        for idx in 0..<2 {
+            while !videoInput.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            var pb: CVPixelBuffer?
+            CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32BGRA, nil, &pb)
+            guard let buffer = pb else { throw FeatureFailure(message: "Failed to allocate pixel buffer") }
+            let pts = CMTime(seconds: idx == 0 ? 0 : durationSeconds * 0.5, preferredTimescale: 600)
+            adaptor.append(buffer, withPresentationTime: pts)
+        }
+        videoInput.markAsFinished()
+
+        // Append silent PCM audio buffer matching durationSeconds
+        let sampleRate: Double = 44100
+        let frameCount = Int(sampleRate * durationSeconds)
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 2,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 2,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        var formatDesc: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            asbd: &asbd,
+            layoutSize: 0,
+            layout: nil,
+            magicCookieSize: 0,
+            magicCookie: nil,
+            extensions: nil,
+            formatDescriptionOut: &formatDesc
+        )
+        var blockBuffer: CMBlockBuffer?
+        let byteCount = frameCount * 2
+        CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: byteCount,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: byteCount,
+            flags: 0,
+            blockBufferOut: &blockBuffer
+        )
+        if let blockBuffer {
+            CMBlockBufferFillDataBytes(with: 0, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
+        }
+        var sampleBuffer: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: Int32(sampleRate)),
+            presentationTimeStamp: .zero,
+            decodeTimeStamp: .invalid
+        )
+        var sampleSize = 2
+        CMSampleBufferCreateReady(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: blockBuffer,
+            formatDescription: formatDesc,
+            sampleCount: frameCount,
+            sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1,
+            sampleSizeArray: &sampleSize,
+            sampleBufferOut: &sampleBuffer
+        )
+        if let sampleBuffer {
+            while !audioInput.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            audioInput.append(sampleBuffer)
+        }
+        audioInput.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            throw FeatureFailure(message: "Audio+video fixture write failed: \(writer.error?.localizedDescription ?? "unknown")")
+        }
     }
 }

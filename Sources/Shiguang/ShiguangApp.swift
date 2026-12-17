@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon
 import Darwin
 import Security
@@ -62,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var recorder: ScreenRecorder?
     private var recordingWindow: NSWindow?
     private var recordingBorder: NSWindow?
+    private var recordingAnnotationOverlay: RecordingAnnotationController?
+    private var recordingAnnotationState: RecordingAnnotationState?
     private var pendingRecordings: [RecordingDraft] = []
     private var recordingClipboardTask: Task<Void, Never>?
     private var regionAction: Task<Void, Never>?
@@ -253,7 +256,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return nil
             }
             if event.window === self.recordingWindow {
-                self.cancelRecording()
+                if self.recordingAnnotationState?.isDrawingEnabled == true {
+                    self.recordingAnnotationState?.exitDrawingMode()
+                } else {
+                    self.cancelRecording()
+                }
                 return nil
             }
             if let active = event.window, active === self.editorWindow || active === self.overlayWindow {
@@ -1784,7 +1791,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if id == 3 || id == 4 {
             if clipboardWindow?.isVisible == true { closeClipboardWindow() }
             else if id == 3 { scrollCapture?.cancel() }
-            else { cancelRecording() }
+            else if recordingAnnotationState?.isDrawingEnabled == true {
+                recordingAnnotationState?.exitDrawingMode()
+            } else { cancelRecording() }
         }
         else if id == 5 { showClipboardWindow() }
         else if id == 6 { translateClipboard() }
@@ -2384,8 +2393,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let targetApplication = captureReturnApplication
         let recorder = ScreenRecorder()
         let session = RecordingSession(format: format)
+        let annotations = RecordingAnnotationState()
         self.recorder = recorder
         recordingSession = session
+        recordingAnnotationState = annotations
         model.activity = "录制区域已选中"
         recorder.onStarted = { [weak self] in
             guard let self, self.recordingSession === session else { return }
@@ -2404,6 +2415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return
             }
             self.recordingBorder?.orderOut(nil)
+            self.recordingAnnotationOverlay?.window.orderOut(nil)
             self.model.activity = nil
             switch result {
             case .success(let url):
@@ -2416,6 +2428,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 else { self.model.errorMessage = "录制失败：\(error.localizedDescription)"; self.showWorkspace() }
             }
         }
+        // Transparent drawing overlay covering the recording region. Intentionally
+        // NOT excluded from SCContentFilter so live pen/arrow/shape strokes are
+        // captured directly into the recorded video/GIF.
+        let annotationOverlay = RecordingAnnotationController(frame: global, state: annotations)
+        annotationOverlay.show()
+        recordingAnnotationOverlay = annotationOverlay
+
         let border = NSWindow(contentRect: global, styleMask: [.borderless], backing: .buffered, defer: false)
         border.backgroundColor = .clear
         border.isOpaque = false
@@ -2425,20 +2444,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         border.contentView = NSHostingView(rootView: Rectangle().stroke(Color.red.opacity(0.8), lineWidth: 3).padding(1))
         border.orderFront(nil)
         recordingBorder = border
-        let bar = ScrollCapturePanel(contentRect: CGRect(x: 0, y: 0, width: 400, height: 42),
+
+        let initialWidth: CGFloat = format == .video ? 430 : 374
+        let bar = ScrollCapturePanel(contentRect: CGRect(x: 0, y: 0, width: initialWidth, height: 42),
                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         bar.title = "NookBox · \(L("录制"))"
         bar.backgroundColor = .clear
         bar.isOpaque = false
-        bar.level = .floating
+        bar.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         bar.isMovableByWindowBackground = true
         bar.hidesOnDeactivate = false
         bar.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        bar.contentView = NSHostingView(rootView: RecordingStatusView(session: session, recorder: recorder,
+        bar.contentView = NSHostingView(rootView: RecordingStatusView(
+            session: session,
+            recorder: recorder,
+            annotations: annotations,
+            onOpenMicrophoneSettings: {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                    NSWorkspace.shared.open(url)
+                }
+            },
             onStart: { [weak self] in
                 self?.runRecording(recorder, session: session, screen: screen, local: local,
                                    targetApplication: targetApplication)
-            }, onStop: { [weak self] in self?.stopRecording() },
+            },
             onPause: { [weak self] in
                 guard let self, self.recordingSession === session else { return }
                 if session.phase == .paused {
@@ -2449,17 +2478,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     Task { await recorder.pause() }
                 }
             },
+            onToggleSystemAudio: { [weak self] in
+                self?.toggleRecordingSystemAudio(recorder: recorder, session: session)
+            },
+            onToggleMicrophone: { [weak self] in
+                self?.toggleRecordingMicrophone(recorder: recorder, session: session)
+            },
             onConfirm: { [weak self] in self?.confirmRecording() },
-            onCancel: { [weak self] in self?.cancelRecording() })
+            onCancel: { [weak self] in self?.cancelRecording() },
+            onPreferredSizeChange: { [weak bar] size in
+                guard let bar else { return }
+                let current = bar.frame
+                guard abs(current.width - size.width) > 0.5 || abs(current.height - size.height) > 0.5 else { return }
+                let visibleFrame = bar.screen?.visibleFrame ?? screen.visibleFrame
+                let topEdge = current.maxY
+                let x = min(max(visibleFrame.minX + 8, current.midX - size.width / 2),
+                            max(visibleFrame.minX + 8, visibleFrame.maxX - size.width - 8))
+                let rawY = topEdge - size.height
+                let y = min(max(visibleFrame.minY + 8, rawY),
+                            max(visibleFrame.minY + 8, visibleFrame.maxY - size.height - 8))
+                bar.setFrame(CGRect(x: x, y: y, width: size.width, height: size.height), display: true)
+            })
             .environment(\.locale, AppLanguage.stored.locale))
         let visible = screen.visibleFrame
-        let y = global.minY - 44 >= visible.minY ? global.minY - 44 : min(visible.maxY - 44, global.maxY + 2)
-        bar.setFrameOrigin(CGPoint(x: max(visible.minX + 8, min(global.midX - 200, visible.maxX - 408)), y: y))
+        let y = global.minY - 46 >= visible.minY ? global.minY - 46 : min(visible.maxY - 46, global.maxY + 4)
+        bar.setFrameOrigin(CGPoint(x: max(visible.minX + 8, min(global.midX - initialWidth / 2, visible.maxX - initialWidth - 8)), y: y))
         bar.makeKeyAndOrderFront(nil)
         recordingWindow = bar
         let keyID = EventHotKeyID(signature: OSType(0x53484747), id: 4)
         RegisterEventHotKey(53, 0, keyID, GetApplicationEventTarget(), 0, &recordingEscapeHotkey)
         if autoStart { runRecording(recorder, session: session, screen: screen, local: local, targetApplication: targetApplication) }
+    }
+
+    private func toggleRecordingSystemAudio(recorder: ScreenRecorder, session: RecordingSession) {
+        guard recordingSession === session, session.format == .video else { return }
+        session.audioNotice = nil
+        var next = recorder.audioOptions
+        next.captureSystemAudio.toggle()
+        next.save()
+        Task { await recorder.updateAudioOptions(next) }
+    }
+
+    private func toggleRecordingMicrophone(recorder: ScreenRecorder, session: RecordingSession) {
+        guard recordingSession === session, session.format == .video else { return }
+        var next = recorder.audioOptions
+        if next.captureMicrophone {
+            session.audioNotice = nil
+            next.captureMicrophone = false
+            next.save()
+            Task { await recorder.updateAudioOptions(next) }
+            return
+        }
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        switch status {
+        case .authorized:
+            session.audioNotice = nil
+            next.captureMicrophone = true
+            next.save()
+            Task { await recorder.updateAudioOptions(next) }
+        case .notDetermined:
+            Task { @MainActor [weak self] in
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                guard let self, self.recordingSession === session else { return }
+                if granted {
+                    session.audioNotice = nil
+                    var updated = recorder.audioOptions
+                    updated.captureMicrophone = true
+                    updated.save()
+                    await recorder.updateAudioOptions(updated)
+                } else {
+                    session.audioNotice = L("需要麦克风权限才能录制人声")
+                }
+            }
+        case .denied, .restricted:
+            session.audioNotice = L("需要麦克风权限才能录制人声")
+        @unknown default:
+            session.audioNotice = L("需要麦克风权限才能录制人声")
+        }
     }
 
     private func runRecording(_ recorder: ScreenRecorder, session: RecordingSession, screen: NSScreen, local: CGRect,
@@ -2468,6 +2563,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.activity = "正在启动\(session.format.title)录制…"
         recordingStartup = Task {
             do {
+                if session.format == .video, recorder.audioOptions.captureMicrophone,
+                   AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                    _ = await AVCaptureDevice.requestAccess(for: .audio)
+                }
                 targetApplication?.activate(options: [])
                 try await Task.sleep(for: .milliseconds(400))
                 if resume { try await recorder.resume() }
@@ -2479,6 +2578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         screen: screen,
                         selection: local,
                         format: session.format,
+                        audioOptions: recorder.audioOptions,
                         excludingWindowIDs: excluded
                     )
                 }
@@ -2511,6 +2611,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // but remove the control bar immediately instead of flashing a status row.
         recordingWindow?.orderOut(nil)
         recordingBorder?.orderOut(nil)
+        recordingAnnotationOverlay?.close()
+        recordingAnnotationOverlay = nil
+        recordingAnnotationState = nil
         publishRecording(url, format: session.format, session: session)
     }
 
@@ -2546,6 +2649,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         recordingWindow = nil
         recordingBorder?.orderOut(nil)
         recordingBorder = nil
+        recordingAnnotationOverlay?.close()
+        recordingAnnotationOverlay = nil
+        recordingAnnotationState = nil
         recordingSession = nil
         recorder = nil
         model.activity = nil
