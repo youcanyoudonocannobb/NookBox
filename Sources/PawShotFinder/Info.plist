@@ -7,7 +7,7 @@
     <key>CFBundleName</key>
     <string>NookBox Finder</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.shiguang.screenshot.finder</string>
+    <string>dev.nookbox.screenshot.finder</string>
     <key>CFBundleExecutable</key>
     <string>PawShotFinder</string>
     <key>CFBundlePackageType</key>

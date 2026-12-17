@@ -5,23 +5,24 @@ BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/.build}"
 mkdir -p "$BUILD_DIR"
 export CLANG_MODULE_CACHE_PATH="$BUILD_DIR/ModuleCache"
 swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0" \
-    "$PROJECT_DIR/Sources/Shiguang/Localization.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/Models.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/HotkeySettings.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/AITranslation.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/GoogleTranslation.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/LocalAIConfiguration.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/TextToolbox.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/ScreenCaptureSupport.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/SelectedTextReader.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/AppRelauncher.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/AppModel.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/OCRTools.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/QRCodeTools.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/ImageCanvas.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/CaptureSelectionGeometry.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/ScreenRecorder.swift" \
-    "$PROJECT_DIR/Sources/Shiguang/ImageTranslation.swift" \
-    "$PROJECT_DIR/Tests/ShiguangTests/AutoOCRChecks.swift" \
-    -o "$BUILD_DIR/ShiguangAutoOCRChecks"
-"$BUILD_DIR/ShiguangAutoOCRChecks" "$@"
+    "$PROJECT_DIR/Sources/NookBox/Localization.swift" \
+    "$PROJECT_DIR/Sources/NookBox/AppIdentity.swift" \
+    "$PROJECT_DIR/Sources/NookBox/Models.swift" \
+    "$PROJECT_DIR/Sources/NookBox/HotkeySettings.swift" \
+    "$PROJECT_DIR/Sources/NookBox/AITranslation.swift" \
+    "$PROJECT_DIR/Sources/NookBox/GoogleTranslation.swift" \
+    "$PROJECT_DIR/Sources/NookBox/LocalAIConfiguration.swift" \
+    "$PROJECT_DIR/Sources/NookBox/TextToolbox.swift" \
+    "$PROJECT_DIR/Sources/NookBox/ScreenCaptureSupport.swift" \
+    "$PROJECT_DIR/Sources/NookBox/SelectedTextReader.swift" \
+    "$PROJECT_DIR/Sources/NookBox/AppRelauncher.swift" \
+    "$PROJECT_DIR/Sources/NookBox/AppModel.swift" \
+    "$PROJECT_DIR/Sources/NookBox/OCRTools.swift" \
+    "$PROJECT_DIR/Sources/NookBox/QRCodeTools.swift" \
+    "$PROJECT_DIR/Sources/NookBox/ImageCanvas.swift" \
+    "$PROJECT_DIR/Sources/NookBox/CaptureSelectionGeometry.swift" \
+    "$PROJECT_DIR/Sources/NookBox/ScreenRecorder.swift" \
+    "$PROJECT_DIR/Sources/NookBox/ImageTranslation.swift" \
+    "$PROJECT_DIR/Tests/NookBoxTests/AutoOCRChecks.swift" \
+    -o "$BUILD_DIR/NookBoxAutoOCRChecks"
+"$BUILD_DIR/NookBoxAutoOCRChecks" "$@"

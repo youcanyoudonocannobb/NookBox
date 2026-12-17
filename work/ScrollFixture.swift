@@ -29,7 +29,7 @@ struct Fixture {
         app.setActivationPolicy(.accessory)
         let window = NSWindow(contentRect: CGRect(x: 180, y: 220, width: 800, height: 700),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "Shiguang synthetic scroll fixture"
+        window.title = "NookBox synthetic scroll fixture"
         window.isReleasedWhenClosed = false
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]

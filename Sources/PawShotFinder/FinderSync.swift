@@ -5,8 +5,8 @@ import os
 @objc(PawShotFinderSync)
 final class PawShotFinderSync: FIFinderSync {
     private let controller = FIFinderSyncController.default()
-    private let logger = Logger(subsystem: "dev.shiguang.screenshot.finder", category: "menu")
-    private let signposter = OSSignposter(subsystem: "dev.shiguang.screenshot.finder", category: "menu")
+    private let logger = Logger(subsystem: "dev.nookbox.screenshot.finder", category: "menu")
+    private let signposter = OSSignposter(subsystem: "dev.nookbox.screenshot.finder", category: "menu")
     private var scope: FinderScope?
     private var depth: FinderMenuDepth = .two
     private var favorites: [FinderMenuFavorite] = []

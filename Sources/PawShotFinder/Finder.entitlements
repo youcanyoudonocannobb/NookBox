@@ -6,7 +6,7 @@
     <true/>
     <key>com.apple.security.temporary-exception.shared-preference.read-only</key>
     <array>
-        <string>dev.shiguang.screenshot.finder-menu</string>
+        <string>dev.nookbox.screenshot.finder-menu</string>
     </array>
 </dict>
 </plist>

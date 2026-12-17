@@ -2,6 +2,22 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.2] - 2026-12-17
+
+### 中文
+
+#### 更新项
+- 剪贴板悬停预览：鼠标停留在文字条目上可查看完整文字（长文本自动滚动）；图片、GIF 与视频条目停留即可预览图片、动画 GIF 和静音循环视频。
+- 剪贴板置顶：新增置顶按钮、右键菜单与 `⌘P` 快捷键；置顶条目固定在最前，重启后保留，且不受自动清理、过期清理和数量上限影响。
+- 品牌升级为 NookBox：应用名称、包标识、可执行文件、脚本、文档与测试全面迁移至 NookBox；首次启动自动迁移旧设置目录、偏好设置、AI Key、配置备份与剪贴板媒体文件，旧版本地签名清单和配置导出仍可兼容使用。
+
+### English
+
+#### What's New
+- **Clipboard hover previews**: Hover over a text entry to read the full content (long text scrolls); hover over image, GIF, or video entries to preview the image, animated GIF, or a muted looping video.
+- **Clipboard pinning**: Pin or unpin entries from the row button, context menu, or `⌘P` shortcut. Pinned entries stay at the top, persist across launches, and are protected from automatic cleanup, expiry, and history limits.
+- **NookBox rebrand**: The app name, bundle identifier, executable, scripts, docs, and tests have moved from Shiguang to NookBox. On first launch, existing settings directories, preferences, AI keys, configuration backups, and clipboard media are migrated automatically, while legacy signing manifests and configuration exports remain compatible.
+
 ## [v0.2.1] - 2026-12-17
 
 ### 中文
