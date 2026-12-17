@@ -28,7 +28,7 @@ fi
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
-ARCH="$(lipo -archs "$APP/Contents/MacOS/Shiguang" | tr ' ' '-')"
+ARCH="$(lipo -archs "$APP/Contents/MacOS/NookBox" | tr ' ' '-')"
 BASENAME="$APP_NAME-${VERSION}-${ARCH}"
 DMG="$OUTPUT_DIR/${BASENAME}.dmg"
 ZIP="$OUTPUT_DIR/${BASENAME}.zip"

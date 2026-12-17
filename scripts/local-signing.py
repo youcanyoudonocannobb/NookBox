@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep one certificate-backed identity for local Shiguang updates."""
+"""Keep one certificate-backed identity for local NookBox updates."""
 
 import argparse
 import hashlib
@@ -14,11 +14,13 @@ import sys
 import tempfile
 
 
-IDENTIFIER = "dev.shiguang.screenshot"
+IDENTIFIER = "dev.nookbox.screenshot"
+# Existing local installs may still have a manifest written under the legacy name.
+LEGACY_IDENTIFIER = "dev.shiguang.screenshot"
 FINDER_IDENTIFIER = IDENTIFIER + ".finder"
 FINDER_ENTITLEMENTS = Path(__file__).resolve().parents[1] / "Sources/PawShotFinder/Finder.entitlements"
 SIGNING_HOME = Path(os.environ.get(
-    "SHIGUANG_SIGNING_HOME",
+    "NOOKBOX_SIGNING_HOME",
     str(Path.home() / "Library/Application Support/PawShotSigning"),
 )).expanduser().resolve()
 MANIFEST = SIGNING_HOME / "identity.json"
@@ -51,7 +53,7 @@ def read_identity():
         raise SigningError("No persistent signing identity. Run: python3 scripts/local-signing.py init")
     identity = json.loads(MANIFEST.read_text())
     fingerprint = identity.get("certificate_sha1", "")
-    if (identity.get("identifier") != IDENTIFIER
+    if (identity.get("identifier") not in (IDENTIFIER, LEGACY_IDENTIFIER)
             or not re.fullmatch(r"[0-9A-F]{40}", fingerprint)):
         raise SigningError("Invalid signing identity manifest; refusing to replace the identity.")
     for path in (CERTIFICATE, KEYCHAIN, PASSWORD):
@@ -150,7 +152,7 @@ def initialize():
         config = directory / "certificate.cnf"
         config.write_text(
             "[req]\nprompt=no\ndistinguished_name=subject\nx509_extensions=extensions\n"
-            "[subject]\nCN=Shiguang Local Code Signing\n"
+            "[subject]\nCN=NookBox Local Code Signing\n"
             "[extensions]\nbasicConstraints=critical,CA:FALSE\n"
             "keyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n"
             "subjectKeyIdentifier=hash\n"

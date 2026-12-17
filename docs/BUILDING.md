@@ -10,9 +10,9 @@ bash scripts/build.sh
 open dist/NookBox.app
 ```
 
-Initialize signing once per development machine. Keep the signing directory at `~/Library/Application Support/PawShotSigning/` private and reuse it across builds. To use an existing signing directory in another location, set `SHIGUANG_SIGNING_HOME`. A new identity may require granting macOS permissions again.
+Initialize signing once per development machine. Keep the signing directory at `~/Library/Application Support/PawShotSigning/` private and reuse it across builds. To use an existing signing directory in another location, set `NOOKBOX_SIGNING_HOME`. A new identity may require granting macOS permissions again.
 
-NookBox reuses the bundle identifier and app data directory from PawShot. Keep using the same signing identity when updating a local installation.
+NookBox migrates the legacy settings directory and preferences automatically on first launch. Keep using the same signing identity when updating a local installation; a local signing manifest written under the legacy identifier is still accepted.
 
 `BUILD_DIR` and `OUTPUT_DIR` can override the default `.build/` and `dist/` directories. `SWIFT_BUILD_ARGS` passes extra flags to SwiftPM, such as `--arch arm64`.
 
@@ -29,12 +29,12 @@ bash scripts/test-finder-actions.sh
 bash scripts/test-configuration-export.sh
 bash scripts/test-configuration-import.sh
 bash scripts/test-updater.sh
-python3 Tests/ShiguangTests/SigningChecks.py
+python3 Tests/NookBoxTests/SigningChecks.py
 ```
 
 Run the full checks in a normal macOS session. In an environment without Vision pixel-buffer or video-encoder access, `test-auto-ocr.sh --skip-vision` and `test-editor-features.sh --skip-video` can run the other checks separately.
 
-To check whether macOS registered the Finder extension, run `pluginkit -m -i dev.shiguang.screenshot.finder`.
+To check whether macOS registered the Finder extension, run `pluginkit -m -i dev.nookbox.screenshot.finder`.
 
 ## Packages and releases
 
@@ -42,7 +42,7 @@ To check whether macOS registered the Finder extension, run `pluginkit -m -i dev
 bash scripts/package-release.sh
 ```
 
-The package script builds the app and produces a DMG, ZIP, and SHA-256 checksum file in `dist/`. Use `--skip-build` to package an app that is already built. If you have a Developer ID certificate, pass its full signing identity via `SHIGUANG_SIGN_IDENTITY`.
+The package script builds the app and produces a DMG, ZIP, and SHA-256 checksum file in `dist/`. Use `--skip-build` to package an app that is already built. If you have a Developer ID certificate, pass its full signing identity via `NOOKBOX_SIGN_IDENTITY`.
 
 The [release workflow](../.github/workflows/release.yml) runs when a `v*` tag is pushed or when dispatched with a tag. The tag must match `CFBundleShortVersionString` in [Info.plist](../Info.plist).
 

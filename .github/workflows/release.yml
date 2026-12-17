@@ -99,7 +99,7 @@ jobs:
 
       - name: Build, sign and package
         env:
-          SHIGUANG_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOOKBOX_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}

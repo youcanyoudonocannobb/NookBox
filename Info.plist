@@ -5,22 +5,22 @@
 	<key>CFBundleDisplayName</key>
 	<string>NookBox</string>
 	<key>CFBundleExecutable</key>
-	<string>Shiguang</string>
+	<string>NookBox</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.shiguang.screenshot</string>
+	<string>dev.nookbox.screenshot</string>
 	<key>CFBundleName</key>
 	<string>NookBox</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.1</string>
+	<string>0.2.2</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.shiguang.screenshot.finder</string>
+			<string>dev.nookbox.screenshot.finder</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>pawshot-finder</string>
@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>14</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>

@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Shiguang",
+    name: "NookBox",
     defaultLocalization: "zh-Hans",
     platforms: [.macOS(.v15)],
-    products: [.executable(name: "Shiguang", targets: ["Shiguang"])],
+    products: [.executable(name: "NookBox", targets: ["NookBox"])],
     targets: [
-        .executableTarget(name: "Shiguang")
+        .executableTarget(name: "NookBox")
     ],
     swiftLanguageModes: [.v5]
 )
