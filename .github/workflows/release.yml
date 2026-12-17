@@ -156,7 +156,7 @@ jobs:
           # 1. Prefer curated release notes in CHANGELOG.md matching this tag.
           if os.path.exists("CHANGELOG.md"):
               text = open("CHANGELOG.md", encoding="utf-8").read()
-              pattern = rf"^##\s+\[?{re.escape(tag)}\]?[^\n]*\n(.*?)(?=^##\s+|\Z)"
+              pattern = rf"^##\s+\[?{re.escape(tag)}(?:\]|\s|$)[^\n]*\n(.*?)(?=^##\s+|\Z)"
               match = re.search(pattern, text, flags=re.M | re.S)
               if match and match.group(1).strip():
                   with open(out_path, "w", encoding="utf-8") as fh:
@@ -186,18 +186,27 @@ jobs:
               else:
                   improvements.append(line)
 
-          sections = []
+          zh_sections, en_sections = [], []
           if features:
-              sections.append("### 更新项\n" + "\n".join(f"- {x}" for x in features))
+              zh_sections.append("#### 更新项\n" + "\n".join(f"- {x}" for x in features))
+              en_sections.append("#### What's New\n" + "\n".join(f"- {x}" for x in features))
           if fixes:
-              sections.append("### 修复的 Bug\n" + "\n".join(f"- {x}" for x in fixes))
+              zh_sections.append("#### 修复的 Bug\n" + "\n".join(f"- {x}" for x in fixes))
+              en_sections.append("#### Bug Fixes\n" + "\n".join(f"- {x}" for x in fixes))
           if improvements:
-              sections.append("### 优化项\n" + "\n".join(f"- {x}" for x in improvements))
-          if not sections:
-              sections.append("### 优化项\n- 常规版本维护与体验优化")
+              zh_sections.append("#### 优化项\n" + "\n".join(f"- {x}" for x in improvements))
+              en_sections.append("#### Improvements\n" + "\n".join(f"- {x}" for x in improvements))
+          if not zh_sections:
+              zh_sections.append("#### 优化项\n- 常规版本维护与体验优化")
+              en_sections.append("#### Improvements\n- General maintenance and user experience improvements")
 
+          body = (
+              "### 中文\n\n" + "\n\n".join(zh_sections)
+              + "\n\n---\n\n### English\n\n" + "\n\n".join(en_sections)
+              + "\n"
+          )
           with open(out_path, "w", encoding="utf-8") as fh:
-              fh.write("\n\n".join(sections) + "\n")
+              fh.write(body)
           PY
           echo "path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
 

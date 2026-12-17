@@ -1,116 +1,339 @@
 # Changelog
 
+All releases include both Chinese (`中文`) and English (`English`) notes.
+
 ## [v0.2.1] - 2026-12-17
 
-### 更新项
+### 中文
+
+#### 更新项
 - 录屏新增音频录制支持：录制 MP4 时默认开启系统声音（自动排除 NookBox 自身音效），并在控制条提供系统声音与麦克风独立开关，支持录制前、暂停时与录制中途无缝切换；暂停续录及中途切换音频拼接后完整保留音轨与音画同步。
 - 录屏新增实时画笔与标注功能：支持在录制过程中直接在选区画面上绘制画笔、箭头、矩形、椭圆（`Shift` 锁定比例/角度），提供 6 色色板、3 档线宽、撤销/重做与一键清空，绘制内容直接录入视频/GIF 且不抢占被录制应用焦点；再次点击当前工具或按 `Esc` 即可切回鼠标穿透操作屏幕。
 
-### 优化项
+#### 优化项
 - 精简录屏浮动控制条：移除与绿色 `✓` 重复的「停止并复制」按钮，保留暂停/继续、取消与完成并复制，操作更清爽直观。
+
+---
+
+### English
+
+#### What's New
+- **Audio recording for MP4 screen capture**: System audio is now enabled by default (automatically excluding NookBox's own sounds), with independent System Audio and Microphone toggles on the recording bar. Audio can be toggled before starting, while paused, or mid-recording with seamless segment concatenation that preserves audio tracks and A/V sync.
+- **Live drawing & annotations during recording**: Draw directly over the recording region with Pen, Arrow, Rectangle, and Ellipse (hold `Shift` to lock aspect ratio or 45° angles), complete with 6 preset colors, 3 stroke widths, Undo/Redo, and Clear. Strokes are recorded directly into the MP4/GIF without stealing focus from the app being recorded; click the active tool again or press `Esc` to return to click-through mode.
+
+#### Improvements
+- **Streamlined recording control bar**: Removed the redundant "Stop and copy" button (duplicate of the green `✓` button), leaving a cleaner Pause/Resume, Cancel, and Finish & Copy layout.
 
 ## [v0.2.0] - 2026-12-17
 
-### 更新项
+### 中文
+
+#### 更新项
 - 启动台新增 macOS「系统设置」全局搜索：支持直接通过中文、英文、拼音、首字母或同义词检索 Wi-Fi、蓝牙、网络、VPN、电池、显示器/分辨率、外观/深色模式、键盘/输入法、触控板、声音、辅助功能、登录项与扩展、时间机器等全部常用系统设置面板，以及录屏权限、辅助功能权限、自动化、完全磁盘访问、防火墙等「隐私与安全性」常用子项深链。
 - 支持使用 `系统设置 键盘` / `settings wifi` 前缀检索与浏览，并自动发现 `/Library/PreferencePanes` 与 `~/Library/PreferencePanes` 中的第三方扩展面板，回车或 `⌘1~⌘9` 一键直达对应设置页。
 
-### 优化项
+#### 优化项
 - 全面优化区域框选后的拉伸调整体验：
   - 修复底部浮动工具栏上方透明提示区（`hoverSpace`）遮挡选区底边与底角的问题，确保四边与四角均可顺畅抓取拉伸。
   - 将选区边框、手柄与尺寸胶囊重绘升级为纯 Core Animation GPU 图层，消除拖拽时的全屏 CPU 重绘卡顿。
   - 修正原位画布抢占选区内侧拉伸光标的问题，拖拽期锁定拉伸光标并高亮当前边线与手柄；拉伸/移动期间自动隐藏浮动工具栏、松手即时复位。
   - 扩大外侧抓取与四角捕获热区，小选区按比例保留居中移动区，贴边选区手柄自动内缩防裁切，并修复已有标注/翻译时拉伸画布不同步的问题。
 
+---
+
+### English
+
+#### What's New
+- **macOS System Settings search in Launcher**: Search all major System Settings panes (Wi-Fi, Bluetooth, Network, VPN, Battery, Displays/Resolution, Appearance/Dark Mode, Keyboard/Input Sources, Trackpad, Sound, Accessibility, Login Items & Extensions, Time Machine, etc.) plus popular Privacy & Security deep links (Screen Recording, Accessibility, Automation, Full Disk Access, Firewall, FileVault, etc.) using Chinese, English, Pinyin, initials, or synonyms.
+- **Prefix browsing & third-party `.prefPane` discovery**: Use prefixes like `系统设置 键盘` or `settings wifi` to filter settings directly, and automatically discover third-party preference panes in `/Library/PreferencePanes` and `~/Library/PreferencePanes`. Press Enter or `⌘1~⌘9` to jump straight to the target pane.
+
+#### Improvements
+- **Much smoother region-selection resizing**:
+  - Fixed the floating toolbar's transparent tooltip space (`hoverSpace`) blocking the bottom edge and bottom corners of the selection.
+  - Migrated selection borders, resize handles, and the size badge to pure Core Animation GPU layers to eliminate full-screen CPU redraw stutter during drag.
+  - Fixed the in-place canvas stealing resize cursors along the inner border, locked resize cursors and active edge/handle highlights during drag, and automatically hid the floating toolbar while dragging.
+  - Expanded outer edge/corner hit zones, preserved a proportional center drag zone on tiny selections, inset handles along screen edges so they are never clipped, and kept annotated/translated canvases synced while resizing.
+
 ## [v0.1.10] - 2026-12-16
 
-### 更新项
+### 中文
+
+#### 更新项
 - 工具箱「PDF」模块新增页面内容编辑：可直接点击 PDF 中的文字修改内容、字号、颜色、加粗/斜体，或点击图片进行替换、拖动移动、等比缩放、等比适应/填充裁剪及删除，并支持插入新文字与新图片。
 - PDF 内容修改支持实时画布预览、右侧属性面板与覆盖保存/导出合并，编辑缩略图同步刷新；撤销快照同时恢复内容修改、页面结构与当前页。
 - PDF 内容编辑支持按页自动识别文字行与图片对象、自动采样背景与文字颜色、长文本自动换行，并兼容页面旋转、页面重排、删除与合并后的编辑状态同步。
 - 文字与图片修改采用底色覆盖后重绘的方式，导出后原文字可能仍保留在 PDF 文本提取层中，页面显示与打印结果以新内容为准。
 
-### 优化项
+#### 优化项
 - 优化 PDF 画布缩放与渲染：修复页内坐标变换在放大超过 100% 时的缩放上限，使缩放、平移、旋转页编辑与缩略图渲染保持一致。
+
+---
+
+### English
+
+#### What's New
+- **PDF text & image content editing**: Click any detected text line in the PDF toolbox to edit text, font size, color, bold, or italic; click any image to replace, drag to move, proportionally resize, switch fit/fill crop mode, or delete; insert new text and images directly onto any page.
+- **Live preview, export flattening & unified undo**: Real-time canvas rendering, right-hand inspector panel, synced page thumbnails, save/export/split flattening, and unified undo snapshots covering content edits, page reordering, and active page.
+- **Smart per-page detection**: Automatically detects text lines and embedded/Form XObject images, samples background and ink colors, wraps long text, and keeps per-page edit state synced across page rotation, reordering, deletion, and merging.
+- *Note*: Edits are rendered by covering the original area with the sampled background color and drawing the new content on top; exported PDFs may retain legacy text in the underlying text layer while visual rendering and printing reflect the edited content.
+
+#### Improvements
+- **PDF canvas zoom & coordinate transform fix**: Removed the 100% cap on page coordinate scaling so zooming above 100%, panning, rotated-page editing, and thumbnail rendering stay consistent.
 
 ## [v0.1.9] - 2026-12-16
 
-### 更新项
+### 中文
+
+#### 更新项
 - 工具箱「JSON 编辑」新增对象 `{...}` 与数组 `[...]` 原生折叠展开功能：行号槽支持点击 `⌄`/`›` 折叠单个块，折叠后展示可点击展开的 `⋯ N 项 / N 字段` 胶囊，工具栏提供一键「折叠/展开」全部；定位搜索命中或编辑覆盖折叠区时自动展开对应块，且不修改源文本。
 - 工具箱「JSON 编辑」新增「一键脱敏」功能：自动识别并掩码手机号、身份证号、邮箱、银行卡号、IPv4 地址、Token/密钥及密码、姓名、地址等敏感字段。
 - 工具箱「代码/文本比对」全面升级为支持 **2 列 / 3 列**（默认 2 列）的全宽并排对照视图：支持行内字符级差异高亮、差异处信息摘要（行号范围与变更类型）、**「上一处 / 下一处」** 快速滚动定位行、点击任意差异行聚焦、`仅看差异` 过滤开关，以及 3 列模式下的左改/右改/同步修改/三方冲突检测。
 
-### 修复的 Bug
+#### 修复的 Bug
 - 修复 JSON 搜索匹配不全与命中高亮不可见的问题：兼容全角/半角标点与大小写检索，修复高亮图层被当前行背景遮挡，并在折叠胶囊中包含搜索命中时展示琥珀色提示。
 - 修复离开 JSON 搜索框或编辑区后鼠标光标仍停留在输入（I-beam）样式的问题，改为按实际悬停区域动态切换箭头、手型与输入光标。
 - 修复代码/文本比对下方差异区在 macOS SwiftUI 下异常收缩居中的布局问题。
 
+---
+
+### English
+
+#### What's New
+- **Native JSON folding**: Fold and expand `{...}` objects and `[...]` arrays from gutter chevrons (`⌄`/`›`) with clickable `⋯ N items / N keys` pills and toolbar Expand/Collapse All. Jumping to a search match or editing across a folded region automatically unfolds it without mutating the source text.
+- **One-click JSON desensitization**: Automatically detects and masks phone numbers, ID numbers, emails, bank cards, IPv4 addresses, tokens/secrets/passwords, names, and addresses.
+- **2-way & 3-way Code/Text Diff**: Full-width side-by-side comparison (2-column default, switchable to 3-column) with inline character-level highlights, diff summaries, **Prev / Next** navigation, click-to-focus diff rows, `Diffs Only` filter, and 3-way conflict detection.
+
+#### Bug Fixes
+- Fixed incomplete JSON search matching and hidden highlights (now supports full-width/half-width punctuation, case-insensitive matching, proper highlight layering, and amber badges on folded pills containing matches).
+- Fixed the mouse cursor remaining stuck as an I-beam after leaving the JSON search field or editor.
+- Fixed the diff summary pane collapsing and centering unexpectedly in macOS SwiftUI.
+
 ## [v0.1.8] - 2026-12-16
 
-### 修复的 Bug
+### 中文
+
+#### 修复的 Bug
 - 修复启动台在 NookBox 运行期间无法搜到新安装或刚下载软件的问题：新增对 `/Applications`、`~/Applications`、`~/Downloads`、`~/Desktop` 等目录的文件系统实时监听与目录修改时间签名检测，新装软件或刚在下载目录解压出的 `.app` 无需重启即可立即检索到，并补充去空格检索词匹配。
 
-### 优化项
+#### 优化项
 - 优化自动检查更新与菜单栏小红点提示：引入 GitHub API `If-None-Match`（ETag）条件请求（`304` 零限流开销），将后台静默检查周期缩短至 30 分钟，并支持启动失败 45 秒自动重试、休眠唤醒补查、打开菜单栏补查与开启开关立即检查；发现新版本时确保菜单栏图标右上角清晰置顶显示小红点。
 - 优化截图框选清爽体验：默认改为零卡顿整窗识别（关闭默认子元素频闪乱跳，需要时按 `Tab` 临时切换），移除底部常驻快捷键提示横幅，隐藏拖拽前乱跳的应用名角标与拖拽中不可点的 8 个手柄，并将选区边框与暗角精简为更轻盈利落的 `1.5pt` 蓝线与柔和暗角。
 
+---
+
+### English
+
+#### Bug Fixes
+- **Live Launcher app discovery**: Fixed newly installed or downloaded `.app` bundles not appearing in Launcher until restart by watching `/Applications`, `~/Applications`, `~/Downloads`, and `~/Desktop` with filesystem watchers and modification-time signatures, plus space-stripped keyword matching.
+
+#### Improvements
+- **Smarter auto-update checks & menu bar badge**: Added GitHub API `If-None-Match` (ETag) conditional requests (zero rate-limit cost on `304`), shortened silent polling to 30 minutes, and added 45-second startup retry, wake-from-sleep checks, and menu-open checks with a crisp top-right update dot on the menu bar icon.
+- **Cleaner region selection**: Defaulted to lag-free whole-window snapping (press `Tab` on demand for sub-element snapping), removed the persistent bottom shortcut banner, hid pre-drag jittery app-name badges and inactive mid-drag handles, and refined the selection border to a crisp `1.5pt` accent line with a subtle dimming veil.
+
 ## [v0.1.7] - 2026-12-16
 
-### 优化项
+### 中文
+
+#### 优化项
 - 大幅优化从 GitHub 检查与下载更新的速度：移除原先主线程逐字节下载循环，改为后台原生分块流式写入；新增直连与多组加速镜像 64 KB 竞速择优、4 路 HTTP Range 分段并行下载、优先读取 GitHub API 内嵌 SHA-256 摘要（免去额外请求）及镜像异常自动回退直连，完整校验与签名保护不变。
 - 优化启动台独立取色：改为透明无激活、无弹窗动画浮层，仅局部刷新取色卡片脏矩形，不再抢占焦点或覆盖重绘桌面画面，彻底消除取色时屏幕内其他软件窗口抖动的问题。
 - 调整默认全局快捷键为更顺手的组合：区域截图 `⌥A`、截图识别文字 `⌥⇧O`、截图并翻译 `⌥T`、翻译剪贴板 `⌥C`、划词翻译 `⌥D`、剪贴板历史 `⌥V`、启动台 `⇧SPACE`（首次安装及点击「恢复默认」生效）。
 
+---
+
+### English
+
+#### Improvements
+- **Much faster GitHub updates**: Replaced the main-thread byte-by-byte download loop with background chunked streaming, 64 KB direct-vs-mirror racing, 4-way parallel HTTP Range downloads, inline GitHub API SHA-256 digest verification, and automatic direct fallback while keeping full checksum and signature checks.
+- **Jitter-free Launcher color picker**: Converted the eyedropper overlay to a non-activating, animation-free transparent panel with dirty-rect card redraws, eliminating window flicker in background apps.
+- **More comfortable default hotkeys**: Updated defaults to Region Capture `⌥A`, Capture OCR `⌥⇧O`, Capture & Translate `⌥T`, Translate Clipboard `⌥C`, Translate Selection `⌥D`, Clipboard History `⌥V`, and Launcher `⇧SPACE` (for fresh installs and "Restore Defaults").
+
 ## [v0.1.6] - 2026-12-16
 
-### 更新项
+### 中文
+
+#### 更新项
 - 截图选区增强交互：拖拽时支持按住 `Space` 平移选区、`Shift` 锁定 1:1 正方形、`Option` 中心对称缩放；支持 `D` 恢复上次选区、`⌘A` / `F` 全屏选中、`Tab` 切换元素/窗口识别、滚轮切换重叠窗口、方向键微调光标，以及框选后 `⌥+方向键` 精细调框、双击选区外确认复制与右键选区外取消。
 - 工具箱「图片水印」去除模式新增「智能无损 / 遮挡修补」切换，同时覆盖半透明水印的无损还原与不透明遮挡水印的局部修补。
 
-### 修复的 Bug
+#### 修复的 Bug
 - 修复菜单栏发现新版本时小红点超出图标可视区域被裁切的问题，现清晰显示在菜单栏图标右上角，并在菜单栏「检查更新」项添加醒目提示图标；同时修复定时后台检查在已有待更新版本后不再继续发现更新版本的问题。
 - 修复极淡（5%–8%）平铺水印与 JPEG 压缩平铺水印识别失效、框选较大面积（30%–80%）居中水印无法去除、以及智能无损模式涂抹正文文字时可能误伤正文的问题。
 - 修复截图拖拽框选完成后画布背景异常变黑的问题。
 
-### 优化项
+#### 优化项
 - 升级截图选区视觉样式：高对比度双层描边、悬浮边角高亮、统一柔和暗角遮罩与尺寸/应用名角标，保持无放大镜、取色器与十字准线的清爽框选体验。
 - 移除 OCR 文字识别、文字翻译、工具箱等独立窗口顶部的主题切换按钮，统一收拢至偏好设置管理。
 
+---
+
+### English
+
+#### What's New
+- **Enhanced selection interactions**: Hold `Space` to pan while dragging, `Shift` to lock a 1:1 square, `Option` to expand from center; press `D` to recall the last region, `⌘A`/`F` for full display, `Tab` to toggle element/window snap, scroll wheel to cycle overlapping windows, arrow keys to nudge, `⌥+Arrows` to resize, double-click to copy, and right-click outside to cancel.
+- **Watermark removal modes**: Added "Smart Lossless / Inpaint Patch" switching in Image Watermark removal to handle both semi-transparent and opaque watermarks.
+
+#### Bug Fixes
+- Fixed the menu bar update dot being clipped outside the status item bounds and fixed periodic checks stopping after discovering a first pending release.
+- Fixed detection of very faint (5%–8%) and JPEG-compressed tiled watermarks, large (30%–80%) centered watermarks, and accidental text damage under Smart Lossless brushing.
+- Fixed the selection canvas background occasionally turning black after drag-selecting.
+
+#### Improvements
+- Upgraded selection chrome with high-contrast double borders, hover handle highlights, and a unified subtle dimming veil.
+- Consolidated theme switching into Preferences by removing redundant header toggles from OCR, Translation, and Toolbox windows.
+
 ## [v0.1.5] - 2026-12-15
 
-### 更新项
+### 中文
+
+#### 更新项
 - 工具箱新增「PDF」模块：支持文件/图片转 PDF，以及页面旋转、重排、文字标注、加水印、页面提取与元数据修改。
 - 工具箱新增「图片水印」模块：支持添加自定义文字水印（平铺/居中/四角等）与全图/局部无损去水印，并支持直接粘贴图片或从剪贴板图片分类一键选图。
 - 工具箱新增「语言转换」模块：支持 JS ↔ TS、Java ↔ Go 等常见语言及 JSON 数据模型互转。
 - 工具箱「JSON」模块新增代码/文本差异比对（Diff）与 AI 一键修复 JSON 功能。
 - 右键增强新增「新建自定义后缀文件」与「显示/隐藏隐藏文件」操作。
 
-### 修复的 Bug
+#### 修复的 Bug
 - 修复图片无损去水印在平铺水印边缘、文字旁、侧边栏交界处及单个大字水印残留痕迹/空心描边的问题，同时修复彩色平铺水印易被正文行距干扰的问题。
 - 修复截图选区拖拽拉伸时出现轻微抖动的问题。
 - 修复右键增强中已添加的第三方软件在列表里仍显示灰色的问题。
 - 修复未置顶的划词翻译窗口点击桌面空白处或其他软件窗口不会自动关闭的问题。
 
-### 优化项
+#### 优化项
 - 将「超级右键」统一更名为「右键增强」。
 - 优化偏好设置界面布局：外观模式、界面语言等切换统一改为下拉选择，并将相关入口整合至通用设置。
 - 优化二维码识别弹窗：点击复制后自动提示并关闭窗口，鼠标悬浮在链接上显示下划线且单击即可打开默认浏览器。
 - 精简窗口置顶入口：仅保留划词翻译的窗口置顶按钮，移除其余窗口多余的置顶操作。
 
+---
+
+### English
+
+#### What's New
+- **PDF Toolbox**: Convert files/images to PDF and rotate, reorder, annotate, watermark, extract pages, and edit metadata.
+- **Image Watermark Toolbox**: Add custom text watermarks (tiled, centered, corners) and perform full-image or region lossless watermark removal with paste and clipboard image-picker support.
+- **Code Language Converter**: Convert between JS ↔ TS, Java ↔ Go, Python, Swift, and JSON data models.
+- **JSON Diff & AI Repair**: Added code/text diffing and one-click AI JSON repair inside the JSON toolbox.
+- **Finder Context Menu additions**: Added "New File with Custom Extension" and "Show/Hide Hidden Files".
+
+#### Bug Fixes
+- Fixed residual halos and hollow outlines in lossless watermark removal along edges, text, sidebars, and large single watermarks, as well as line-spacing interference on colored tiled watermarks.
+- Fixed slight jitter when dragging and resizing screenshot selections.
+- Fixed added third-party apps appearing grayed out in Finder Actions settings.
+- Fixed unpinned Selection Translation popups failing to dismiss when clicking outside.
+
+#### Improvements
+- Renamed Finder extension branding consistently to "右键增强" (Finder Actions).
+- Streamlined Preferences with dropdown selectors for appearance and language under General settings.
+- Polished the QR code result popover with copy confirmation + auto-close and clickable underlined links.
+- Kept window pinning focused on Selection Translation and removed redundant pin controls elsewhere.
+
 ## [v0.1.4] - 2026-12-14
 
-### 更新项
+### 中文
+
+#### 更新项
 - 启动台新增屏幕取色：输入 `color` / `取色` / `qs` 回车即可进入紧凑型页面取色放大镜，点击像素后自动复制 `#HEX` 色值到剪贴板并弹出结果提示。
 - 二维码识别结果弹窗支持自由拖动，方便避开画面内容查看与操作。
 
-### 修复的 Bug
+#### 修复的 Bug
 - 修复在启动台、剪贴板、划词翻译等 NookBox 浮窗打开时按截图快捷键无法截图的问题，同时避免快捷键字符误输入到搜索框。
 - 修复启动台输入 `xt` 等变量命名指令时意外弹出 macOS 苹果翻译语言包下载提示的问题。
 - 修复工具箱二维码生成器使用颜色选择器后，输入框内文字颜色被意外改变以及点击空白处选色板未收起的问题。
 - 修复二维码识别结果弹窗默认出现在选区内部、遮挡二维码内容的问题。
 - 修复 GitHub Actions 构建 DMG 时在 macOS 15 Runner 上可能出现镜像损坏的问题。
 
-### 优化项
+#### 优化项
 - 优化启动台页面取色放大镜为更小巧紧凑的像素网格浮窗，并支持屏幕边缘自动翻转防裁切。
 - 精简截图工具栏：移除「更多功能」中的遮盖、填充矩形/椭圆以及截图框选工具栏中的取色入口。
 - 统一仓库与软件内 GitHub 地址为 `youcanyoudonocannobb/NookBox`，并将后续 GitHub Release 说明改为按更新项、修复的 Bug 与优化项展示。
+
+---
+
+### English
+
+#### What's New
+- **Launcher screen color picker**: Type `color` / `取色` / `qs` to launch a compact pixel-grid loupe that copies `#HEX` to the clipboard with a confirmation toast.
+- **Draggable QR code popover**: Drag the QR recognition result popover freely so it never gets in the way.
+
+#### Bug Fixes
+- Fixed capture hotkeys failing (or typing stray characters into the search bar) when Launcher, Clipboard, or Selection Translation panels were open.
+- Fixed variable-naming commands (such as `xt`) unexpectedly triggering macOS Apple Translation language-pack download prompts.
+- Fixed QR generator color picker tinting input text and failing to close on outside click.
+- Fixed the QR result popover spawning inside the selection and covering the QR code.
+- Fixed macOS 15 GitHub Actions runner DMG corruption during release packaging.
+
+#### Improvements
+- Refined the screen color picker into a compact pixel-grid loupe with automatic screen-edge flipping.
+- Streamlined the capture annotation toolbar by removing rarely used tools.
+- Unified repository links to `youcanyoudonocannobb/NookBox` and adopted structured categorized release notes.
+
+## [v0.1.3] - 2026-12-14
+
+### 中文
+
+#### 更新项
+- 启动台升级支持多屏跟随定位、本地文件即时搜索、电源/会话系统指令（睡眠、锁屏、息屏、关机、重启、退出登录、屏保、清空废纸篓）及本机 IP 查询。
+- 新增工具箱「二维码生成」模块，支持输入链接或文本并自定义样式导出二维码。
+- 截图支持冻结画面捕捉外部右键菜单，原图翻译升级为分批渐进式渲染。
+
+---
+
+### English
+
+#### What's New
+- **Upgraded Launcher**: Added multi-display cursor-aware placement, instant local file search (Spotlight + directory scan), system power/session actions (Sleep, Lock Screen, Turn Off Display, Shut Down, Restart, Log Out, Screen Saver, Empty Trash), and local IP lookup.
+- **QR Code Generator**: Added a QR code generator in Toolbox with customizable styles.
+- **Frozen menu capture & progressive image translation**: Freeze displays before selection so external right-click menus stay capturable, and render in-place image translations progressively in batches.
+
+## [v0.1.2] - 2026-12-14
+
+### 中文
+
+#### 更新项
+- 支持截图钉住到桌面（支持滚轮缩放与右键菜单）、台前调度（Stage Manager）兼容及应用内自动检查更新。
+- 支持自定义 OCR 快捷键与自定义快捷操作模板，启动台新增 uTools 风格子指令标签模式。
+- 访达右键增强新增二级传输菜单与多格式压缩菜单。
+
+---
+
+### English
+
+#### What's New
+- **Window pinning, Stage Manager & auto-updater**: Pin screenshots on top of the desktop with scroll-wheel zoom, improved Stage Manager focus handling, and added built-in GitHub update checking.
+- **Custom hotkeys & Launcher tag modes**: Added customizable OCR/quick-action shortcuts and uTools-style inline tag sub-modes in Launcher.
+- **Finder Actions enhancements**: Added two-level transfer menus and multi-format compression actions.
+
+## [v0.1.1] - 2026-12-12
+
+### 中文
+
+#### 更新项
+- 翻译引擎新增 Google 翻译支持，并支持启动台与快捷操作结果自动粘贴至目标应用光标处。
+
+#### 修复的 Bug
+- 修复翻译服务切换与粘贴焦点恢复相关的若干细节问题。
+
+---
+
+### English
+
+#### What's New
+- Added Google Translate support alongside AI and Apple Translation, plus automatic paste-at-caret for Launcher and Quick Action outputs.
+
+#### Bug Fixes
+- Fixed translation provider switching and focus-restoration edge cases when pasting back into the active app.
+
+## [v0.1.0] - 2026-12-12
+
+### 中文
+
+#### 更新项
+- NookBox 首个正式版本发布：集成区域截图与标注、截图贴图、长截图滚动拼接、MP4/GIF 录屏、OCR 文字识别、二维码识别、原图/划词/文本翻译、剪贴板历史、效率启动台、编解码工具箱、配置导入导出与访达右键增强。
+
+---
+
+### English
+
+#### What's New
+- Initial public release of **NookBox** for macOS 15+ (Apple Silicon): region screenshot & annotations, pinned screenshots, scrolling long screenshots, MP4/GIF screen recording, Vision OCR, QR code scanning, in-place/selection/text translation, clipboard history, Spotlight-style Launcher, developer encoding toolbox, configuration backup import/export, and Finder right-click actions.

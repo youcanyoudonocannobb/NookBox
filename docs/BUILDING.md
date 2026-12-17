@@ -46,6 +46,8 @@ The package script builds the app and produces a DMG, ZIP, and SHA-256 checksum 
 
 The [release workflow](../.github/workflows/release.yml) runs when a `v*` tag is pushed or when dispatched with a tag. The tag must match `CFBundleShortVersionString` in [Info.plist](../Info.plist).
 
+Release notes are pulled from the matching `## [vX.Y.Z]` section in [CHANGELOG.md](../CHANGELOG.md). Every release entry in `CHANGELOG.md` must include both Chinese (`### 中文`) and English (`### English`) sections using `###`/`####` headings (never `##` inside a version block) so GitHub Releases are published bilingually.
+
 | GitHub Actions secret | Purpose |
 | --- | --- |
 | `APPLE_CERTIFICATE_P12` | Base64-encoded Developer ID Application certificate export |
