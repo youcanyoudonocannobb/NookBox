@@ -908,9 +908,9 @@ struct JSONFoldBlock: Equatable, Hashable {
     var summaryText: String {
         switch kind {
         case .object:
-            return itemCount > 0 ? "⋯ \(itemCount) 字段" : "⋯"
+            return itemCount > 0 ? "⋯ \(itemCount) \(L("字段"))" : "⋯"
         case .array:
-            return itemCount > 0 ? "⋯ \(itemCount) 项" : "⋯"
+            return itemCount > 0 ? "⋯ \(itemCount) \(L("项"))" : "⋯"
         }
     }
 }
@@ -1792,8 +1792,8 @@ enum TextDiffTool {
             else { kindLabel = "删除" }
 
             var parts: [String] = []
-            if let lStr = formatLineRange(leftRange) { parts.append("左 \(lStr)") }
-            if let rStr = formatLineRange(rightRange) { parts.append("右 \(rStr)") }
+            if let lStr = formatLineRange(leftRange) { parts.append("\(L("左")) \(lStr)") }
+            if let rStr = formatLineRange(rightRange) { parts.append("\(L("右")) \(rStr)") }
             let summary = parts.joined(separator: " ↔ ")
 
             hunks.append(TextDiffHunk(
@@ -2099,9 +2099,9 @@ enum TextDiffTool {
             else { kindLabel = "右侧变更" }
 
             var parts: [String] = []
-            if let s = formatLineRange(lRange) { parts.append("左 \(s)") }
-            if let s = formatLineRange(mRange) { parts.append("基准 \(s)") }
-            if let s = formatLineRange(rRange) { parts.append("右 \(s)") }
+            if let s = formatLineRange(lRange) { parts.append("\(L("左")) \(s)") }
+            if let s = formatLineRange(mRange) { parts.append("\(L("基准")) \(s)") }
+            if let s = formatLineRange(rRange) { parts.append("\(L("右")) \(s)") }
 
             hunks.append(TextDiffHunk(
                 id: hunkIdx,
