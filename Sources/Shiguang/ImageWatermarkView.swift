@@ -617,6 +617,7 @@ struct ImageWatermarkView: View {
                                 Text(placement.title)
                                     .font(.system(size: 11, weight: .medium))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(ToolboxChipStyle(active: config.placement == placement))
