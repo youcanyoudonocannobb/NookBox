@@ -2,6 +2,30 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.4] - 2026-12-19
+
+### 中文
+
+#### 更新项
+- 权限授权引导升级：支持直接拖动 `NookBox.app` 图标添加至系统权限列表；点击「前往开启」后当「系统设置」打开时，会在系统设置正下方自动贴边弹出悬浮拖拽小窗，把应用图标向上一拖即可完成添加，添加或授权生效后小窗自动消失。
+
+#### 优化项
+- 长截图快滚采集重构：升级为 30 FPS `SCStream` 持续流采集与 12 帧有界桥接队列，大幅提升手动滚轮 / 触控板快速滚动时的连续拼接能力；缩略预览改为按条带直接缩放绘制，消除滚动过程中的周期性卡顿。
+- 长截图匹配与窗口稳定性增强：新增抗右侧悬浮滚动条干扰与亚像素抖动的两阶段拼接匹配（单帧最大跨度放宽至视口高度 90%），容忍 ScreenCaptureKit 瞬时单帧波动避免意外中断关闭窗口，并将选区蓝框与控制条层级提升至浮动窗口之上。
+- 修正权限引导弹窗顺序：首次点击「前往开启」时先弹出 macOS 原生授权提示窗，由用户点击「打开系统设置」后再跳转至对应权限页，不再抢先覆盖系统提示。
+
+---
+
+### English
+
+#### What's New
+- **Drag-to-add permission companion**: Drag `NookBox.app` directly into macOS System Settings privacy lists instead of clicking `+` and browsing folders. When System Settings opens after requesting Screen Recording, Accessibility, or Full Disk Access, a compact non-activating companion bar automatically docks below System Settings for one-motion drag-and-drop and auto-dismisses once added or granted.
+
+#### Improvements
+- **30 FPS streaming scroll capture**: Upgraded long screenshot capture to a 30 FPS `SCStream` pipeline with a 12-frame bridge buffer so brisk mouse-wheel or trackpad flicks keep continuous overlap, and switched live preview rendering to direct scaled strip drawing to eliminate periodic stutter during scrolling.
+- **More resilient scroll stitching & window handling**: Added two-pass matching that handles right-edge macOS overlay scrollbars, subpixel antialiasing jitter, and jumps up to 90% of the viewport height; tolerated transient ScreenCaptureKit frame errors instead of aborting the capture window; and raised the capture overlay above floating target windows.
+- **Cleaner permission prompt order**: Clicking Enable now triggers the native macOS authorization dialog first so users can click "Open System Settings" from the system prompt without System Settings jumping ahead of it.
+
 ## [v0.2.3] - 2026-12-19
 
 ### 中文

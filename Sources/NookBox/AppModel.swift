@@ -1648,8 +1648,10 @@ final class AppModel: ObservableObject {
     }
 
     func requestPermission() {
+        // Trigger the native macOS permission dialog first so the user can
+        // click "Open System Settings" on the system prompt instead of having
+        // System Settings jump ahead of the prompt.
         if screenPermission.authorize() { showsPermissionHelp = false }
-        else if !screenPermission.requestAccepted { openPermissionSettings() }
         notice = screenPermission.detail
     }
 

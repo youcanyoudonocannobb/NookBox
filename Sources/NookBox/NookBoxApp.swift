@@ -1216,15 +1216,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func requestSelectionAccess(for feature: String) {
         let alert = NSAlert()
         alert.messageText = "\(feature)需要辅助功能权限"
-        alert.informativeText = "NookBox 只读取当前应用中被选中的文字，不记录其他输入内容。请在「系统设置 > 隐私与安全性 > 辅助功能」中允许 NookBox。"
-        alert.addButton(withTitle: "打开辅助功能设置")
+        alert.informativeText = "NookBox 只读取当前应用中被选中的文字，不记录其他输入内容。请在随后的系统提示中点击「打开系统设置」并允许 NookBox。"
+        alert.addButton(withTitle: "前往开启")
         alert.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        PermissionDragCompanionController.shared.arm(for: .accessibility)
         _ = SelectedTextReader.requestAccess()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
     }
 
     @objc func importImage() { showWorkspace(); model.importImage() }
@@ -2268,10 +2266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .alertSecondButtonReturn:
                 if CGRequestPostEventAccess() { beginScrollCapture(.automatic, region: region) }
                 else {
-                    model.notice = "请在系统设置的「辅助功能」中允许 NookBox，再选择自动长截图。"
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    PermissionDragCompanionController.shared.arm(for: .accessibility)
+                    model.notice = "请在系统提示中点击「打开系统设置」并允许 NookBox，再选择自动长截图。"
                 }
             default: break
             }
@@ -2347,11 +2343,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             restore()
             self?.model.captureFailed(error)
         }
+        let scrollOverlayLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.floatingWindow)) + 2)
         let border = NSWindow(contentRect: global, styleMask: [.borderless], backing: .buffered, defer: false)
         border.backgroundColor = .clear
         border.isOpaque = false
         border.ignoresMouseEvents = true
-        border.level = .floating
+        border.level = scrollOverlayLevel
         border.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         border.contentView = NSHostingView(rootView: ScrollCaptureRegionBorderView())
         border.orderFront(nil)
@@ -2365,7 +2362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.isOpaque = false
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
-        panel.level = .floating
+        panel.level = scrollOverlayLevel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(
             rootView: ScrollCaptureStatusView(capture: capture)

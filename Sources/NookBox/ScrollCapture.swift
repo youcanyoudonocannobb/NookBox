@@ -1,7 +1,206 @@
 import AppKit
 import Combine
+import CoreMedia
+import CoreVideo
 import ScreenCaptureKit
 import SwiftUI
+
+/// Streams 30 FPS cropped frames directly from ScreenCaptureKit for a single
+/// window, preserving intermediate bridge frames in a bounded queue so rapid
+/// mouse-wheel or trackpad flicks keep continuous overlap.
+private final class ScrollFrameStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "dev.nookbox.scroll-capture.stream", qos: .userInitiated)
+    private let cropRect: CGRect
+    private var stream: SCStream?
+    private var buffer = ScrollFrameBuffer<CGImage>(capacity: 12)
+    private var waiter: CheckedContinuation<CGImage?, Never>?
+    private var waiterToken: UInt64 = 0
+    private var isStopped = false
+
+    init(filter: SCContentFilter, configuration: SCStreamConfiguration, cropRect: CGRect) {
+        self.cropRect = cropRect
+        super.init()
+        let streamConfig = SCStreamConfiguration()
+        streamConfig.width = configuration.width
+        streamConfig.height = configuration.height
+        streamConfig.ignoreShadowsSingleWindow = true
+        streamConfig.showsCursor = false
+        streamConfig.capturesAudio = false
+        streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
+        streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        streamConfig.queueDepth = 4
+        self.stream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
+    }
+
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !isStopped && stream != nil
+    }
+
+    func start() async throws {
+        guard let stream else { return }
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try await stream.startCapture()
+    }
+
+    func stop() async {
+        let (activeStream, pending): (SCStream?, CheckedContinuation<CGImage?, Never>?) = lock.withLock {
+            isStopped = true
+            let current = stream
+            stream = nil
+            let waiting = waiter
+            waiter = nil
+            buffer.clear()
+            return (current, waiting)
+        }
+        pending?.resume(returning: nil)
+        if let activeStream {
+            try? await activeStream.stopCapture()
+        }
+    }
+
+    func clearBuffer() {
+        lock.withLock { buffer.clear() }
+    }
+
+    func drainBufferedFrames() -> [CGImage] {
+        lock.withLock { buffer.drainAll() }
+    }
+
+    func nextFrame(timeoutMilliseconds: Int) async -> CGImage? {
+        enum Immediate { case frame(CGImage), stopped, wait }
+        let immediate: Immediate = lock.withLock {
+            if let frame = buffer.pop() { return .frame(frame) }
+            if isStopped || stream == nil { return .stopped }
+            return .wait
+        }
+        switch immediate {
+        case .frame(let frame): return frame
+        case .stopped: return nil
+        case .wait: break
+        }
+
+        let tokenBox = NSLock()
+        var currentToken: UInt64 = 0
+        var timeoutItem: DispatchWorkItem?
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let token: UInt64? = lock.withLock {
+                    if let frame = buffer.pop() {
+                        continuation.resume(returning: frame)
+                        return nil
+                    }
+                    if isStopped || stream == nil || Task.isCancelled {
+                        continuation.resume(returning: nil)
+                        return nil
+                    }
+                    waiterToken &+= 1
+                    waiter = continuation
+                    return waiterToken
+                }
+                guard let token else { return }
+                let item = DispatchWorkItem { [weak self] in
+                    self?.cancelWaiter(token: token)
+                }
+                tokenBox.withLock {
+                    currentToken = token
+                    timeoutItem = item
+                }
+                queue.asyncAfter(deadline: .now() + .milliseconds(timeoutMilliseconds), execute: item)
+            }
+        } onCancel: { [weak self] in
+            let (token, item) = tokenBox.withLock { (currentToken, timeoutItem) }
+            item?.cancel()
+            if token != 0 {
+                self?.cancelWaiter(token: token)
+            }
+        }
+    }
+
+    private func cancelWaiter(token: UInt64) {
+        let pending: CheckedContinuation<CGImage?, Never>? = lock.withLock {
+            guard waiterToken == token, let waiting = waiter else { return nil }
+            waiter = nil
+            return waiting
+        }
+        pending?.resume(returning: nil)
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let statusRaw = attachments.first?[.status] as? Int,
+              let status = SCFrameStatus(rawValue: statusRaw),
+              status == .complete,
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+              let cropped = Self.crop(pixelBuffer: pixelBuffer, to: cropRect) else {
+            return
+        }
+        lock.lock()
+        guard !isStopped else {
+            lock.unlock()
+            return
+        }
+        if let pending = waiter {
+            waiter = nil
+            lock.unlock()
+            pending.resume(returning: cropped)
+        } else {
+            buffer.push(cropped)
+            lock.unlock()
+        }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        lock.lock()
+        isStopped = true
+        let pending = waiter
+        waiter = nil
+        lock.unlock()
+        pending?.resume(returning: nil)
+    }
+
+    private static func crop(pixelBuffer: CVPixelBuffer, to rect: CGRect) -> CGImage? {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let pbWidth = CVPixelBufferGetWidth(pixelBuffer)
+        let pbHeight = CVPixelBufferGetHeight(pixelBuffer)
+        let x = Int(rect.minX), y = Int(rect.minY)
+        let w = Int(rect.width), h = Int(rect.height)
+        guard x >= 0, y >= 0, w > 0, h > 0, x + w <= pbWidth, y + h <= pbHeight else { return nil }
+
+        let dstBytesPerRow = w * 4
+        var data = Data(count: dstBytesPerRow * h)
+        data.withUnsafeMutableBytes { dst in
+            guard let dstBase = dst.baseAddress else { return }
+            for row in 0..<h {
+                let srcRow = base.advanced(by: (y + row) * bytesPerRow + x * 4)
+                let dstRow = dstBase.advanced(by: row * dstBytesPerRow)
+                memcpy(dstRow, srcRow, dstBytesPerRow)
+            }
+        }
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        let attachedSpace: CGColorSpace?
+        if let raw = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferCGColorSpaceKey, nil),
+           CFGetTypeID(raw) == CGColorSpace.typeID {
+            attachedSpace = (raw as! CGColorSpace)
+        } else {
+            attachedSpace = nil
+        }
+        let colorSpace = attachedSpace
+            ?? CGColorSpace(name: CGColorSpace.sRGB)
+            ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: dstBytesPerRow, space: colorSpace,
+                       bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+}
 
 struct ScrollCaptureTarget {
     let windowID: CGWindowID
@@ -61,6 +260,7 @@ final class ScrollCaptureController: ObservableObject {
     private var clampedToWindow = false
     private var lastCandidate: ScrollFrameSample?
     private let holdKey = ScrollCaptureHoldKey()
+    private var frameStream: ScrollFrameStream?
 
     init(mode: ScrollCaptureMode) { self.mode = mode }
 
@@ -72,7 +272,13 @@ final class ScrollCaptureController: ObservableObject {
         let target = ScrollCaptureTarget.at(cursor, covering: captureBounds, excludingWindowIDs: excludingWindowIDs)
         if mode == .manual, let target { holdKey.install(for: target.processID) }
         task = Task {
-            defer { holdKey.remove() }
+            defer {
+                holdKey.remove()
+                if let activeStream = self.frameStream {
+                    self.frameStream = nil
+                    Task { await activeStream.stop() }
+                }
+            }
             do {
                 guard local.width >= 80, local.height >= 120 else { throw CaptureFailure.invalidSelection }
                 guard let target else { throw ScrollStitchError.targetUnavailable }
@@ -112,12 +318,26 @@ final class ScrollCaptureController: ObservableObject {
                 self.configuration = config
                 NSRunningApplication(processIdentifier: target.processID)?.activate(options: [])
                 try await Task.sleep(for: .milliseconds(250))
-                let first = try await capture()
+                let stream = ScrollFrameStream(filter: filter, configuration: config, cropRect: windowCrop)
+                do {
+                    try await stream.start()
+                    self.frameStream = stream
+                } catch {
+                    // Fall back to one-shot SCScreenshotManager capture if streaming fails.
+                    self.frameStream = nil
+                }
+                let first: CGImage
+                if let streamedFirst = await self.frameStream?.nextFrame(timeoutMilliseconds: 450) {
+                    first = streamedFirst
+                } else {
+                    first = try await capture()
+                }
                 preview = NSImage(cgImage: first, size: outputSize)
                 _ = try await accept(first)
                 lastCandidate = try ScrollFrameSample(first)
                 let started = Date()
                 var unchangedSteps = 0
+                var consecutiveCaptureErrors = 0
                 var gapRecovery = ScrollCaptureGapRecovery(viewportHeight: local.height)
                 var recoveringGap = false
 
@@ -145,6 +365,22 @@ final class ScrollCaptureController: ObservableObject {
                             try await Task.sleep(for: .milliseconds(ScrollGesture.spacingMilliseconds))
                         }
                     }
+                }
+
+                /// Attempts to bridge a fast jump using intermediate frames
+                /// captured by the 30 FPS stream before reporting `.noOverlap`.
+                @MainActor
+                func acceptWithBridge(_ frame: CGImage) async throws -> ScrollAppendResult {
+                    let direct = try await accept(frame)
+                    guard direct == .noOverlap, let activeStream = self.frameStream else { return direct }
+                    let bridgeFrames = activeStream.drainBufferedFrames()
+                    guard !bridgeFrames.isEmpty else { return direct }
+                    var bridged = false
+                    for candidate in bridgeFrames {
+                        if case .appended = try await accept(candidate) { bridged = true }
+                    }
+                    guard bridged else { return direct }
+                    return try await accept(frame)
                 }
 
                 while !finishRequested {
@@ -188,6 +424,7 @@ final class ScrollCaptureController: ObservableObject {
                             continue
                         }
                         status = "滚动过快，正在小步回滚找回接点"
+                        self.frameStream?.clearBuffer()
                         try await scroll(amount, to: target)
                         try await Task.sleep(for: .milliseconds(350))
                     } else if mode == .automatic || heldScroll {
@@ -219,16 +456,60 @@ final class ScrollCaptureController: ObservableObject {
                             needsPointerPlacement = false
                             ScrollGesture.movePointerInto(visibleBounds, target: scrollLocation)
                         }
+                        self.frameStream?.clearBuffer()
                         try await scroll(-Int(min(240, local.height * 0.25)), to: target)
                         try await Task.sleep(for: .milliseconds(350))
                     } else {
-                        try await Task.sleep(for: .milliseconds(160))
+                        // Manual mouse/trackpad scroll: consume 30 FPS SCStream
+                        // frames as soon as they arrive (zero artificial 160ms lag),
+                        // falling back to fast 45ms polling if streaming stopped.
+                        if let activeStream = self.frameStream, activeStream.isActive {
+                            guard let streamed = await activeStream.nextFrame(timeoutMilliseconds: 100) else {
+                                continue
+                            }
+                            consecutiveCaptureErrors = 0
+                            let result = try await accept(streamed)
+                            switch result {
+                            case .appended, .unchanged, .backwards:
+                                if recoveringGap {
+                                    recoveringGap = false
+                                    gapRecovery.reset()
+                                    unchangedSteps = 0
+                                    status = "已找回接点，继续向下滚动"
+                                }
+                            case .noOverlap:
+                                recoveringGap = true
+                            case .first:
+                                break
+                            }
+                            continue
+                        }
+                        try await Task.sleep(for: .milliseconds(45))
                     }
                     if finishRequested { break }
-                    let frame = try await capture()
-                    let sample = try ScrollFrameSample(frame)
+                    let frame: CGImage
+                    do {
+                        frame = try await capture()
+                        consecutiveCaptureErrors = 0
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // Tolerate transient ScreenCaptureKit or window-transaction
+                        // glitches while scrolling fast instead of immediately closing
+                        // the capture window.
+                        consecutiveCaptureErrors += 1
+                        if consecutiveCaptureErrors < 15 {
+                            try await Task.sleep(for: .milliseconds(80))
+                            continue
+                        }
+                        if frames >= 2 {
+                            status = "窗口画面暂时中断，正在保存已截取内容"
+                            break
+                        }
+                        throw error
+                    }
                     if mode == .manual || recoveringGap {
-                        let result = try await accept(frame)
+                        let result = try await acceptWithBridge(frame)
                         switch result {
                         case .appended, .unchanged, .backwards:
                             if recoveringGap {
@@ -243,18 +524,18 @@ final class ScrollCaptureController: ObservableObject {
                         case .first:
                             break
                         }
-                        self.lastCandidate = sample
                         continue
                     }
+                    let sample = try ScrollFrameSample(frame)
                     if let lastCandidate, sample.distance(to: lastCandidate) > 1.3 {
                         self.lastCandidate = sample
                         var stable = false
                         for _ in 0..<12 {
                             try await Task.sleep(for: .milliseconds(130))
-                            let next = try await capture()
+                            guard let next = try? await capture() else { continue }
                             let nextSample = try ScrollFrameSample(next)
                             if let candidate = self.lastCandidate, candidate.distance(to: nextSample) < 1.3 {
-                                let result = try await accept(next)
+                                let result = try await acceptWithBridge(next)
                                 if result == .noOverlap { recoveringGap = true }
                                 unchangedSteps = result == .unchanged ? unchangedSteps + 1 : 0
                                 stable = true
@@ -268,7 +549,7 @@ final class ScrollCaptureController: ObservableObject {
                         }
                     } else {
                         self.lastCandidate = sample
-                        let result = try await accept(frame)
+                        let result = try await acceptWithBridge(frame)
                         if result == .noOverlap { recoveringGap = true }
                         unchangedSteps = result == .unchanged ? unchangedSteps + 1 : 0
                     }
@@ -287,16 +568,25 @@ final class ScrollCaptureController: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
+                if let activeStream = self.frameStream {
+                    // Drain any final intermediate frames before stopping the stream.
+                    for trailing in activeStream.drainBufferedFrames() {
+                        _ = try? await accept(trailing)
+                    }
+                    await activeStream.stop()
+                    self.frameStream = nil
+                }
                 if finishRequested {
-                    var previous = try await capture()
-                    for _ in 0..<8 {
-                        try await Task.sleep(for: .milliseconds(130))
-                        let final = try await capture()
-                        if try ScrollFrameSample(previous).distance(to: ScrollFrameSample(final)) < 1.3 {
-                            _ = try await accept(final)
-                            break
+                    if var previous = try? await capture() {
+                        for _ in 0..<8 {
+                            try await Task.sleep(for: .milliseconds(130))
+                            guard let final = try? await capture() else { break }
+                            if (try? ScrollFrameSample(previous).distance(to: ScrollFrameSample(final))) ?? 0 < 1.3 {
+                                _ = try? await accept(final)
+                                break
+                            }
+                            previous = final
                         }
-                        previous = final
                     }
                 }
                 finishing = true
@@ -339,6 +629,11 @@ final class ScrollCaptureController: ObservableObject {
         guard !cancelled else { return }
         cancelled = true
         holdKey.remove()
+        let activeStream = frameStream
+        frameStream = nil
+        if let activeStream {
+            Task { await activeStream.stop() }
+        }
         task?.cancel()
         task = nil
         onCancel?()
@@ -354,7 +649,11 @@ final class ScrollCaptureController: ObservableObject {
         guard let filter, let configuration else { throw ScrollStitchError.noImage }
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         try Task.checkCancellation()
-        guard let cropped = image.cropping(to: windowCrop) else { throw ScrollStitchError.invalidImage }
+        guard let cropped = image.cropping(to: windowCrop),
+              cropped.width == Int(windowCrop.width),
+              cropped.height == Int(windowCrop.height) else {
+            throw ScrollStitchError.invalidImage
+        }
         return cropped
     }
 

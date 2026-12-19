@@ -255,14 +255,27 @@ struct SettingsView: View {
     }
 
     private var permissionHelp: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 18) {
             SettingsSymbolTile(symbol: "lock.shield", accented: true, size: 40)
             Text("允许 NookBox 访问屏幕").font(.system(size: 20, weight: .semibold))
             Text(model.screenPermission.detail).font(.system(size: 13))
                 .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            DraggableAppBundleBar(compact: true)
+                .background(Palette.controlBg.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.line, lineWidth: 1))
             HStack(spacing: 10) {
-                Button("授予屏幕权限") { model.requestPermission() }.buttonStyle(AccentButton())
-                Button("打开系统设置") { model.openPermissionSettings() }.buttonStyle(QuietButton())
+                Button("授予屏幕权限") {
+                    PermissionDragCompanionController.shared.arm(for: .screenCapture, onGranted: {
+                        model.checkPermission()
+                    })
+                    model.requestPermission()
+                }.buttonStyle(AccentButton())
+                Button("打开系统设置") {
+                    PermissionDragCompanionController.shared.arm(for: .screenCapture, onGranted: {
+                        model.checkPermission()
+                    })
+                    model.openPermissionSettings()
+                }.buttonStyle(QuietButton())
                 Button("重新检查") { model.checkPermission() }.buttonStyle(QuietButton())
             }
             HStack {
@@ -272,7 +285,7 @@ struct SettingsView: View {
             }
         }
         .padding(26)
-        .frame(width: 480)
+        .frame(width: 500)
         .background(Palette.panel)
         .foregroundStyle(Palette.ink)
     }
@@ -318,6 +331,8 @@ private struct SettingsDetailView: View {
     @StoredState private var configurationImportError: String?
     @StoredState private var configurationImportNotes: [String]?
     @StoredState private var accessibilityTrusted = SelectedTextReader.isTrusted
+    @StoredState private var promptedScreenPermission = false
+    @StoredState private var promptedAccessibilityPermission = false
     @StoredState private var isOpenWithAppsExpanded = false
     @StoredState private var isFavoritesExpanded = false
 
@@ -375,20 +390,51 @@ private struct SettingsDetailView: View {
             SettingsSection("系统权限") {
                 permissionStatusRow(
                     title: "屏幕录制",
-                    granted: model.screenPermission.isGranted
-                ) {
-                    model.requestPermission()
-                    model.openPermissionSettings()
-                }
+                    granted: model.screenPermission.isGranted,
+                    onRequest: {
+                        PermissionDragCompanionController.shared.arm(for: .screenCapture, onGranted: {
+                            model.checkPermission()
+                        })
+                        if promptedScreenPermission && !model.screenPermission.isGranted {
+                            model.openPermissionSettings()
+                        } else {
+                            promptedScreenPermission = true
+                            model.requestPermission()
+                        }
+                    },
+                    onOpenSettings: {
+                        PermissionDragCompanionController.shared.arm(for: .screenCapture, onGranted: {
+                            model.checkPermission()
+                        })
+                        model.openPermissionSettings()
+                    }
+                )
                 SettingsSeparator()
                 permissionStatusRow(
                     title: "辅助功能",
-                    granted: accessibilityTrusted
-                ) {
-                    _ = SelectedTextReader.requestAccess()
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
+                    granted: accessibilityTrusted,
+                    onRequest: {
+                        PermissionDragCompanionController.shared.arm(for: .accessibility, onGranted: {
+                            accessibilityTrusted = SelectedTextReader.isTrusted
+                        })
+                        if promptedAccessibilityPermission && !accessibilityTrusted {
+                            _ = SelectedTextReader.requestAccess()
+                            openAccessibilitySettings()
+                        } else {
+                            promptedAccessibilityPermission = true
+                            _ = SelectedTextReader.requestAccess()
+                        }
+                    },
+                    onOpenSettings: {
+                        PermissionDragCompanionController.shared.arm(for: .accessibility, onGranted: {
+                            accessibilityTrusted = SelectedTextReader.isTrusted
+                        })
+                        openAccessibilitySettings()
                     }
+                )
+                if !model.screenPermission.isGranted || !accessibilityTrusted {
+                    SettingsSeparator()
+                    DraggableAppBundleBar()
                 }
             }
 
@@ -637,7 +683,15 @@ private struct SettingsDetailView: View {
         }
     }
 
-    private func permissionStatusRow(title: String, granted: Bool, action: @escaping () -> Void) -> some View {
+    private func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func permissionStatusRow(title: String, granted: Bool,
+                                     onRequest: @escaping () -> Void,
+                                     onOpenSettings: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Circle()
                 .fill(granted ? Palette.success : Palette.inactiveDot)
@@ -651,8 +705,12 @@ private struct SettingsDetailView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Palette.success)
             } else {
-                Button("前往开启", action: action)
-                    .buttonStyle(QuietButton())
+                HStack(spacing: 8) {
+                    Button("打开设置", action: onOpenSettings)
+                        .buttonStyle(QuietButton())
+                    Button("前往开启", action: onRequest)
+                        .buttonStyle(AccentButton())
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -1677,13 +1735,29 @@ private struct SettingsDetailView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Palette.success)
                         } else {
-                            Button("打开系统设置") { finderActions.openDiskAccessSettings() }
-                                .buttonStyle(QuietButton())
+                            Button("打开系统设置") {
+                                PermissionDragCompanionController.shared.arm(
+                                    for: .fullDiskAccess,
+                                    checkGranted: {
+                                        finderActions.refreshExtensionStatus()
+                                        return finderActions.fullDiskAccessGranted
+                                    },
+                                    onGranted: {
+                                        finderActions.refreshExtensionStatus()
+                                    }
+                                )
+                                finderActions.openDiskAccessSettings()
+                            }
+                            .buttonStyle(QuietButton())
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .frame(minHeight: 48)
+                    if !finderActions.fullDiskAccessGranted {
+                        SettingsSeparator()
+                        DraggableAppBundleBar()
+                    }
                 } else {
                     SettingsRow("操作文件夹", detail: finderActions.selectedFolder?.path ?? "尚未选择文件夹") {
                         HStack(spacing: 8) {
@@ -2409,5 +2483,58 @@ private struct SettingsHistoryRow: View {
         .padding(.vertical, 10)
         .background(hovered ? Palette.hoverSoft : Color.clear)
         .onHover { hovered = $0 }
+    }
+}
+
+/// Horizontal quick-add bar that lets the user drag the running `.app` bundle
+/// straight into macOS System Settings privacy lists instead of clicking "+"
+/// and browsing folders.
+private struct DraggableAppBundleBar: View {
+    var compact = false
+    private let appURL = Bundle.main.bundleURL.standardizedFileURL
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 7) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                    .resizable()
+                    .frame(width: 20, height: 20)
+                Text(appURL.lastPathComponent)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Image(systemName: "hand.draw")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.accent)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(Palette.accentSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Palette.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            )
+            .overlay {
+                DraggableAppOverlay(appURL: appURL)
+            }
+            .help("按住拖到「系统设置」权限列表中即可直接添加")
+
+            Text("拖到系统设置权限列表快速添加")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Palette.muted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
+
+            if !compact {
+                Button("定位应用") {
+                    NSWorkspace.shared.activateFileViewerSelecting([appURL])
+                }
+                .buttonStyle(QuietButton())
+            }
+        }
+        .padding(.horizontal, compact ? 12 : 16)
+        .padding(.vertical, compact ? 10 : 11)
     }
 }

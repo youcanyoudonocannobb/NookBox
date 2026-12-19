@@ -333,6 +333,57 @@ struct ScrollCaptureChecks {
                     "After progress on pid, the next unchanged step must switch immediately to HID")
     }
 
+    /// Fast mouse-wheel/trackpad scrolling triggers macOS's overlay scrollbar
+    /// along the right edge (which moves downward while page content moves up)
+    /// and can jump up to ~88% of the viewport height. The stitcher must still
+    /// find the exact displacement without losing overlap.
+    static func fastScrollWithOverlayScrollbarAndLargeJump() throws {
+        let source = retinaTextDocument()
+        let viewportHeight = 1000
+        func withMovingScrollbar(_ image: CGImage, thumbTop: Int) -> CGImage {
+            let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            ctx.setFillColor(CGColor(gray: 0.35, alpha: 0.85))
+            // Overlay scrollbar on the right edge (drawn in CG bottom-left coordinates).
+            let barHeight = 220
+            ctx.fill(CGRect(x: image.width - 28, y: image.height - thumbTop - barHeight, width: 16, height: barHeight))
+            return ctx.makeImage()!
+        }
+
+        var stitcher = ScrollStitcher()
+        let offsets = [0, 320, 1180, 1980] // includes an 860px (86%) fast jump
+        for (index, offset) in offsets.enumerated() {
+            let raw = frame(source, offset: offset, height: viewportHeight)
+            let decorated = withMovingScrollbar(raw, thumbTop: 40 + index * 180)
+            let result = try stitcher.append(decorated)
+            if index == 0 {
+                try require(result == .first, "First frame must start the stitch")
+            } else {
+                let expected = offset - offsets[index - 1]
+                try require(result == .appended(expected),
+                            "Fast scroll with overlay scrollbar must match displacement \(expected), got \(result)")
+            }
+        }
+        try require(stitcher.height == 2980, "Total stitched height must reflect every fast scroll jump")
+    }
+
+    /// When a rapid scroll burst fills the stream buffer, interior decimation
+    /// must preserve both the earliest bridge frame and the latest frame in
+    /// order so the stitcher never jumps across an unbridged gap.
+    static func frameBufferPreservesBridgeWhenSaturated() throws {
+        var buffer = ScrollFrameBuffer<Int>(capacity: 6)
+        for frame in 0..<12 { buffer.push(frame) }
+        try require(buffer.count == 6, "Buffer must enforce its bounded capacity")
+        let drained = buffer.drainAll()
+        try require(buffer.isEmpty, "drainAll must empty the buffer")
+        try require(drained.first == 0 && drained.last == 11,
+                    "Buffer must keep both the oldest bridge frame and the newest frame, got \(drained)")
+        try require(zip(drained, drained.dropFirst()).allSatisfy { $0 < $1 },
+                    "Decimated frames must stay strictly ordered, got \(drained)")
+    }
+
     @MainActor static func holdToScroll() throws {
         let key = ScrollCaptureHoldKey()
         let s = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_S), keyDown: true)!
@@ -368,6 +419,8 @@ struct ScrollCaptureChecks {
             ("accumulated_preview_and_no_progress_error", accumulatedPreviewAndNoProgress),
             ("scroll_steps_are_phased_gestures", scrollStepsArePhasedGestures),
             ("scroll_delivery_fallback_alternates_and_resets", scrollDeliveryFallbackAlternatesAndResets),
+            ("fast_scroll_with_overlay_scrollbar_and_large_jump", fastScrollWithOverlayScrollbarAndLargeJump),
+            ("frame_buffer_preserves_bridge_when_saturated", frameBufferPreservesBridgeWhenSaturated),
             ("dock_stage_manager_and_invisible_windows_are_excluded", systemOverlaysCannotBeCaptureTargets)
         ]
         var failures = 0
