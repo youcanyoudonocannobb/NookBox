@@ -95,6 +95,8 @@ final class SelectionTranslationController: ObservableObject {
             )
         case .google:
             translateWithGoogle()
+        case .youdao, .baidu, .tencent:
+            translateWithOnlineProvider(provider)
         case .ai:
             translateWithAI()
         }
@@ -135,6 +137,43 @@ final class SelectionTranslationController: ObservableObject {
                     source: source,
                     target: target
                 )
+                guard !Task.isCancelled, generation == requestGeneration else { return }
+                translatedText = result
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, generation == requestGeneration else { return }
+                errorMessage = error.localizedDescription
+            }
+            guard generation == requestGeneration else { return }
+            isLoading = false
+        }
+    }
+
+    private func translateWithOnlineProvider(_ targetProvider: TranslationProvider) {
+        let generation = requestGeneration
+        let source = sourceLanguage
+        let target = targetLanguage
+        let youdaoCreds = model.youdaoCredentials
+        let baiduCreds = model.baiduCredentials
+        let tencentCreds = model.tencentCredentials
+        let youdaoService = model.youdaoTranslationService
+        let baiduService = model.baiduTranslationService
+        let tencentService = model.tencentTranslationService
+        aiTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result: String
+                switch targetProvider {
+                case .youdao:
+                    result = try await youdaoService.translate(text: text, source: source, target: target, credentials: youdaoCreds)
+                case .baidu:
+                    result = try await baiduService.translate(text: text, source: source, target: target, credentials: baiduCreds)
+                case .tencent:
+                    result = try await tencentService.translate(text: text, source: source, target: target, credentials: tencentCreds)
+                default:
+                    return
+                }
                 guard !Task.isCancelled, generation == requestGeneration else { return }
                 translatedText = result
             } catch is CancellationError {

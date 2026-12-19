@@ -1925,9 +1925,18 @@ struct QuickToolView: View {
         let provider = QuickLauncherTranslation.effectiveProvider(
             configured: model.translationProvider,
             aiConfigured: aiConfig.isConfigured,
-            aiHasCredentials: hasAICredentials
+            aiHasCredentials: hasAICredentials,
+            youdaoReady: model.youdaoReady,
+            baiduReady: model.baiduReady,
+            tencentReady: model.tencentReady
         )
         let googleService = model.googleTranslationService
+        let youdaoService = model.youdaoTranslationService
+        let baiduService = model.baiduTranslationService
+        let tencentService = model.tencentTranslationService
+        let youdaoCreds = model.youdaoCredentials
+        let baiduCreds = model.baiduCredentials
+        let tencentCreds = model.tencentCredentials
 
         translationTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
@@ -1940,6 +1949,39 @@ struct QuickToolView: View {
                         source: "zh-Hans",
                         target: "en"
                     )
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: result, error: nil)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: nil, error: error.localizedDescription)
+                }
+            case .youdao:
+                do {
+                    let result = try await youdaoService.translate(text: value, source: "zh-Hans", target: "en", credentials: youdaoCreds)
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: result, error: nil)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: nil, error: error.localizedDescription)
+                }
+            case .baidu:
+                do {
+                    let result = try await baiduService.translate(text: value, source: "zh-Hans", target: "en", credentials: baiduCreds)
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: result, error: nil)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled, serial == translationSerial else { return }
+                    finishTranslation(request: value, english: nil, error: error.localizedDescription)
+                }
+            case .tencent:
+                do {
+                    let result = try await tencentService.translate(text: value, source: "zh-Hans", target: "en", credentials: tencentCreds)
                     guard !Task.isCancelled, serial == translationSerial else { return }
                     finishTranslation(request: value, english: result, error: nil)
                 } catch is CancellationError {

@@ -234,6 +234,42 @@ final class AppModel: ObservableObject {
     @Published var aiTestMessage: String?
     @Published var googleTesting = false
     @Published var googleTestMessage: String?
+    @Published var youdaoAppKey: String = UserDefaults.standard.string(forKey: "youdaoAppKey") ?? "" {
+        didSet { UserDefaults.standard.set(youdaoAppKey, forKey: "youdaoAppKey") }
+    }
+    @Published var youdaoAppSecret: String = "" {
+        didSet {
+            guard !isSwitchingOnlineSecrets else { return }
+            scheduleOnlineSecretSave(youdaoAppSecret, account: Self.youdaoSecretAccount)
+        }
+    }
+    @Published var youdaoTesting = false
+    @Published var youdaoTestMessage: String?
+    @Published var baiduAppID: String = UserDefaults.standard.string(forKey: "baiduAppID") ?? "" {
+        didSet { UserDefaults.standard.set(baiduAppID, forKey: "baiduAppID") }
+    }
+    @Published var baiduSecretKey: String = "" {
+        didSet {
+            guard !isSwitchingOnlineSecrets else { return }
+            scheduleOnlineSecretSave(baiduSecretKey, account: Self.baiduSecretAccount)
+        }
+    }
+    @Published var baiduTesting = false
+    @Published var baiduTestMessage: String?
+    @Published var tencentSecretID: String = UserDefaults.standard.string(forKey: "tencentSecretID") ?? "" {
+        didSet { UserDefaults.standard.set(tencentSecretID, forKey: "tencentSecretID") }
+    }
+    @Published var tencentSecretKey: String = "" {
+        didSet {
+            guard !isSwitchingOnlineSecrets else { return }
+            scheduleOnlineSecretSave(tencentSecretKey, account: Self.tencentSecretAccount)
+        }
+    }
+    @Published var tencentRegion: String = UserDefaults.standard.string(forKey: "tencentRegion") ?? TencentTranslationCredentials.defaultRegion {
+        didSet { UserDefaults.standard.set(tencentRegion, forKey: "tencentRegion") }
+    }
+    @Published var tencentTesting = false
+    @Published var tencentTestMessage: String?
     @Published var marks: [Mark] = []
     @Published var tool: MarkTool = .pointer {
         didSet { if tool == .picker, oldValue != .picker { toolBeforePicker = oldValue } }
@@ -282,6 +318,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var isTranslatingImage = false
     var imageTranslationService = AITranslationService()
     var googleTranslationService = GoogleTranslationService()
+    var youdaoTranslationService = YoudaoTranslationService()
+    var baiduTranslationService = BaiduTranslationService()
+    var tencentTranslationService = TencentTranslationService()
     /// Translates with installed Apple languages without a view; nil sends
     /// the batch to the toolbar, which can also offer a language download.
     var translateInstalledAppleBatch: (ImageTranslationAppleBatch) async throws -> [Int: String]? =
@@ -310,7 +349,7 @@ final class AppModel: ObservableObject {
     }
     enum DefaultHotkeys {
         static let capture = HotkeySettings(key: "A", option: true, shift: false)
-        static let ocrCapture = HotkeySettings(key: "O", option: true, shift: true)
+        static let ocrCapture = HotkeySettings(key: "S", option: true, shift: false)
         static let translate = HotkeySettings(key: "T", option: true, shift: false)
         static let clipboard = HotkeySettings(key: "V", option: true, shift: false)
         static let clipboardTranslate = HotkeySettings(key: "C", option: true, shift: false)
@@ -378,6 +417,7 @@ final class AppModel: ObservableObject {
     var showCaptureOverlay: ((NSImage, NSRect) -> Void)?
     var beginSelection: ((Bool) -> Void)?
     var beginOCRSelection: (() -> Void)?
+    var beginSilentOCRSelection: (() -> Void)?
     var closeCaptureOverlay: (() -> Void)?
     /// Pins the rendered image; the rect is the on-screen capture area in
     /// global points so the pin can appear exactly where it was taken.
@@ -538,6 +578,9 @@ final class AppModel: ObservableObject {
     private(set) var store: HistoryStore?
     private let preferences: UserDefaults
     private let recognizeImage: (CGImage) async throws -> String
+    func recognizeText(in image: CGImage) async throws -> String {
+        try await recognizeImage(image)
+    }
     private let recognizeTextBlocks: (CGImage) async throws -> [OCRTextBlock]
     private let ocrTiming: OCRTimingPolicy
     private var hasCompletedOCR = false
@@ -555,6 +598,14 @@ final class AppModel: ObservableObject {
     private var aiTranslationTask: Task<Void, Never>?
     private var aiTestTask: Task<Void, Never>?
     private var googleTestTask: Task<Void, Never>?
+    private var youdaoTestTask: Task<Void, Never>?
+    private var baiduTestTask: Task<Void, Never>?
+    private var tencentTestTask: Task<Void, Never>?
+    private var onlineSecretSaveTasks: [String: Task<Void, Never>] = [:]
+    private var isSwitchingOnlineSecrets = false
+    private static let youdaoSecretAccount = "provider.youdao.appSecret"
+    private static let baiduSecretAccount = "provider.baidu.secretKey"
+    private static let tencentSecretAccount = "provider.tencent.secretKey"
     private var aiModelFetchTask: Task<Void, Never>?
     private var aiKeyLoadTask: Task<Void, Never>?
     private var aiKeySaveTask: Task<Void, Never>?
@@ -579,6 +630,27 @@ final class AppModel: ObservableObject {
         aiConfiguration.isConfigured &&
             (aiConfiguration.allowsEmptyAPIKey ||
              !aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    var youdaoCredentials: YoudaoTranslationCredentials {
+        YoudaoTranslationCredentials(appKey: youdaoAppKey, appSecret: youdaoAppSecret)
+    }
+    var youdaoReady: Bool { youdaoCredentials.isConfigured }
+    var baiduCredentials: BaiduTranslationCredentials {
+        BaiduTranslationCredentials(appID: baiduAppID, secretKey: baiduSecretKey)
+    }
+    var baiduReady: Bool { baiduCredentials.isConfigured }
+    var tencentCredentials: TencentTranslationCredentials {
+        TencentTranslationCredentials(secretID: tencentSecretID, secretKey: tencentSecretKey, region: tencentRegion)
+    }
+    var tencentReady: Bool { tencentCredentials.isConfigured }
+    func isProviderReady(_ provider: TranslationProvider) -> Bool {
+        switch provider {
+        case .google, .apple: return true
+        case .youdao: return youdaoReady
+        case .baidu: return baiduReady
+        case .tencent: return tencentReady
+        case .ai: return aiReady
+        }
     }
     var currentRecord: CaptureRecord? { records.first { $0.id == selectedID } }
     var filteredRecords: [CaptureRecord] {
@@ -801,6 +873,46 @@ final class AppModel: ObservableObject {
 
     func loadStoredAIAPIKey() {
         loadStoredAIAPIKey(for: aiAPI)
+        loadStoredOnlineTranslationSecrets()
+    }
+
+    private func loadStoredOnlineTranslationSecrets() {
+        let youdaoAccount = Self.youdaoSecretAccount
+        let baiduAccount = Self.baiduSecretAccount
+        let tencentAccount = Self.tencentSecretAccount
+        Task { [weak self] in
+            let loaded = await Task.detached(priority: .utility) {
+                (
+                    AITranslationKeychain.loadSecret(account: youdaoAccount),
+                    AITranslationKeychain.loadSecret(account: baiduAccount),
+                    AITranslationKeychain.loadSecret(account: tencentAccount)
+                )
+            }.value
+            guard let self else { return }
+            self.isSwitchingOnlineSecrets = true
+            if self.youdaoAppSecret.isEmpty { self.youdaoAppSecret = loaded.0 }
+            if self.baiduSecretKey.isEmpty { self.baiduSecretKey = loaded.1 }
+            if self.tencentSecretKey.isEmpty { self.tencentSecretKey = loaded.2 }
+            self.isSwitchingOnlineSecrets = false
+        }
+    }
+
+    private func scheduleOnlineSecretSave(_ value: String, account: String) {
+        onlineSecretSaveTasks[account]?.cancel()
+        onlineSecretSaveTasks[account] = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            let message: String? = await Task.detached(priority: .utility) {
+                do {
+                    try AITranslationKeychain.saveSecret(value, account: account)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            if let message { self.errorMessage = message }
+            self.onlineSecretSaveTasks[account] = nil
+        }
     }
 
     private func loadStoredAIAPIKey(for api: AITranslationAPI) {
@@ -1465,6 +1577,30 @@ final class AppModel: ObservableObject {
                     items, source: source, target: plan.target, onItem: applySegment
                 )
                 try ensureImageTranslationRun(runID)
+            case .youdao:
+                let items = plan.groups.flatMap(\.indices).sorted()
+                    .map { (index: $0, text: segments[$0].text) }
+                let source = plan.groups.count == 1 ? plan.groups[0].source : "auto"
+                translations = try await youdaoTranslationService.translateProgressively(
+                    items, source: source, target: plan.target, credentials: youdaoCredentials, onItem: applySegment
+                )
+                try ensureImageTranslationRun(runID)
+            case .baidu:
+                let items = plan.groups.flatMap(\.indices).sorted()
+                    .map { (index: $0, text: segments[$0].text) }
+                let source = plan.groups.count == 1 ? plan.groups[0].source : "auto"
+                translations = try await baiduTranslationService.translateProgressively(
+                    items, source: source, target: plan.target, credentials: baiduCredentials, onItem: applySegment
+                )
+                try ensureImageTranslationRun(runID)
+            case .tencent:
+                let items = plan.groups.flatMap(\.indices).sorted()
+                    .map { (index: $0, text: segments[$0].text) }
+                let source = plan.groups.count == 1 ? plan.groups[0].source : "auto"
+                translations = try await tencentTranslationService.translateProgressively(
+                    items, source: source, target: plan.target, credentials: tencentCredentials, onItem: applySegment
+                )
+                try ensureImageTranslationRun(runID)
             case .apple:
                 // Apple Translation takes one source language per session.
                 var failure: Error?
@@ -1632,7 +1768,7 @@ final class AppModel: ObservableObject {
         beginSelection?(translate)
     }
 
-    func captureForOCR() {
+    func captureForOCR(copyToClipboardOnly: Bool = false) {
         guard !isBusy || isRecognizing || isTranslatingImage || translationJob != nil else { return }
         if isRecognizing { cancelRecognition() }
         if translationJob != nil { cancelTranslation() }
@@ -1640,7 +1776,11 @@ final class AppModel: ObservableObject {
         persistCurrent()
         errorMessage = nil
         activity = "正在截图识别文字 · 拖动选择区域，Esc 取消"
-        beginOCRSelection?()
+        if copyToClipboardOnly, let beginSilentOCRSelection {
+            beginSilentOCRSelection()
+        } else {
+            beginOCRSelection?()
+        }
     }
 
     func presentPermissionHelp() {
@@ -1814,7 +1954,8 @@ final class AppModel: ObservableObject {
             return
         }
         let provider = translationProvider
-        if provider == .ai {
+        switch provider {
+        case .ai:
             guard aiConfiguration.isConfigured else {
                 errorMessage = "请先在设置中填写 AI 接口地址和模型名称。"
                 return
@@ -1823,12 +1964,35 @@ final class AppModel: ObservableObject {
                 errorMessage = "请先在设置中填写 AI 服务的 API Key。"
                 return
             }
+        case .youdao:
+            guard youdaoReady else {
+                errorMessage = L("请先在设置中填写有道翻译的 AppKey 和 AppSecret。")
+                return
+            }
+        case .baidu:
+            guard baiduReady else {
+                errorMessage = L("请先在设置中填写百度翻译的 AppID 和密钥。")
+                return
+            }
+        case .tencent:
+            guard tencentReady else {
+                errorMessage = L("请先在设置中填写腾讯翻译的 SecretId 和 SecretKey。")
+                return
+            }
+        case .google, .apple:
+            break
         }
         switch provider {
-        case .ai:
-            activity = "正在使用 \(aiAPI.title) 翻译 · \(aiModel)"
         case .google:
             activity = L("正在使用谷歌翻译…")
+        case .youdao:
+            activity = L("正在使用有道翻译…")
+        case .baidu:
+            activity = L("正在使用百度翻译…")
+        case .tencent:
+            activity = L("正在使用腾讯翻译…")
+        case .ai:
+            activity = "正在使用 \(aiAPI.title) 翻译 · \(aiModel)"
         case .apple:
             activity = "正在翻译 · 首次使用可能需要下载语言包"
         }
@@ -1840,18 +2004,59 @@ final class AppModel: ObservableObject {
             guard translationJob?.id == job.id else { return }
             cancelTranslation()
             switch job.provider {
-            case .ai:
-                errorMessage = "AI 翻译等待超时。请检查网络、接口地址和模型状态后重试。"
             case .google:
                 errorMessage = L("谷歌翻译等待超时。请检查网络连接或代理设置后重试。")
+            case .youdao:
+                errorMessage = L("有道翻译等待超时。请检查网络连接后重试。")
+            case .baidu:
+                errorMessage = L("百度翻译等待超时。请检查网络连接后重试。")
+            case .tencent:
+                errorMessage = L("腾讯翻译等待超时。请检查网络连接后重试。")
+            case .ai:
+                errorMessage = "AI 翻译等待超时。请检查网络、接口地址和模型状态后重试。"
             case .apple:
                 errorMessage = "系统翻译服务等待超时。若正在下载语言包，请等待下载完成后重试。"
             }
         }
-        if provider == .ai {
+        switch provider {
+        case .ai:
             startAITranslation(job)
-        } else if provider == .google {
+        case .google:
             startGoogleTranslation(job)
+        case .youdao, .baidu, .tencent:
+            startOnlineProviderTranslation(job)
+        case .apple:
+            break
+        }
+    }
+
+    private func startOnlineProviderTranslation(_ job: TranslationJob) {
+        aiTranslationTask?.cancel()
+        let youdaoCreds = youdaoCredentials
+        let baiduCreds = baiduCredentials
+        let tencentCreds = tencentCredentials
+        let youdaoService = youdaoTranslationService
+        let baiduService = baiduTranslationService
+        let tencentService = tencentTranslationService
+        aiTranslationTask = Task { [weak self] in
+            do {
+                let translated: String
+                switch job.provider {
+                case .youdao:
+                    translated = try await youdaoService.translate(text: job.text, source: job.source, target: job.target, credentials: youdaoCreds)
+                case .baidu:
+                    translated = try await baiduService.translate(text: job.text, source: job.source, target: job.target, credentials: baiduCreds)
+                case .tencent:
+                    translated = try await tencentService.translate(text: job.text, source: job.source, target: job.target, credentials: tencentCreds)
+                default:
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                self?.finishTranslation(job, text: translated)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.failTranslation(job, error: error)
+            }
         }
     }
 
@@ -1909,10 +2114,16 @@ final class AppModel: ObservableObject {
         aiTranslationTask = nil
         errorMessage = nil
         switch job.provider {
-        case .ai:
-            notice = "翻译完成 · 由已配置的 AI 服务处理"
         case .google:
             notice = L("翻译完成 · 由谷歌翻译处理")
+        case .youdao:
+            notice = L("翻译完成 · 由有道翻译处理")
+        case .baidu:
+            notice = L("翻译完成 · 由百度翻译处理")
+        case .tencent:
+            notice = L("翻译完成 · 由腾讯翻译处理")
+        case .ai:
+            notice = "翻译完成 · 由已配置的 AI 服务处理"
         case .apple:
             notice = "翻译完成 · 由 Apple 翻译在设备上处理"
         }
@@ -1930,10 +2141,16 @@ final class AppModel: ObservableObject {
             notice = "翻译已取消。"
         } else {
             switch job.provider {
-            case .ai:
-                errorMessage = "AI 翻译未完成：\(error.localizedDescription)\n请检查接口地址、模型、API Key 和网络连接。"
             case .google:
                 errorMessage = "\(L("谷歌翻译未完成："))\(error.localizedDescription)\n\(L("请检查网络连接或系统代理设置后重试。"))"
+            case .youdao:
+                errorMessage = "\(L("有道翻译未完成："))\(error.localizedDescription)"
+            case .baidu:
+                errorMessage = "\(L("百度翻译未完成："))\(error.localizedDescription)"
+            case .tencent:
+                errorMessage = "\(L("腾讯翻译未完成："))\(error.localizedDescription)"
+            case .ai:
+                errorMessage = "AI 翻译未完成：\(error.localizedDescription)\n请检查接口地址、模型、API Key 和网络连接。"
             case .apple:
                 errorMessage = "翻译未完成：\(error.localizedDescription)\n首次使用请联网下载语言包，并确认系统支持所选语言。"
             }
@@ -2007,6 +2224,81 @@ final class AppModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 self?.googleTesting = false
                 self?.googleTestMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func testYoudaoTranslation() {
+        guard !youdaoTesting else { return }
+        let creds = youdaoCredentials
+        guard creds.isConfigured else {
+            youdaoTestMessage = L("请先填写 AppKey 和 AppSecret。")
+            return
+        }
+        youdaoTesting = true
+        youdaoTestMessage = L("正在连接有道翻译…")
+        let service = youdaoTranslationService
+        youdaoTestTask?.cancel()
+        youdaoTestTask = Task { [weak self] in
+            do {
+                let translated = try await service.translate(text: "Hello", source: "en", target: "zh-Hans", credentials: creds)
+                guard !Task.isCancelled else { return }
+                self?.youdaoTesting = false
+                self?.youdaoTestMessage = "\(L("连接成功 · 返回"))“\(translated.prefix(24))”"
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.youdaoTesting = false
+                self?.youdaoTestMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func testBaiduTranslation() {
+        guard !baiduTesting else { return }
+        let creds = baiduCredentials
+        guard creds.isConfigured else {
+            baiduTestMessage = L("请先填写 AppID 和密钥。")
+            return
+        }
+        baiduTesting = true
+        baiduTestMessage = L("正在连接百度翻译…")
+        let service = baiduTranslationService
+        baiduTestTask?.cancel()
+        baiduTestTask = Task { [weak self] in
+            do {
+                let translated = try await service.translate(text: "Hello", source: "en", target: "zh-Hans", credentials: creds)
+                guard !Task.isCancelled else { return }
+                self?.baiduTesting = false
+                self?.baiduTestMessage = "\(L("连接成功 · 返回"))“\(translated.prefix(24))”"
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.baiduTesting = false
+                self?.baiduTestMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func testTencentTranslation() {
+        guard !tencentTesting else { return }
+        let creds = tencentCredentials
+        guard creds.isConfigured else {
+            tencentTestMessage = L("请先填写 SecretId 和 SecretKey。")
+            return
+        }
+        tencentTesting = true
+        tencentTestMessage = L("正在连接腾讯翻译…")
+        let service = tencentTranslationService
+        tencentTestTask?.cancel()
+        tencentTestTask = Task { [weak self] in
+            do {
+                let translated = try await service.translate(text: "Hello", source: "en", target: "zh-Hans", credentials: creds)
+                guard !Task.isCancelled else { return }
+                self?.tencentTesting = false
+                self?.tencentTestMessage = "\(L("连接成功 · 返回"))“\(translated.prefix(24))”"
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.tencentTesting = false
+                self?.tencentTestMessage = error.localizedDescription
             }
         }
     }
@@ -2353,7 +2645,7 @@ final class AppModel: ObservableObject {
         } catch { errorMessage = "清理失败：\(error.localizedDescription)" }
     }
 
-    static let cacheRetentionDays = 45
+    static let cacheRetentionDays = 3
 
     private func screenshotRetentionCutoff(now: Date = Date()) -> Date {
         let calendar = Calendar.current

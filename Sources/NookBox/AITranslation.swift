@@ -3,16 +3,22 @@ import CryptoKit
 
 enum TranslationProvider: String, Codable, CaseIterable, Identifiable {
     case google
-    case apple
+    case youdao
+    case baidu
+    case tencent
     case ai
+    case apple
 
     var id: String { rawValue }
 
     var titleKey: String {
         switch self {
-        case .apple: return "Apple 翻译"
         case .google: return "谷歌翻译"
+        case .youdao: return "有道翻译"
+        case .baidu: return "百度翻译"
+        case .tencent: return "腾讯翻译"
         case .ai: return "AI 翻译"
+        case .apple: return "Apple 翻译"
         }
     }
 
@@ -20,9 +26,12 @@ enum TranslationProvider: String, Codable, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .apple: return "apple.logo"
         case .google: return "globe"
+        case .youdao: return "book.closed"
+        case .baidu: return "magnifyingglass"
+        case .tencent: return "bubble.left.and.bubble.right"
         case .ai: return "sparkles"
+        case .apple: return "apple.logo"
         }
     }
 }
@@ -149,6 +158,15 @@ enum AITranslationKeychain {
     static func save(_ value: String, for api: AITranslationAPI) throws {
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
         try writeToFile(key, account: api.rawValue)
+    }
+
+    static func loadSecret(account: String) -> String {
+        loadFromFile(account: account) ?? ""
+    }
+
+    static func saveSecret(_ value: String, account: String) throws {
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        try writeToFile(key, account: account)
     }
 
     /// True when no local key file has been written yet, so settings can explain the

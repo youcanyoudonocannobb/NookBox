@@ -6,13 +6,45 @@ struct TextWorkspaceView: View {
     @StoredState private var setupHintDismissed = false
     private var isRecognition: Bool { model.editorMode == .recognition }
     private var needsAISetup: Bool {
-        !isRecognition && !setupHintDismissed && model.translationProvider == .ai && !model.aiReady
+        !isRecognition && !setupHintDismissed && !model.isProviderReady(model.translationProvider)
     }
 
-    private var providerOptions: [MSnipSegmentOption<TranslationProvider>] {
-        TranslationProvider.allCases.map { item in
-            MSnipSegmentOption(id: item, title: item.titleKey, symbol: item.symbol)
+    private var providerMenu: some View {
+        Menu {
+            ForEach(TranslationProvider.allCases) { item in
+                Button {
+                    model.translationProvider = item
+                } label: {
+                    if model.translationProvider == item {
+                        Label(LocalizedStringKey(item.titleKey), systemImage: "checkmark")
+                    } else {
+                        Label(LocalizedStringKey(item.titleKey), systemImage: item.symbol)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: model.translationProvider.symbol)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Palette.accent)
+                Text(LocalizedStringKey(model.translationProvider.titleKey))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).stroke(Palette.line, lineWidth: 1))
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.isBusy)
+        .accessibilityLabel("翻译引擎")
     }
 
     var body: some View {
@@ -69,12 +101,7 @@ struct TextWorkspaceView: View {
                     .font(.system(size: 11)).foregroundStyle(Palette.muted)
                     .lineLimit(1)
             } else {
-                MSnipSegmentedControl(
-                    options: providerOptions,
-                    selection: $model.translationProvider,
-                    compact: true
-                )
-                .disabled(model.isBusy)
+                providerMenu
 
                 Button {
                     openTranslationSettings()
@@ -308,12 +335,14 @@ struct TextWorkspaceView: View {
         HStack(spacing: 10) {
             Image(systemName: needsAISetup ? "key" : "exclamationmark.circle")
                 .foregroundStyle(needsAISetup ? Palette.accent : Palette.danger)
-            Text(needsAISetup ? "配置 AI 服务后即可翻译，也可以切换到 Apple 翻译。" : model.errorMessage ?? "")
+            Text(needsAISetup
+                 ? String(format: L("配置%@后即可翻译，也可以切换到谷歌翻译。"), model.translationProvider.title)
+                 : model.errorMessage ?? "")
                 .font(.system(size: 11)).foregroundStyle(Palette.ink)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             Spacer(minLength: 0)
-            if model.translationProvider == .ai {
-                Button("配置 AI") { openTranslationSettings() }.buttonStyle(TextPanelButtonStyle())
+            if needsAISetup {
+                Button("去配置") { openTranslationSettings() }.buttonStyle(TextPanelButtonStyle())
             }
             Button {
                 model.errorMessage = nil
