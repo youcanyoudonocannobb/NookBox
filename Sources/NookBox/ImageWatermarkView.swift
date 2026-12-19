@@ -896,9 +896,6 @@ struct ImageWatermarkView: View {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setData(png, forType: .png)
-        if let tiff = image.tiffRepresentation {
-            pb.setData(tiff, forType: .tiff)
-        }
         setStatus(L("已复制图片到剪贴板"))
     }
 

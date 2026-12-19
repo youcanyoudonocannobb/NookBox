@@ -3,4 +3,5 @@
 .signing*/
 dist/
 work/ScrollFixture.app/
+work/SelectionFixture.app/
 .DS_Store

@@ -184,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.panelPinChanged = { [weak self] in self?.applyPanelPinStates() }
         model.loadStoredAIAPIKey()
         model.publishImage = { [unowned self] image in try self.clipboard.copyImage(image) }
+        model.publishImageData = { [unowned self] png in try self.clipboard.copyImage(pngData: png) }
         model.publishText = { [unowned self] text in try self.clipboard.copyText(text) }
         model.didCopyCapture = { [weak self] in self?.restoreCaptureApplication() }
         model.didDiscardCapture = { [weak self] in self?.restoreCaptureApplication() }
@@ -703,8 +704,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     }
                 }
                 let stillFocused = { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
-                let text = await clipboard.textFromSelectionCopy(sourceID: source.bundleIdentifier, stillFocused: stillFocused) {
-                    SelectedTextReader.requestCopy(in: pid)
+                await SelectedTextReader.waitForModifiersToRelease()
+                guard stillFocused() else { return }
+                let text = await clipboard.textFromSelectionCopy(sourceID: source.bundleIdentifier, stillFocused: stillFocused) { attempt in
+                    SelectedTextReader.requestCopy(in: pid, attempt: attempt)
                 }
                 guard stillFocused() else { return }
                 if let text {

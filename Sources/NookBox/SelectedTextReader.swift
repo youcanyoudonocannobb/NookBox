@@ -71,7 +71,6 @@ enum SelectedTextReader {
             var owner: pid_t = 0
             if AXUIElementGetPid(systemFocus, &owner) == .success, owner == applicationPID { focused = systemFocus }
         }
-        var emptyInsertionPoint = false
         // Web selections can belong to the web area above the focused link or paragraph.
         for _ in 0..<12 {
             guard let current = focused else { break }
@@ -86,16 +85,11 @@ enum SelectedTextReader {
             }
             if let range, CFGetTypeID(range) == AXValueGetTypeID() {
                 var span = CFRange()
-                if AXValueGetValue(range as! AXValue, .cfRange, &span) {
-                    if span.length > 0 {
-                        let text = string(parameter(current, kAXStringForRangeParameterizedAttribute, range))
-                            ?? selectedSubstring(attribute(current, kAXValueAttribute) as? String, range: span)
-                        if let text {
-                            return .selected(.init(text: text, bounds: bounds(current, range, kAXBoundsForRangeParameterizedAttribute)))
-                        }
-                    }
-                    if span.length == 0 && (role == kAXTextAreaRole || role == kAXTextFieldRole) {
-                        emptyInsertionPoint = true
+                if AXValueGetValue(range as! AXValue, .cfRange, &span), span.length > 0 {
+                    let text = string(parameter(current, kAXStringForRangeParameterizedAttribute, range))
+                        ?? selectedSubstring(attribute(current, kAXValueAttribute) as? String, range: span)
+                    if let text {
+                        return .selected(.init(text: text, bounds: bounds(current, range, kAXBoundsForRangeParameterizedAttribute)))
                     }
                 }
             }
@@ -105,7 +99,10 @@ enum SelectedTextReader {
             }
             focused = element(attribute(current, kAXParentAttribute))
         }
-        return emptyInsertionPoint ? .unavailable : .tryCopy
+        // A caret with no selected range is not proof that nothing is selected:
+        // Electron and web views keep the real selection in the web content and
+        // only expose an insertion point here. Ask for a copy instead of giving up.
+        return .tryCopy
     }
 
     private static func string(_ value: CFTypeRef?) -> String? {
@@ -138,16 +135,41 @@ enum SelectedTextReader {
         return bounds
     }
 
-    static func requestCopy(in pid: pid_t) -> Bool {
+    /// Waits briefly for physical modifier keys from the triggering shortcut
+    /// (such as `⌥` in `⌥D`) to be released before posting a synthetic `⌘C`, so
+    /// Electron and web apps do not merge the held shortcut modifier into `⌘C`.
+    static func waitForModifiersToRelease(timeoutMilliseconds: Int = 250) async {
+        let tracked: CGEventFlags = [.maskAlternate, .maskControl, .maskShift, .maskCommand]
+        let step = 15
+        let attempts = max(0, timeoutMilliseconds / step)
+        for _ in 0..<attempts {
+            guard !Task.isCancelled else { return }
+            if CGEventSource.flagsState(.hidSystemState).intersection(tracked).isEmpty { return }
+            try? await Task.sleep(for: .milliseconds(step))
+        }
+    }
+
+    /// Sends ⌘C to the frontmost app.
+    ///
+    /// Browsers and Electron apps (Feishu, for one) rebuild their input
+    /// pipeline around the HID event tap, so events posted straight to the pid
+    /// can be dropped there — the same reason `requestPaste` uses the tap. The
+    /// first attempt goes through the tap; a second attempt, only made when the
+    /// app wrote nothing at all, goes to the pid for apps that read their own
+    /// event queue instead.
+    static func requestCopy(in pid: pid_t, attempt: Int = 0) -> Bool {
         guard !IsSecureEventInputEnabled(),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false)
+              let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false)
         else { return false }
         for event in [down, up] {
             event.flags = .maskCommand
-            event.postToPid(pid)
+            if attempt == 0 { event.post(tap: .cghidEventTap) }
+            else { event.postToPid(pid) }
         }
+        diagnose("pid \(pid) posted ⌘C (attempt \(attempt))")
         return true
     }
 
@@ -272,8 +294,9 @@ enum SelectedTextReader {
     static func requestPaste(in pid: pid_t) -> Bool {
         guard !IsSecureEventInputEnabled(),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+              let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
         else { return false }
         for event in [down, up] {
             event.flags = .maskCommand

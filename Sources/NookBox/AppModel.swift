@@ -405,10 +405,16 @@ final class AppModel: ObservableObject {
         guard let png = image.pngData else { throw LocalError.image }
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
-        if let tiff = image.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+        // PNG alone: the pasteboard still answers `public.tiff` through the
+        // system's own conversion, and an extra uncompressed TIFF would only
+        // make every copy of a Retina screenshot slower.
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.writeObjects([item]) else { throw LocalError.storage("无法写入系统剪贴板。") }
     }
+    /// Publishes PNG bytes that are already encoded. Confirming a screenshot
+    /// uses it to compress the image once for both the pasteboard and the
+    /// history file instead of encoding it twice.
+    var publishImageData: ((Data) throws -> Void)?
     var publishText: (String) throws -> Void = { text in
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.setString(text, forType: .string) else { throw LocalError.storage("无法写入系统剪贴板。") }
@@ -1046,7 +1052,7 @@ final class AppModel: ObservableObject {
         if notice != selectionNotice { notice = selectionNotice }
     }
 
-    func acceptDraft() {
+    func acceptDraft(pngData: Data? = nil) {
         guard let newImage = draftImage else { return }
         let title = draftTitle.isEmpty ? "截图 \(Date().formatted(.dateTime.hour().minute()))" : draftTitle
         guard keepHistory else {
@@ -1060,7 +1066,8 @@ final class AppModel: ObservableObject {
             return
         }
         do {
-            var record = try store.add(newImage, title: title)
+            // `pngData` is only passed when it already encodes this exact image.
+            var record = try pngData.map { try store.add(pngData: $0, title: title) } ?? store.add(newImage, title: title)
             record.text = sourceText
             record.translation = translatedText
             record.sourceLanguage = sourceLanguage
@@ -1092,9 +1099,22 @@ final class AppModel: ObservableObject {
         // ✅ during 原图翻译 keeps the image as it is now.
         stopImageTranslation()
         guard let output = renderedImage() else { return }
-        do { try publishImage(output) }
-        catch { errorMessage = "复制失败：\(error.localizedDescription)"; return }
-        acceptDraft()
+        // Encode once and reuse: the history file stores the same PNG bytes
+        // the pasteboard just received. With marks the history keeps the
+        // unannotated draft plus its marks, so those bytes must not be shared.
+        if let publishImageData {
+            guard let png = output.pngData else {
+                errorMessage = "复制失败：\(LocalError.image.localizedDescription)"
+                return
+            }
+            do { try publishImageData(png) }
+            catch { errorMessage = "复制失败：\(error.localizedDescription)"; return }
+            acceptDraft(pngData: output === draftImage ? png : nil)
+        } else {
+            do { try publishImage(output) }
+            catch { errorMessage = "复制失败：\(error.localizedDescription)"; return }
+            acceptDraft()
+        }
         let historyFailed = draftImage != nil
         if historyFailed { draftImage = nil; selectedID = nil; errorMessage = nil }
         captureRect = nil

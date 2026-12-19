@@ -276,6 +276,63 @@ struct ScrollCaptureChecks {
                     "Invisible windows and menus must not become capture targets")
     }
 
+    /// Every scroll step must be a complete trackpad-style gesture: a bare
+    /// wheel event without phases is ignored by many scroll views.
+    static func scrollStepsArePhasedGestures() throws {
+        let location = CGPoint(x: 640, y: 480)
+        for amount in [-240, -73, 40, 80, -1, 1] {
+            let deltas = ScrollGesture.deltas(for: amount)
+            try require(deltas.reduce(0, +) == amount, "Step deltas must add up to \(amount)")
+            try require(deltas.allSatisfy { $0 != 0 && ($0 < 0) == (amount < 0) },
+                        "Step deltas must keep the direction of the step")
+            try require(deltas.allSatisfy { abs($0) <= ScrollGesture.chunk },
+                        "A step must be split into small deltas for smooth scrolling")
+            try require(ScrollGesture.deltas(for: 0).isEmpty && ScrollGesture.events(amount: 0, at: location).isEmpty,
+                        "An empty step must not post anything")
+            let events = ScrollGesture.events(amount: amount, at: location)
+            let phases = events.map { $0.getIntegerValueField(.scrollWheelEventScrollPhase) }
+            try require(events.count == deltas.count + 2,
+                        "Each step must include began(0), one changed per delta, and ended(0)")
+            try require(phases.first == Int64(CGScrollPhase.began.rawValue) &&
+                        phases.last == Int64(CGScrollPhase.ended.rawValue) &&
+                        !phases.dropFirst().dropLast().isEmpty &&
+                        phases.dropFirst().dropLast().allSatisfy { $0 == Int64(CGScrollPhase.changed.rawValue) },
+                        "Each step must run began, one or more changed, and ended")
+            try require(events.first?.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == 0 &&
+                        events.last?.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == 0,
+                        "Began and ended boundary events must carry zero displacement")
+            let moved = events.dropFirst().dropLast().reduce(0) { $0 + Int($1.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)) }
+            try require(moved == amount, "The changed events must move exactly \(amount) points")
+            try require(events.allSatisfy { $0.getIntegerValueField(.scrollWheelEventIsContinuous) == 1 &&
+                                            $0.location == location &&
+                                            $0.flags.isEmpty },
+                        "Every event must be a precise, continuous, modifier-free event at the captured area")
+        }
+        try require(ScrollGesture.deltas(for: -240).count == 6, "A full step stays cheap")
+    }
+
+    /// When a scroll step produces no movement, the fallback must switch to
+    /// the alternate delivery path on the very first retry and remember the
+    /// path that worked once movement resumes.
+    static func scrollDeliveryFallbackAlternatesAndResets() throws {
+        var fallback = ScrollDeliveryFallback()
+        try require(fallback.path == .hid, "Automatic scroll must start on the HID tap")
+        try require(fallback.shouldRetryAfterNoMovement() && fallback.path == .pid,
+                    "The first unchanged step must switch immediately to pid delivery")
+        try require(fallback.shouldRetryAfterNoMovement() && fallback.path == .hid,
+                    "A second unchanged step must alternate back to HID")
+        try require(fallback.shouldRetryAfterNoMovement() && fallback.path == .pid,
+                    "A third unchanged step must alternate to pid")
+        try require(!fallback.shouldRetryAfterNoMovement(),
+                    "Retries must stop once both delivery paths have been retried")
+
+        fallback.recordProgress()
+        try require(fallback.path == .pid && fallback.retries == 0,
+                    "Progress must reset retry count while keeping the working delivery path")
+        try require(fallback.shouldRetryAfterNoMovement() && fallback.path == .hid,
+                    "After progress on pid, the next unchanged step must switch immediately to HID")
+    }
+
     @MainActor static func holdToScroll() throws {
         let key = ScrollCaptureHoldKey()
         let s = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_S), keyDown: true)!
@@ -309,6 +366,8 @@ struct ScrollCaptureChecks {
             ("sparse_repeated_text_and_edge_line_numbers", sparseText),
             ("retina_text_keeps_rows_and_rejects_lost_overlap", retinaTextKeepsRowsAndRejectsLostOverlap),
             ("accumulated_preview_and_no_progress_error", accumulatedPreviewAndNoProgress),
+            ("scroll_steps_are_phased_gestures", scrollStepsArePhasedGestures),
+            ("scroll_delivery_fallback_alternates_and_resets", scrollDeliveryFallbackAlternatesAndResets),
             ("dock_stage_manager_and_invisible_windows_are_excluded", systemOverlaysCannotBeCaptureTargets)
         ]
         var failures = 0

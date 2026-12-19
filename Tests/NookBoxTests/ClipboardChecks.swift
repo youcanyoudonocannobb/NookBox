@@ -185,7 +185,7 @@ struct ClipboardChecks {
                                             "public.html": Data("<b>old text</b>".utf8)],
                                            ["custom.type": Data([0, 1, 2])]])
         try old.write(to: f.board)
-        let selected = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) {
+        let selected = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) { _ in
             f.board.clearContents()
             let ok = f.board.setString(" selected words ", forType: .string)
             f.history.poll()
@@ -195,10 +195,14 @@ struct ClipboardChecks {
                     "Temporary copy must read new text and restore every previous format")
         f.history.poll()
         try require(f.history.entries.isEmpty, "Selection translation must not add clipboard history")
-        let stale = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) { true }
-        try require(stale == nil && ClipboardSnapshot.read(f.board)?.items == old.items,
-                    "Copy without a selection must not read old clipboard text")
-        let race = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) {
+        var staleAttempts = 0
+        let stale = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) { _ in
+            staleAttempts += 1
+            return true
+        }
+        try require(stale == nil && staleAttempts == 2 && ClipboardSnapshot.read(f.board)?.items == old.items,
+                    "A dropped copy must be retried once, and never read old clipboard text")
+        let race = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) { _ in
             for text in ["selection", "newer copy"] {
                 f.board.clearContents()
                 f.board.setString(text, forType: .string)
@@ -207,6 +211,73 @@ struct ClipboardChecks {
         }
         try require(race == nil && f.board.string(forType: .string) == "newer copy",
                     "A newer clipboard change must win")
+    }
+
+    /// An app that drops the first ⌘C must still be translated by the retry.
+    static func droppedCopyIsRetriedOnTheSecondAttempt() async throws {
+        let f = Fixture(); defer { f.clean() }
+        try ClipboardSnapshot(items: [["public.utf8-plain-text": Data("old text".utf8)]]).write(to: f.board)
+        var attempts = 0
+        let text = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) { attempt in
+            attempts += 1
+            guard attempt == 1 else { return true }
+            f.board.clearContents()
+            f.board.setString(" 飞书里选中的文字 ", forType: .string)
+            return true
+        }
+        try require(text == "飞书里选中的文字" && attempts == 2 && f.board.string(forType: .string) == "old text",
+                    "A copy dropped by the app must be retried once and still restore the clipboard")
+    }
+
+    /// Once the pasteboard change count moves (even with no types), no second ⌘C may be sent.
+    static func movedPasteboardWithoutTypesDoesNotRetry() async throws {
+        let f = Fixture(); defer { f.clean() }
+        try ClipboardSnapshot(items: [["public.utf8-plain-text": Data("old text".utf8)]]).write(to: f.board)
+        var attempts = 0
+        let text = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) { _ in
+            attempts += 1
+            f.board.clearContents()
+            return true
+        }
+        try require(text == nil && attempts == 1,
+                    "Once the pasteboard changed, selection copy must not issue a second ⌘C")
+    }
+
+    /// A clipboard that cannot be read back must not block the translation.
+    static func unreadableClipboardStillReadsTheSelection() async throws {
+        let f = Fixture(); defer { f.clean() }
+        let concealed = ClipboardSnapshot(items: [["public.utf8-plain-text": Data("private".utf8),
+                                                   "org.nspasteboard.ConcealedType": Data([1])]])
+        try concealed.write(to: f.board)
+        let text = await f.history.textFromSelectionCopy(sourceID: "test", stillFocused: { true }) { _ in
+            f.board.clearContents()
+            return f.board.setString("选中的文字", forType: .string)
+        }
+        try require(text == "选中的文字", "An unreadable clipboard must not block reading the selection")
+        f.history.poll()
+        try require(f.history.entries.isEmpty, "The temporary copy must stay out of the history")
+    }
+
+    /// Screenshot copies publish PNG only: the pasteboard still answers TIFF
+    /// through the system's conversion, and history stays small.
+    static func imageCopyPublishesPngOnly() throws {
+        let f = Fixture(); defer { f.clean() }
+        try f.history.copyImage(image())
+        let item = f.board.pasteboardItems?.first
+        try require(item?.types.map(\.rawValue) == [NSPasteboard.PasteboardType.png.rawValue],
+                    "A copied screenshot must carry exactly one PNG representation")
+        try require(f.board.data(forType: .tiff) != nil, "TIFF readers must still work through system conversion")
+        try require(f.board.readObjects(forClasses: [NSImage.self], options: nil)?.isEmpty == false,
+                    "Apps that read the pasteboard as an image must still get one")
+        let payload = try Data(contentsOf: f.folder.appendingPathComponent("\(f.history.entries[0].id.uuidString).plist"))
+        let stored = try PropertyListDecoder().decode(ClipboardSnapshot.self, from: payload)
+        try require(stored.items.count == 1 && stored.items[0].count == 1,
+                    "The history payload must not store a second image representation")
+        let png = try ClipboardSnapshot.pngData(of: image())
+        let f2 = Fixture(); defer { f2.clean() }
+        try f2.history.copyImage(pngData: png)
+        try require(f2.board.data(forType: .png) == png && f2.history.entries.count == 1,
+                    "Pre-encoded PNG bytes must be published unchanged")
     }
 
     static func imagePickerFilterAndLoadChecks() throws {
@@ -340,6 +411,10 @@ struct ClipboardChecks {
         let unchanged = NSPasteboard.general.changeCount
         let checks: [(String, () async throws -> Void)] = [
             ("temporary_copy_restores_formats_and_rejects_stale_text", temporarySelectionCopy),
+            ("dropped_copy_is_retried_on_the_second_attempt", droppedCopyIsRetriedOnTheSecondAttempt),
+            ("moved_pasteboard_without_types_does_not_retry", movedPasteboardWithoutTypesDoesNotRetry),
+            ("unreadable_clipboard_still_reads_the_selection", unreadableClipboardStillReadsTheSelection),
+            ("image_copy_publishes_png_only", imageCopyPublishesPngOnly),
             ("rich_text_multiple_items_and_relaunch", richTextAndPersistence),
             ("image_pixels_thumbnail_and_deduplication", imageCopyAndPreview),
             ("native_gif_and_video_file_clipboard", nativeMediaRepresentations),

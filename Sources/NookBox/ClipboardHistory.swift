@@ -99,14 +99,22 @@ struct ClipboardSnapshot: Codable {
         if !objects.isEmpty && !pasteboard.writeObjects(objects) { throw ClipboardFailure.write }
     }
 
-    static func image(_ image: NSImage) throws -> Self {
+    /// PNG bytes for the pasteboard and the history payload.
+    static func pngData(of image: NSImage) throws -> Data {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { throw ClipboardFailure.empty }
-        var values = [NSPasteboard.PasteboardType.png.rawValue: png]
-        if cg.width * cg.height * 4 <= maximumBytes / 2, let tiff = image.tiffRepresentation {
-            values[NSPasteboard.PasteboardType.tiff.rawValue] = tiff
-        }
-        return Self(items: [values])
+        return png
+    }
+
+    /// PNG only: the pasteboard still answers `public.tiff` through the
+    /// system's own conversion, so an extra uncompressed TIFF (tens of MB for a
+    /// Retina screenshot) would only slow the copy, the fingerprint and every
+    /// history write. `screencapture -c` publishes PNG alone for the same reason.
+    static func image(_ image: NSImage) throws -> Self { try Self.image(pngData: pngData(of: image)) }
+
+    static func image(pngData png: Data) throws -> Self {
+        guard !png.isEmpty else { throw ClipboardFailure.empty }
+        return Self(items: [[NSPasteboard.PasteboardType.png.rawValue: png]])
     }
 
     static func file(_ url: URL) throws -> Self {
@@ -350,46 +358,69 @@ final class ClipboardHistory: ObservableObject {
     }
 
     /// Only consume newly copied plain text. Leave newer user copies and other apps' writes alone.
+    ///
+    /// `requestCopy` receives the attempt number: an app that dropped the first
+    /// ⌘C wrote nothing, so sending it again through another event path is safe.
+    /// Once the pasteboard changed, no further copy is ever requested.
     func textFromSelectionCopy(sourceID: String?, stillFocused: () -> Bool,
-                               requestCopy: () -> Bool) async -> String? {
+                               requestCopy: (Int) -> Bool) async -> String? {
         guard !readingSelection, stillFocused() else { return nil }
         let before = pasteboard.changeCount
-        guard let previous = ClipboardSnapshot.read(pasteboard, forRestoration: true),
-              pasteboard.changeCount == before, stillFocused() else { return nil }
+        // Best effort: a clipboard that cannot be read back (concealed, promised
+        // or oversized data) must not block the translation. The selection then
+        // stays on the pasteboard, exactly like the user's own ⌘C leaves it.
+        let previous = ClipboardSnapshot.read(pasteboard, forRestoration: true)
+        guard pasteboard.changeCount == before, stillFocused() else { return nil }
         readingSelection = true
         defer { readingSelection = false }
-        guard requestCopy() else { return nil }
-        for _ in 0..<40 {
-            guard stillFocused(), !Task.isCancelled else { return nil }
-            let change = pasteboard.changeCount
-            if change == before {
-                do { try await Task.sleep(for: .milliseconds(20)) } catch { return nil }
-                continue
+        for attempt in 0..<2 {
+            guard stillFocused(), !Task.isCancelled, requestCopy(attempt) else { return nil }
+            for _ in 0..<25 {
+                guard stillFocused(), !Task.isCancelled else { return nil }
+                let change = pasteboard.changeCount
+                if change == before {
+                    do { try await Task.sleep(for: .milliseconds(20)) } catch { return nil }
+                    continue
+                }
+                // The pasteboard moved, so this is the copy we asked for. A
+                // second write means someone else copied in the meantime:
+                // leave their content alone instead of reading or restoring.
+                guard change == before + 1 else { return nil }
+                let types = pasteboard.types ?? []
+                if types.isEmpty {
+                    do { try await Task.sleep(for: .milliseconds(20)) } catch { return nil }
+                    continue
+                }
+                if types.contains(NSPasteboard.PasteboardType("org.nspasteboard.source")),
+                   let writer = pasteboard.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
+                   writer != sourceID { return nil }
+                let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
+                                NSPasteboard.PasteboardType.fileURL.rawValue]
+                let text = excluded.contains(where: { types.contains(NSPasteboard.PasteboardType($0)) })
+                    ? nil : pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard pasteboard.changeCount == change, stillFocused() else { return nil }
+                if let previous {
+                    do {
+                        try previous.restore(to: pasteboard)
+                        observedChange = pasteboard.changeCount
+                    } catch { reportCopyError(error); return nil }
+                } else {
+                    // Nothing to restore, so keep the temporary copy out of the history.
+                    observedChange = pasteboard.changeCount
+                }
+                return text?.isEmpty == false ? text : nil
             }
-            guard change == before + 1 else { return nil }
-            let types = pasteboard.types ?? []
-            if types.isEmpty {
-                do { try await Task.sleep(for: .milliseconds(20)) } catch { return nil }
-                continue
-            }
-            if types.contains(NSPasteboard.PasteboardType("org.nspasteboard.source")),
-               let writer = pasteboard.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
-               writer != sourceID { return nil }
-            let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
-                            NSPasteboard.PasteboardType.fileURL.rawValue]
-            let text = excluded.contains(where: { types.contains(NSPasteboard.PasteboardType($0)) })
-                ? nil : pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard pasteboard.changeCount == change, stillFocused() else { return nil }
-            do {
-                try previous.restore(to: pasteboard)
-                observedChange = pasteboard.changeCount
-            } catch { reportCopyError(error); return nil }
-            return text?.isEmpty == false ? text : nil
+            // No write at all: the app dropped the event, so asking again is safe.
+            // If the pasteboard already moved (even with empty types), never send a second ⌘C.
+            guard pasteboard.changeCount == before else { return nil }
         }
         return nil
     }
 
     func copyImage(_ image: NSImage) throws { try publish(ClipboardSnapshot.image(image)) }
+    /// Publishes PNG bytes that are already encoded, so the screenshot is not
+    /// compressed twice when the same data also goes to the history store.
+    func copyImage(pngData png: Data) throws { try publish(ClipboardSnapshot.image(pngData: png)) }
     func copyText(_ text: String,
                   successMessage: String = "已复制到剪贴板，可按 ⌘V 粘贴。") throws {
         try publish(ClipboardSnapshot(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]]),
