@@ -2,6 +2,28 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.3] - 2026-12-19
+
+### 中文
+
+#### 优化项
+- 截图与图片复制提速：复制截图与水印图片时仅写入 PNG（系统自动按需转换 TIFF），确认截图时仅编码一次并复用给剪贴板与截图历史，显著加快高分屏截图复制速度并大幅降低剪贴板历史磁盘占用。
+
+#### 修复的 Bug
+- 修复飞书等 Electron / 浏览器应用划词翻译失效问题：改用独立修饰键状态的 HID 通道发送 `⌘C`，发送前短暂等待快捷键修饰键松开以防按键冲突，首次无响应时自动通过进程通道重试一次（剪贴板已变化时不重复复制）；辅助功能仅暴露空光标或原剪贴板不可回读时不再直接放弃。
+- 修复自动长截图滚动无响应问题：改用完整的触控板相位手势序列（`began → changed… → ended`，清空修饰键防止误缩放），在自动开始和暂停继续时自动将光标移入截图区域以保证 HID 滚动命中目标窗口，无滚动时立即在 HID 与进程通道间切换重试并记忆有效通道。
+
+---
+
+### English
+
+#### Improvements
+- **Faster screenshot and image copy**: Copy screenshots and watermarked images as PNG only (macOS provides `public.tiff` on demand), and encode confirmed screenshots once to share the same PNG bytes between the pasteboard and screenshot history, noticeably speeding up Retina copies and shrinking clipboard history payloads.
+
+#### Bug Fixes
+- **Selection translation in Feishu and Electron apps**: Send `⌘C` through the HID event tap with an isolated event source after briefly waiting for held shortcut modifiers to release, retry once via the process queue when the first event is dropped (never retrying once the pasteboard changes), and no longer bail out when Accessibility only exposes an empty caret or the previous clipboard cannot be read back.
+- **Automatic scroll capture reliability**: Deliver each scroll step as a complete modifier-free trackpad gesture (`began → changed… → ended`), place the pointer inside the captured area when automatic scrolling starts or resumes so HID scroll events hit the target scroll view, and immediately alternate between HID and per-PID delivery on no-movement steps while remembering the working path.
+
 ## [v0.2.2] - 2026-12-17
 
 ### 中文

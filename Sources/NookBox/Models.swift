@@ -644,6 +644,12 @@ final class HistoryStore {
 
     func add(_ image: NSImage, title: String) throws -> CaptureRecord {
         guard let data = image.pngData else { throw LocalError.image }
+        return try add(pngData: data, title: title)
+    }
+
+    /// Stores PNG bytes that are already encoded, so an image that was just
+    /// compressed for the pasteboard is not compressed a second time.
+    func add(pngData data: Data, title: String) throws -> CaptureRecord {
         let id = UUID()
         let record = CaptureRecord(id: id, createdAt: Date(), title: title, fileName: "\(id).png")
         try data.write(to: url(for: record), options: .atomic)

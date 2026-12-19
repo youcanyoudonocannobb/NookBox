@@ -122,15 +122,29 @@ final class ScrollCaptureController: ObservableObject {
                 var recoveringGap = false
 
                 // The controller is main-actor; read the point here so the
-                // nested function does not touch isolated state.
+                // nested functions do not touch isolated state.
                 let scrollLocation = scrollPoint
-                func scroll(_ amount: Int, to target: ScrollCaptureTarget) throws {
-                    guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                              wheel1: Int32(amount), wheel2: 0, wheel3: 0) else {
-                        throw ScrollStitchError.invalidImage
+                var delivery = ScrollDeliveryFallback()
+                var needsPointerPlacement = mode == .automatic
+                var wasPaused = false
+                func post(_ event: CGEvent, to target: ScrollCaptureTarget) {
+                    switch delivery.path {
+                    case .hid: event.post(tap: .cghidEventTap)
+                    case .pid: event.postToPid(target.processID)
                     }
-                    event.location = scrollLocation
-                    event.postToPid(target.processID)
+                }
+                // One scroll step, delivered as a short trackpad-style gesture:
+                // a bare wheel event without phases is ignored by many scroll
+                // views, and Electron apps drop events posted to their pid.
+                func scroll(_ amount: Int, to target: ScrollCaptureTarget) async throws {
+                    let events = ScrollGesture.events(amount: amount, at: scrollLocation)
+                    guard !events.isEmpty else { throw ScrollStitchError.invalidImage }
+                    for (index, event) in events.enumerated() {
+                        post(event, to: target)
+                        if index < events.count - 1 {
+                            try await Task.sleep(for: .milliseconds(ScrollGesture.spacingMilliseconds))
+                        }
+                    }
                 }
 
                 while !finishRequested {
@@ -174,12 +188,17 @@ final class ScrollCaptureController: ObservableObject {
                             continue
                         }
                         status = "滚动过快，正在小步回滚找回接点"
-                        try scroll(amount, to: target)
+                        try await scroll(amount, to: target)
                         try await Task.sleep(for: .milliseconds(350))
                     } else if mode == .automatic || heldScroll {
                         if paused {
+                            wasPaused = true
                             try await Task.sleep(for: .milliseconds(150))
                             continue
+                        }
+                        if wasPaused {
+                            wasPaused = false
+                            if mode == .automatic { needsPointerPlacement = true }
                         }
                         guard targetIsFront else {
                             status = "请切回选中的窗口，自动滚动将继续"
@@ -196,7 +215,11 @@ final class ScrollCaptureController: ObservableObject {
                             }
                             continue
                         }
-                        try scroll(-Int(min(240, local.height * 0.25)), to: target)
+                        if needsPointerPlacement {
+                            needsPointerPlacement = false
+                            ScrollGesture.movePointerInto(visibleBounds, target: scrollLocation)
+                        }
+                        try await scroll(-Int(min(240, local.height * 0.25)), to: target)
                         try await Task.sleep(for: .milliseconds(350))
                     } else {
                         try await Task.sleep(for: .milliseconds(160))
@@ -249,7 +272,16 @@ final class ScrollCaptureController: ObservableObject {
                         if result == .noOverlap { recoveringGap = true }
                         unchangedSteps = result == .unchanged ? unchangedSteps + 1 : 0
                     }
-                    if mode == .automatic && unchangedSteps >= 3 {
+                    // A step that changed nothing was either dropped by the app
+                    // or the page is at its end. Immediately try the alternate
+                    // event path before reporting the bottom, so an ignored
+                    // path does not end the capture early.
+                    if unchangedSteps == 0 {
+                        delivery.recordProgress()
+                    } else if mode == .automatic, !recoveringGap, targetIsFront, CGPreflightPostEventAccess(),
+                              delivery.shouldRetryAfterNoMovement() {
+                        status = "页面没有滚动，正在重试…"
+                    } else if mode == .automatic && unchangedSteps >= 3 {
                         status = "已到达页面底部"
                         break
                     }
