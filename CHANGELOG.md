@@ -2,6 +2,32 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.5] - 2026-12-19
+
+### 中文
+
+#### 优化项
+- 精简系统权限设置界面：移除「打开设置」按钮并将「前往开启」统一改为「去授权」，同时移除设置页内联的 `NookBox.app` 拖拽与「定位应用」行（保留打开系统设置后自动贴边弹出的悬浮拖拽小窗）；弹窗引导状态改为应用级记录，切换页签不重置。
+
+#### 修复的 Bug
+- 修复全局快捷键偶发无法激活的问题：
+  - 将快捷键录制状态升级为按 Token 追踪的 `HotkeyCaptureState`，并在失焦、切回其他应用、关闭/最小化设置窗口及切换页签时自动退出录制并恢复全局热键，防止录制状态卡死导致全部快捷键失效。
+  - 新增休眠前注销、唤醒后延迟恢复重试、会话激活重注册，以及物理键盘布局变更时的防抖重注册，解决菜单栏后台应用在休眠唤醒或切换输入布局后热键失效的问题（日常中英文切换不触发无谓重绑）。
+  - 增加热键 `signature` 校验与 `OSStatus` 失败日志记录，启动或切回应用时自动重试注册失败的热键，并在退出时完整清理监听与录制退出热键。
+
+---
+
+### English
+
+#### Improvements
+- **Cleaner System Permissions UI**: Removed the redundant "Open Settings" button, renamed "Enable" to "Authorize" across permission prompts and localizations, and removed the inline `NookBox.app` drag / "Reveal App" row from Settings (the floating drag companion below System Settings remains active). Per-session prompt state now lives on `AppModel` so switching tabs does not reset it.
+
+#### Bug Fixes
+- **Intermittent global hotkey activation failures**:
+  - Replaced the single boolean recording flag with token-based `HotkeyCaptureState` tracking, and automatically cancelled hotkey recording on window resign-key, close, miniaturize, app deactivation, and tab switches so global shortcuts can no longer get stuck unregistered.
+  - Added `willSleep` unregister, delayed `didWake` recovery with retry, `sessionDidBecomeActive` re-registration, and debounced re-registration when the physical keyboard layout changes (ignoring routine Chinese/English IME toggles) to prevent stale Carbon hotkeys in this `LSUIElement` menu bar app.
+  - Verified hotkey event `signature`, tracked registered refs by ID, logged registration failures with `OSStatus` via `os.Logger`, retried failed bindings on launch and activation, and cleaned up observers and `recordingEscapeHotkey` on termination.
+
 ## [v0.2.4] - 2026-12-19
 
 ### 中文

@@ -1513,6 +1513,26 @@ struct EditorFeatureChecks {
             try require(parsed == shiftSpace,
                         "Manual notation '\(notation)' must match live Shift+Space capture: \(parsed)")
         }
+
+        // Token-based hotkey capture state must prevent sibling focus transitions
+        // and stale exits from leaving global shortcuts stuck unregistered.
+        var state = HotkeyCaptureState()
+        let first = UUID()
+        let second = UUID()
+        try require(!state.isCapturing && !state.end(first),
+                    "Ending an unknown recorder token must be a no-op")
+        try require(state.begin(first) && state.isCapturing,
+                    "Starting the first recorder must pause global hotkeys")
+        try require(!state.begin(second) && state.isCapturing,
+                    "Starting a sibling recorder must keep global hotkeys paused without double-pausing")
+        try require(!state.end(first) && state.isCapturing,
+                    "A late exit from the previous row must not re-enable hotkeys while the sibling records")
+        try require(!state.end(first) && state.isCapturing,
+                    "Duplicate exit calls must remain idempotent")
+        try require(state.end(second) && !state.isCapturing,
+                    "Exiting the last active recorder must restore global hotkeys")
+        try require(state.begin(first) && state.resetAll() && !state.isCapturing && !state.resetAll(),
+                    "Resigning focus or closing Settings must clear stuck recorder tokens once")
     }
 
     static func ocrCopyClosesAfterSuccess() async throws {

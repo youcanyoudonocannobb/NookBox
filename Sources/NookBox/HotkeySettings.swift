@@ -271,3 +271,36 @@ enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
         }
     }
 }
+
+extension Notification.Name {
+    static let nookboxCancelHotkeyRecording = Notification.Name("dev.nookbox.cancelHotkeyRecording")
+}
+
+/// Tracks active hotkey recorder fields by stable token so focus transitions
+/// between sibling fields or missed `onDisappear` callbacks cannot leave global
+/// shortcuts permanently unregistered.
+struct HotkeyCaptureState {
+    private var activeTokens: Set<UUID> = []
+
+    var isCapturing: Bool { !activeTokens.isEmpty }
+
+    /// Returns `true` when global hotkeys must be paused (`false -> true`).
+    mutating func begin(_ token: UUID) -> Bool {
+        let wasCapturing = isCapturing
+        activeTokens.insert(token)
+        return !wasCapturing && isCapturing
+    }
+
+    /// Returns `true` when global hotkeys must be restored (`true -> false`).
+    mutating func end(_ token: UUID) -> Bool {
+        guard activeTokens.remove(token) != nil else { return false }
+        return !isCapturing
+    }
+
+    /// Clears every active recorder token. Returns `true` if global hotkeys were paused.
+    mutating func resetAll() -> Bool {
+        let wasCapturing = isCapturing
+        activeTokens.removeAll()
+        return wasCapturing
+    }
+}
