@@ -51,6 +51,43 @@ struct ScrollCaptureGapRecovery {
     mutating func reset() { steps = 0 }
 }
 
+/// Bounded FIFO queue for high-frequency scroll capture frames.
+/// When frames arrive faster than the stitcher can process them during a rapid
+/// flick, decimation thins the interior so both the oldest bridge frame and the
+/// latest frame are preserved instead of creating an overlap gap.
+struct ScrollFrameBuffer<Frame> {
+    let capacity: Int
+    private var items: [Frame] = []
+
+    init(capacity: Int = 12) {
+        self.capacity = max(2, capacity)
+    }
+
+    var count: Int { items.count }
+    var isEmpty: Bool { items.isEmpty }
+
+    mutating func push(_ frame: Frame) {
+        if items.count >= capacity {
+            items.remove(at: items.count / 2)
+        }
+        items.append(frame)
+    }
+
+    mutating func pop() -> Frame? {
+        guard !items.isEmpty else { return nil }
+        return items.removeFirst()
+    }
+
+    mutating func drainAll() -> [Frame] {
+        defer { items.removeAll(keepingCapacity: true) }
+        return items
+    }
+
+    mutating func clear() {
+        items.removeAll(keepingCapacity: true)
+    }
+}
+
 struct ScrollFrameSample {
     let width = 256
     let height: Int
@@ -102,15 +139,32 @@ struct ScrollFrameSample {
 
     func displacement(to next: Self) -> Int? {
         guard height == next.height else { return nil }
-        let maximum = height * 85 / 100
+        // Pass 1: strict full-width match (preserves exact pixel accuracy and
+        // edge-only line numbers).
+        if let exact = matchDisplacement(to: next, maxColumn: width - 2, rowThreshold: 4,
+                                         maxRunnerUpRatio: 0.8, minimumTextured: 8) {
+            return exact
+        }
+        // Pass 2: during fast mouse/trackpad scrolling, macOS fades in an overlay
+        // scrollbar along the right edge and browsers/Electron may shift glyphs
+        // by subpixel offsets. Retry excluding the rightmost ~8% scrollbar strip
+        // with slightly relaxed per-row tolerance and stricter uniqueness.
+        guard width > 40 else { return nil }
+        return matchDisplacement(to: next, maxColumn: width - 20, rowThreshold: 6.5,
+                                 maxRunnerUpRatio: 0.72, minimumTextured: 10)
+    }
+
+    private func matchDisplacement(to next: Self, maxColumn: Int, rowThreshold: Double,
+                                   maxRunnerUpRatio: Double, minimumTextured: Int) -> Int? {
+        let maximum = height * 90 / 100
         guard maximum >= 4 else { return nil }
-        let minimumRun = max(40, height / 8)
+        let minimumRun = max(40, min(height / 8, 120))
         // A pinned footer retraces itself in every frame, so it must not be read as overlap.
-        let footer = fixedFooter(comparedTo: next)
+        let footer = fixedFooter(comparedTo: next, maxColumn: maxColumn)
 
         func rowError(oldRow: Int, newRow: Int) -> Double {
             var error = 0, count = 0
-            for column in stride(from: 2, to: width - 2, by: 2) {
+            for column in stride(from: 2, to: maxColumn, by: 2) {
                 let lhs = Int(pixels[oldRow * width + column])
                 let rhs = Int(next.pixels[newRow * width + column])
                 if abs(lhs - background[oldRow]) < 10 && abs(rhs - next.background[newRow]) < 10 { continue }
@@ -131,7 +185,7 @@ struct ScrollFrameSample {
             var rows = 0, textured = 0, gaps = 0
             var row = overlap - 1
             while row >= 0 {
-                if rowError(oldRow: shift + row, newRow: row) < 4 {
+                if rowError(oldRow: shift + row, newRow: row) < rowThreshold {
                     rows += 1
                     gaps = 0
                     if contrast[shift + row] >= 10 || next.contrast[row] >= 10 { textured += 1 }
@@ -148,7 +202,7 @@ struct ScrollFrameSample {
         var runnerUp = 0
         for shift in 2...maximum {
             let run = trailingRun(shift)
-            guard run.rows >= minimumRun, run.textured >= 8 else { continue }
+            guard run.rows >= minimumRun, run.textured >= minimumTextured else { continue }
             if let current = best {
                 if run.rows > current.rows {
                     if abs(shift - current.shift) > 8 { runnerUp = max(runnerUp, current.rows) }
@@ -162,17 +216,19 @@ struct ScrollFrameSample {
         }
         guard let best else { return nil }
         // A second equally long overlap means the content repeats and any pick could drop rows.
-        if runnerUp > 0 && Double(runnerUp) > Double(best.rows) * 0.8 { return nil }
+        if runnerUp > 0 && Double(runnerUp) > Double(best.rows) * maxRunnerUpRatio { return nil }
         return best.shift
     }
 
-    func fixedFooter(comparedTo next: Self) -> Int {
+    func fixedFooter(comparedTo next: Self, maxColumn: Int? = nil) -> Int {
+        let limit = maxColumn ?? (width - 2)
+        let threshold = max(1, (limit - 2) / 2)
         var rows = 0, textured = 0
         for row in stride(from: height - 1, through: height * 4 / 5, by: -1) {
-            let error = stride(from: 2, to: width - 2, by: 2).reduce(0) {
+            let error = stride(from: 2, to: limit, by: 2).reduce(0) {
                 $0 + abs(Int(pixels[row * width + $1]) - Int(next.pixels[row * width + $1]))
             }
-            if error > 126 { break }
+            if error > threshold { break }
             rows += 1
             if contrast[row] > 20 { textured += 1 }
         }
@@ -252,6 +308,30 @@ struct ScrollStitcher {
         return image
     }
 
+    /// Renders a scaled preview directly from the stitched strips without
+    /// allocating a full-resolution composite image during active scrolling.
+    func preview(width previewWidth: Int = 232) throws -> CGImage {
+        guard width > 0, height > 0, previewWidth > 0 else { throw ScrollStitchError.noImage }
+        let scale = Double(previewWidth) / Double(width)
+        let previewHeight = max(1, Int(Double(height) * scale))
+        guard let context = CGContext(data: nil, width: previewWidth, height: previewHeight, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw ScrollStitchError.invalidImage
+        }
+        context.interpolationQuality = .medium
+        var top = 0
+        for strip in strips + (footer.map { [$0] } ?? []) {
+            let nextTop = top + strip.height
+            let bottomY = max(0, Int(floor(Double(previewHeight) - Double(nextTop) * scale)))
+            let topY = min(previewHeight, max(bottomY + 1, Int(ceil(Double(previewHeight) - Double(top) * scale))))
+            context.draw(strip, in: CGRect(x: 0, y: bottomY, width: previewWidth, height: topY - bottomY))
+            top = nextTop
+        }
+        guard top == height, let image = context.makeImage() else { throw ScrollStitchError.invalidImage }
+        return image
+    }
+
     private func copyRows(_ image: CGImage, start: Int, count: Int) throws -> CGImage {
         guard let cropped = image.cropping(to: CGRect(x: 0, y: start, width: image.width, height: count)),
               let context = CGContext(data: nil, width: image.width, height: count, bitsPerComponent: 8,
@@ -274,17 +354,7 @@ actor ScrollCaptureAssembler {
     }
 
     func preview(width: Int = 232) throws -> CGImage {
-        let full = try stitcher.result()
-        let height = max(1, Int(Double(full.height) * Double(width) / Double(full.width)))
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            throw ScrollStitchError.invalidImage
-        }
-        context.interpolationQuality = .medium
-        context.draw(full, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let image = context.makeImage() else { throw ScrollStitchError.invalidImage }
-        return image
+        try stitcher.preview(width: width)
     }
 
     func result() throws -> CGImage {
