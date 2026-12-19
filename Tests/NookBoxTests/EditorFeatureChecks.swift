@@ -3424,7 +3424,7 @@ struct EditorFeatureChecks {
         try require(
             !model.hasDuplicateHotkeys &&
             model.captureHotkey.symbol == "⌥A" &&
-            model.ocrCaptureHotkey.symbol == "⌥⇧O" &&
+            model.ocrCaptureHotkey.symbol == "⌥S" &&
             model.translateHotkey.symbol == "⌥T" &&
             model.clipboardTranslateHotkey.symbol == "⌥C" &&
             model.selectionTranslateHotkey.symbol == "⌥D" &&
@@ -3844,12 +3844,71 @@ struct EditorFeatureChecks {
             "Unpinned launcher must stay visible during capture sessions and dismiss when switching to other NookBox windows"
         )
         try require(
+            TranslationProvider.allCases == [.google, .youdao, .baidu, .tencent, .ai, .apple],
+            "Translation providers must follow Google, Youdao, Baidu, Tencent, AI, Apple order"
+        )
+        try require(
+            AppModel.cacheRetentionDays == 3,
+            "Default cache auto-cleanup retention must be 3 days"
+        )
+        try require(
             QuickLauncherTranslation.effectiveProvider(configured: .google, aiConfigured: false, aiHasCredentials: false) == .google &&
+            QuickLauncherTranslation.effectiveProvider(configured: .youdao, aiConfigured: false, aiHasCredentials: false, youdaoReady: false) == .google &&
+            QuickLauncherTranslation.effectiveProvider(configured: .youdao, aiConfigured: false, aiHasCredentials: false, youdaoReady: true) == .youdao &&
+            QuickLauncherTranslation.effectiveProvider(configured: .baidu, aiConfigured: false, aiHasCredentials: false, baiduReady: false) == .google &&
+            QuickLauncherTranslation.effectiveProvider(configured: .baidu, aiConfigured: false, aiHasCredentials: false, baiduReady: true) == .baidu &&
+            QuickLauncherTranslation.effectiveProvider(configured: .tencent, aiConfigured: false, aiHasCredentials: false, tencentReady: false) == .google &&
+            QuickLauncherTranslation.effectiveProvider(configured: .tencent, aiConfigured: false, aiHasCredentials: false, tencentReady: true) == .tencent &&
             QuickLauncherTranslation.effectiveProvider(configured: .ai, aiConfigured: true, aiHasCredentials: true) == .ai &&
             QuickLauncherTranslation.effectiveProvider(configured: .ai, aiConfigured: false, aiHasCredentials: false) == .google &&
             QuickLauncherTranslation.effectiveProvider(configured: .ai, aiConfigured: true, aiHasCredentials: false) == .google &&
             QuickLauncherTranslation.effectiveProvider(configured: .apple, aiConfigured: false, aiHasCredentials: false) == .apple,
-            "Launcher variable-naming translation must follow configured Google/AI/Apple provider and never force Apple Translation unexpectedly"
+            "Launcher variable-naming translation must follow configured provider order and fall back to Google when unconfigured"
+        )
+        // Youdao v3 input digest, SHA-256 signing, and response parsing
+        try require(
+            YoudaoTranslationService.inputDigest(for: "hello") == "hello" &&
+            YoudaoTranslationService.inputDigest(for: "1234567890abcdefghijK") == "123456789021bcdefghijK",
+            "Youdao input digest must preserve <=20 char strings and abbreviate longer strings"
+        )
+        let youdaoSig = YoudaoTranslationService.signature(
+            appKey: "ak", appSecret: "as", text: "hello", salt: "salt", curtime: "1700000000"
+        )
+        try require(youdaoSig.count == 64 && youdaoSig == youdaoSig.lowercased(),
+                    "Youdao v3 signature must be lowercase SHA-256 hex")
+        let youdaoParsed = try YoudaoTranslationService.parseResponse(Data(#"{"errorCode":"0","translation":["你好"]}"#.utf8))
+        try require(
+            youdaoParsed == "你好" &&
+            YoudaoTranslationService.languageCode(for: "zh-Hans") == "zh-CHS" &&
+            YoudaoTranslationService.languageCode(for: "zh-Hant") == "zh-CHT",
+            "Youdao language mapping and response parsing must work"
+        )
+        // Baidu MD5 signing and response parsing
+        let baiduSig = BaiduTranslationService.signature(appID: "id", secretKey: "sk", text: "hello", salt: "12345")
+        try require(baiduSig.count == 32 && baiduSig == baiduSig.lowercased(),
+                    "Baidu signature must be lowercase MD5 hex")
+        let baiduParsed = try BaiduTranslationService.parseResponse(Data(#"{"trans_result":[{"src":"Hello","dst":"你好"}]}"#.utf8))
+        try require(
+            baiduParsed == "你好" &&
+            BaiduTranslationService.languageCode(for: "ja") == "jp" &&
+            BaiduTranslationService.languageCode(for: "ko") == "kor" &&
+            BaiduTranslationService.languageCode(for: "zh-Hant") == "cht",
+            "Baidu language mapping and response parsing must work"
+        )
+        // Tencent TC3-HMAC-SHA256 authorization header and response parsing
+        let tencentAuth = TencentTranslationService.authorizationHeader(
+            secretID: "AKIDtest",
+            secretKey: "secret",
+            payload: Data(#"{"SourceText":"Hello","Source":"en","Target":"zh","ProjectId":0}"#.utf8),
+            timestamp: 1_700_000_000
+        )
+        let tencentParsed = try TencentTranslationService.parseResponse(Data(#"{"Response":{"TargetText":"你好"}}"#.utf8))
+        try require(
+            tencentAuth.hasPrefix("TC3-HMAC-SHA256 Credential=AKIDtest/2023-11-14/tmt/tc3_request, SignedHeaders=content-type;host;x-tc-action, Signature=") &&
+            tencentParsed == "你好" &&
+            TencentTranslationService.languageCode(for: "zh-Hans") == "zh" &&
+            TencentTranslationService.languageCode(for: "zh-Hant") == "zh-TW",
+            "Tencent TC3 header, language mapping, and response parsing must work"
         )
         try require(
             !CaptureSelectionGeometry.shouldIncludeWindowCandidate(

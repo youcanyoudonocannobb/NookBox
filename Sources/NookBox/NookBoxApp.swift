@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var pendingRecordings: [RecordingDraft] = []
     private var recordingClipboardTask: Task<Void, Never>?
     private var regionAction: Task<Void, Never>?
+    private var silentOCRTask: Task<Void, Never>?
+    private let ocrToast = OCRToastController()
     private var recordingDraftStore: RecordingDraftStore?
     private var recordingStartup: Task<Void, Never>?
     private var recordingSession: RecordingSession?
@@ -168,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.showToolbox = { [weak self] in self?.showToolboxWindow() }
         model.beginSelection = { [weak self] translate in self?.beginSelection(translate: translate) }
         model.beginOCRSelection = { [weak self] in self?.beginSelection(translate: false, recognizeOnly: true) }
+        model.beginSilentOCRSelection = { [weak self] in self?.beginSelection(translate: false, recognizeOnly: true, copyToClipboardOnly: true) }
         model.showCaptureOverlay = { [weak self] image, rect in self?.showCaptureOverlay(image: image, rect: rect) }
         model.closeCaptureOverlay = { [weak self] in
             guard let self else { return }
@@ -403,6 +406,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         clipboard.stop()
         pendingAutoPasteTask?.cancel()
         regionAction?.cancel()
+        silentOCRTask?.cancel()
+        silentOCRTask = nil
+        ocrToast.dismiss()
         captureController?.cancel()
         scrollCapture?.onCancel = nil
         scrollCapture?.cancel()
@@ -1926,7 +1932,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         else if id == 8 { translateSelection() }
         else if id == 9 { showQuickToolWindow() }
-        else if id == 10 { ocrCapture() }
+        else if id == 10 { model.captureForOCR(copyToClipboardOnly: true) }
         else if let custom = CustomHotkeyAction.allCases.first(where: { $0.hotkeyID == id }) {
             performCustomHotkey(custom)
         }
@@ -2168,7 +2174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         dismissManagedWindow(editorWindow)
     }
 
-    private func beginSelection(translate: Bool, recognizeOnly: Bool = false) {
+    private func beginSelection(translate: Bool, recognizeOnly: Bool = false, copyToClipboardOnly: Bool = false) {
         preparedCapture = nil
         regionAction?.cancel()
         regionAction = nil
@@ -2199,10 +2205,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hideEditorWindow()
         overlayWindow?.orderOut(nil)
         let controller = SelectionCaptureController { [weak self] image, rect in
-            if hideBackgroundSettingsAfterCapture { self?.hideSettingsWindowIfUnpinned() }
-            self?.model.activity = nil
-            self?.model.acceptImage(image, title: "截图 \(Date().formatted(.dateTime.hour().minute()))",
-                                    translate: translate, recognizeOnly: recognizeOnly, inlineRect: rect)
+            guard let self else { return }
+            if copyToClipboardOnly {
+                self.model.activity = nil
+                self.model.screenPermission.captureSucceeded()
+                restoreWindows()
+                if hideBackgroundSettingsAfterCapture { self.hideSettingsWindowIfUnpinned() }
+                self.restoreCaptureApplication()
+                self.runSilentOCRCapture(image, anchorRect: rect)
+                return
+            }
+            if hideBackgroundSettingsAfterCapture { self.hideSettingsWindowIfUnpinned() }
+            self.model.activity = nil
+            self.model.acceptImage(image, title: "截图 \(Date().formatted(.dateTime.hour().minute()))",
+                                   translate: translate, recognizeOnly: recognizeOnly, inlineRect: rect)
         } onCancel: { [weak self] in
             self?.model.captureCancelled()
             restoreWindows()
@@ -2232,6 +2248,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         captureReturnApplication = controller.targetApplication
         captureReturnOwnWindow = previousOwnKeyWindow
         controller.begin()
+    }
+
+    /// Runs OCR in the background for the `ocrCaptureHotkey` shortcut without
+    /// opening the OCR window, copying the recognized text straight to the
+    /// clipboard and displaying a compact floating confirmation HUD.
+    private func runSilentOCRCapture(_ image: NSImage, anchorRect: CGRect) {
+        silentOCRTask?.cancel()
+        guard let cgImage = image.cgImageValue else {
+            ocrToast.show(kind: .error, message: L("无法读取截图画面"), near: anchorRect, autoHideSeconds: 2.6)
+            return
+        }
+        let recognize = model.recognizeText(in:)
+        ocrToast.show(kind: .loading, message: L("正在识别文字…"), near: anchorRect, autoHideSeconds: nil)
+        silentOCRTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let text = try await recognize(cgImage).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !Task.isCancelled else { return }
+                self.silentOCRTask = nil
+                guard !text.isEmpty else {
+                    self.model.notice = L("未识别到文字")
+                    self.ocrToast.show(kind: .info, message: L("未识别到文字"), near: anchorRect, autoHideSeconds: 2.0)
+                    return
+                }
+                try self.clipboard.copyText(text)
+                let summary = String(format: L("已复制识别文字（%d 字）"), text.count)
+                self.model.notice = summary
+                self.ocrToast.show(kind: .success, message: summary, near: anchorRect, autoHideSeconds: 2.0)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.silentOCRTask = nil
+                let message = "\(L("识别失败："))\(error.localizedDescription)"
+                self.model.notice = message
+                self.ocrToast.show(kind: .error, message: message, near: anchorRect, autoHideSeconds: 3.0)
+            }
+        }
     }
 
     private var isCaptureSessionActive: Bool {
@@ -3553,5 +3607,117 @@ final class StatusUpdateBadgeView: NSView {
         ring.fill()
         NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: 1.0, dy: 1.0)).fill()
+    }
+}
+
+@MainActor
+private final class OCRToastState: ObservableObject {
+    enum Kind { case loading, success, info, error }
+    @Published var kind: Kind = .loading
+    @Published var message = ""
+}
+
+/// Non-activating floating toast used to confirm silent OCR-to-clipboard runs
+/// without opening the OCR workspace window or stealing focus.
+@MainActor
+private final class OCRToastController {
+    private var panel: NSPanel?
+    private let state = OCRToastState()
+    private var hideWorkItem: DispatchWorkItem?
+
+    func show(kind: OCRToastState.Kind, message: String, near rect: CGRect, autoHideSeconds: TimeInterval?) {
+        hideWorkItem?.cancel()
+        hideWorkItem = nil
+        state.kind = kind
+        state.message = message
+
+        let targetPanel: NSPanel
+        if let existing = panel {
+            targetPanel = existing
+        } else {
+            let created = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 260, height: 42),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            created.isOpaque = false
+            created.backgroundColor = .clear
+            created.hasShadow = true
+            created.ignoresMouseEvents = true
+            created.hidesOnDeactivate = false
+            created.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.floatingWindow)) + 4)
+            created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            created.appearance = AppAppearanceMode.stored.nsAppearance
+            created.contentView = NSHostingView(
+                rootView: OCRToastView(state: state)
+                    .environment(\.locale, AppLanguage.stored.locale)
+            )
+            panel = created
+            targetPanel = created
+        }
+
+        if let hostView = targetPanel.contentView {
+            hostView.layoutSubtreeIfNeeded()
+            let fitting = hostView.fittingSize
+            let size = NSSize(width: min(460, max(160, fitting.width)), height: max(40, fitting.height))
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? NSScreen.main ?? NSScreen.screens.first
+            let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            let originX = min(max(visible.midX - size.width / 2, visible.minX + 16), visible.maxX - size.width - 16)
+            let originY = min(max(visible.minY + 64, visible.minY + 16), visible.maxY - size.height - 16)
+            targetPanel.setFrame(NSRect(origin: NSPoint(x: originX.rounded(), y: originY.rounded()), size: size), display: true)
+        }
+        targetPanel.orderFrontRegardless()
+
+        if let autoHideSeconds {
+            let item = DispatchWorkItem { [weak self] in
+                self?.dismiss()
+            }
+            hideWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + autoHideSeconds, execute: item)
+        }
+    }
+
+    func dismiss() {
+        hideWorkItem?.cancel()
+        hideWorkItem = nil
+        panel?.orderOut(nil)
+    }
+}
+
+private struct OCRToastView: View {
+    @ObservedObject var state: OCRToastState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch state.kind {
+            case .loading:
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 16, height: 16)
+            case .success:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.success)
+            case .info:
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+            case .error:
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.danger)
+            }
+            Text(state.message)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .foregroundStyle(Palette.ink)
+        .preferredColorScheme(AppAppearanceMode.stored.preferredColorScheme)
+        .background { PorcelainBarBackground(cornerRadius: 20, shadowRadius: 12, shadowY: 4) }
     }
 }

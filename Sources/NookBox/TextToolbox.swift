@@ -1081,17 +1081,26 @@ private extension String {
 
 enum QuickLauncherTranslation {
     /// Resolves the translation provider used for launcher variable naming.
-    /// Respects Google / AI / Apple settings and falls back to Google if AI is
-    /// selected without credentials so macOS never prompts to download Apple's
-    /// offline language packs unexpectedly.
+    /// Respects Google / Youdao / Baidu / Tencent / AI / Apple settings and
+    /// falls back to Google if a keyed provider lacks credentials so macOS
+    /// never prompts to download Apple's offline language packs unexpectedly.
     static func effectiveProvider(
         configured: TranslationProvider,
         aiConfigured: Bool,
-        aiHasCredentials: Bool
+        aiHasCredentials: Bool,
+        youdaoReady: Bool = false,
+        baiduReady: Bool = false,
+        tencentReady: Bool = false
     ) -> TranslationProvider {
         switch configured {
         case .google:
             return .google
+        case .youdao:
+            return youdaoReady ? .youdao : .google
+        case .baidu:
+            return baiduReady ? .baidu : .google
+        case .tencent:
+            return tencentReady ? .tencent : .google
         case .ai:
             return (aiConfigured && aiHasCredentials) ? .ai : .google
         case .apple:

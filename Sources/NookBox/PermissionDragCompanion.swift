@@ -118,7 +118,7 @@ final class PermissionDragCompanionController {
     static let shared = PermissionDragCompanionController()
 
     private static let settingsBundleID = "com.apple.systempreferences"
-    private static let panelSize = CGSize(width: 452, height: 60)
+    private static let panelSize = CGSize(width: 268, height: 158)
 
     private var panel: NSPanel?
     private let state = PermissionCompanionState()
@@ -335,47 +335,60 @@ private struct PermissionDragCompanionView: View {
     private let appURL = Bundle.main.bundleURL.standardizedFileURL
 
     var body: some View {
-        HStack(spacing: 10) {
+        ZStack(alignment: .topTrailing) {
             if let completed = state.completedMessage {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Palette.success)
-                Text(completed)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                Spacer(minLength: 8)
-            } else {
-                HStack(spacing: 6) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
-                        .resizable()
-                        .frame(width: 20, height: 20)
-                    Text(appURL.lastPathComponent)
-                        .font(.system(size: 12, weight: .semibold))
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 38, weight: .semibold))
+                        .foregroundStyle(Palette.success)
+                    Text(completed)
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(Palette.accent)
                 }
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .background(Palette.accentSoft.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Palette.accent.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
-                )
-                .overlay {
-                    DraggableAppOverlay(appURL: appURL, onDragEnded: onDragEnded)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 8) {
+                    VStack(spacing: 5) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                                .resizable()
+                                .frame(width: 54, height: 54)
+                                .padding(.horizontal, 6)
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Palette.accent)
+                                .background(Circle().fill(Palette.panel).padding(2))
+                                .offset(x: 4, y: -4)
+                        }
+                        Text(appURL.lastPathComponent)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(Palette.accentSoft.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Palette.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                    )
+                    .overlay {
+                        DraggableAppOverlay(appURL: appURL, onDragEnded: onDragEnded)
+                    }
+                    .help("按住拖到「系统设置」权限列表中即可直接添加")
+
+                    Text(state.kind.guideText)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Palette.secondaryInk)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
                 }
-                .help("按住拖到「系统设置」权限列表中即可直接添加")
-
-                Text(state.kind.guideText)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 4)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -385,15 +398,15 @@ private struct PermissionDragCompanionView: View {
                         .background(Palette.controlBg, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .padding(10)
                 .help("关闭")
                 .accessibilityLabel("关闭")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(width: 452, height: 60)
+        .frame(width: 268, height: 158)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
         .preferredColorScheme(AppAppearanceMode.stored.preferredColorScheme)
-        .background { PorcelainBarBackground(cornerRadius: 14, shadowRadius: 14, shadowY: 6) }
+        .background { PorcelainBarBackground(cornerRadius: 16, shadowRadius: 16, shadowY: 6) }
     }
 }

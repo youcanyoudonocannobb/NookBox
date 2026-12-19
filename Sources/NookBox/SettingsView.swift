@@ -326,6 +326,9 @@ private struct SettingsDetailView: View {
     @Binding var captureSubtab: CaptureSubtab
     @Binding var toolsSubtab: ToolsSubtab
     @StoredState private var revealsAIKey = false
+    @StoredState private var revealsYoudaoSecret = false
+    @StoredState private var revealsBaiduSecret = false
+    @StoredState private var revealsTencentSecret = false
     @StoredState private var confirmsClearHistory = false
     @StoredState private var isExportingConfiguration = false
     @StoredState private var exportedConfigurationURL: URL?
@@ -360,6 +363,9 @@ private struct SettingsDetailView: View {
         }
         .onChange(of: tab) { _, _ in
             revealsAIKey = false
+            revealsYoudaoSecret = false
+            revealsBaiduSecret = false
+            revealsTencentSecret = false
             accessibilityTrusted = SelectedTextReader.isTrusted
         }
         .sheet(item: $pendingConfigurationImport, onDismiss: showConfigurationImportResult) { pending in
@@ -1024,14 +1030,29 @@ private struct SettingsDetailView: View {
                         ready: true
                     )
                     serviceSidebarRow(
-                        provider: .apple,
-                        title: "Apple 离线翻译",
-                        ready: true
+                        provider: .youdao,
+                        title: "有道翻译",
+                        ready: model.youdaoReady
+                    )
+                    serviceSidebarRow(
+                        provider: .baidu,
+                        title: "百度翻译",
+                        ready: model.baiduReady
+                    )
+                    serviceSidebarRow(
+                        provider: .tencent,
+                        title: "腾讯翻译",
+                        ready: model.tencentReady
                     )
                     serviceSidebarRow(
                         provider: .ai,
                         title: "AI 翻译服务",
                         ready: model.aiReady
+                    )
+                    serviceSidebarRow(
+                        provider: .apple,
+                        title: "Apple 离线翻译",
+                        ready: true
                     )
                     Spacer(minLength: 0)
                 }
@@ -1043,12 +1064,18 @@ private struct SettingsDetailView: View {
 
                 VStack(spacing: 0) {
                     switch model.translationProvider {
-                    case .apple:
-                        appleTranslationDetail
                     case .google:
                         googleTranslationDetail
+                    case .youdao:
+                        youdaoTranslationDetail
+                    case .baidu:
+                        baiduTranslationDetail
+                    case .tencent:
+                        tencentTranslationDetail
                     case .ai:
                         aiTranslationDetail
+                    case .apple:
+                        appleTranslationDetail
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
@@ -1240,6 +1267,160 @@ private struct SettingsDetailView: View {
             Spacer(minLength: 0)
         }
         .padding(18)
+    }
+
+    private var youdaoTranslationDetail: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("有道翻译")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("有道智云开放平台 · 需要 AppKey 与 AppSecret")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                activeServiceBadge
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+
+            SettingsSeparator()
+            SettingsFieldRow("AppKey") {
+                TextField("输入应用 ID (AppKey)", text: $model.youdaoAppKey)
+                    .accessibilityLabel("有道翻译 AppKey")
+            }
+            SettingsSeparator()
+            onlineSecretRow(title: "AppSecret", placeholder: "输入应用密钥 (AppSecret)",
+                            text: $model.youdaoAppSecret, reveals: $revealsYoudaoSecret)
+            SettingsSeparator()
+            onlineTestRow(
+                testing: model.youdaoTesting,
+                message: model.youdaoTestMessage,
+                action: { model.testYoudaoTranslation() }
+            )
+        }
+    }
+
+    private var baiduTranslationDetail: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("百度翻译")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("百度翻译开放平台 · 需要 AppID 与密钥")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                activeServiceBadge
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+
+            SettingsSeparator()
+            SettingsFieldRow("AppID") {
+                TextField("输入 APP ID", text: $model.baiduAppID)
+                    .accessibilityLabel("百度翻译 AppID")
+            }
+            SettingsSeparator()
+            onlineSecretRow(title: "密钥", placeholder: "输入百度翻译密钥",
+                            text: $model.baiduSecretKey, reveals: $revealsBaiduSecret)
+            SettingsSeparator()
+            onlineTestRow(
+                testing: model.baiduTesting,
+                message: model.baiduTestMessage,
+                action: { model.testBaiduTranslation() }
+            )
+        }
+    }
+
+    private var tencentTranslationDetail: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("腾讯翻译")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("腾讯云机器翻译 TMT · 需要 SecretId 与 SecretKey")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                activeServiceBadge
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+
+            SettingsSeparator()
+            SettingsFieldRow("SecretId") {
+                TextField("输入 SecretId", text: $model.tencentSecretID)
+                    .accessibilityLabel("腾讯翻译 SecretId")
+            }
+            SettingsSeparator()
+            onlineSecretRow(title: "SecretKey", placeholder: "输入 SecretKey",
+                            text: $model.tencentSecretKey, reveals: $revealsTencentSecret)
+            SettingsSeparator()
+            SettingsRow("地域") {
+                Picker("地域", selection: $model.tencentRegion) {
+                    ForEach(TencentTranslationCredentials.commonRegions, id: \.id) { region in
+                        Text(region.title).tag(region.id)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 210, alignment: .trailing)
+            }
+            SettingsSeparator()
+            onlineTestRow(
+                testing: model.tencentTesting,
+                message: model.tencentTestMessage,
+                action: { model.testTencentTranslation() }
+            )
+        }
+    }
+
+    private func onlineSecretRow(title: String, placeholder: String,
+                                 text: Binding<String>, reveals: Binding<Bool>) -> some View {
+        SettingsFieldRow(title) {
+            HStack(spacing: 8) {
+                Group {
+                    if reveals.wrappedValue { TextField(LocalizedStringKey(placeholder), text: text) }
+                    else { SecureField(LocalizedStringKey(placeholder), text: text) }
+                }
+                .accessibilityLabel(Text(LocalizedStringKey(title)))
+                Button { reveals.wrappedValue.toggle() } label: {
+                    Image(systemName: reveals.wrappedValue ? "eye.slash" : "eye")
+                        .foregroundStyle(Palette.muted)
+                }
+                .buttonStyle(.plain)
+                .help(reveals.wrappedValue ? "隐藏 API Key" : "显示 API Key")
+                .accessibilityLabel(reveals.wrappedValue ? "隐藏 API Key" : "显示 API Key")
+            }
+        }
+    }
+
+    private func onlineTestRow(testing: Bool, message: String?, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            if let message {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if testing { ProgressView().controlSize(.small) }
+            Button(action: action) {
+                HStack(spacing: 5) {
+                    Image(systemName: "bolt.horizontal")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("测试连接")
+                }
+            }
+            .buttonStyle(QuietButton())
+            .disabled(testing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private var aiTranslationDetail: some View {
@@ -1479,7 +1660,7 @@ private struct SettingsDetailView: View {
                 SettingsSection("截图与存储") {
                     SettingsToggle("保留截图历史", detail: "本机保存截图、标注与译文", isOn: $model.keepHistory)
                     SettingsSeparator()
-                    SettingsToggle("45 天自动清理缓存", detail: "自动删除超过 45 天的截图、录屏草稿与临时缓存，不清理任何配置", isOn: $model.autoCleanHistory)
+                    SettingsToggle("3 天自动清理缓存", detail: "自动删除超过 3 天的截图、录屏草稿与临时缓存，不清理任何配置", isOn: $model.autoCleanHistory)
                     SettingsSeparator()
                     SettingsRow("本地存储") {
                         Button("在访达中打开") { openDataDirectory() }
@@ -1657,6 +1838,44 @@ private struct SettingsDetailView: View {
     private var finderActionsContent: some View {
         Group {
             SettingsSection("访达扩展") {
+                if finderActions.coverage == .allFolders {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(finderActions.fullDiskAccessGranted ? Palette.success : Palette.inactiveDot)
+                            .frame(width: 8, height: 8)
+                        SettingsRowLabel(
+                            title: "完整磁盘访问",
+                            detail: finderActions.fullDiskAccessGranted
+                                ? "已授权 · 可直接操作桌面、文稿等受保护目录"
+                                : "操作桌面、文稿等受保护目录时需单独在系统隐私中授权一次"
+                        )
+                        Spacer(minLength: 12)
+                        if finderActions.fullDiskAccessGranted {
+                            Text("已授权")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Palette.success)
+                        } else {
+                            Button("打开系统设置") {
+                                PermissionDragCompanionController.shared.arm(
+                                    for: .fullDiskAccess,
+                                    checkGranted: {
+                                        finderActions.refreshExtensionStatus()
+                                        return finderActions.fullDiskAccessGranted
+                                    },
+                                    onGranted: {
+                                        finderActions.refreshExtensionStatus()
+                                    }
+                                )
+                                finderActions.openDiskAccessSettings()
+                            }
+                            .buttonStyle(QuietButton())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
+                    SettingsSeparator()
+                }
                 HStack(spacing: 10) {
                     Circle()
                         .fill(finderActions.extensionEnabled ? Palette.success : Palette.inactiveDot)
@@ -1695,44 +1914,8 @@ private struct SettingsDetailView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                 }
-                SettingsSeparator()
-                if finderActions.coverage == .allFolders {
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(finderActions.fullDiskAccessGranted ? Palette.success : Palette.inactiveDot)
-                            .frame(width: 8, height: 8)
-                        SettingsRowLabel(
-                            title: "完整磁盘访问",
-                            detail: finderActions.fullDiskAccessGranted
-                                ? "已授权 · 可直接操作桌面、文稿等受保护目录"
-                                : "操作桌面、文稿等受保护目录时需单独在系统隐私中授权一次"
-                        )
-                        Spacer(minLength: 12)
-                        if finderActions.fullDiskAccessGranted {
-                            Text("已授权")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Palette.success)
-                        } else {
-                            Button("打开系统设置") {
-                                PermissionDragCompanionController.shared.arm(
-                                    for: .fullDiskAccess,
-                                    checkGranted: {
-                                        finderActions.refreshExtensionStatus()
-                                        return finderActions.fullDiskAccessGranted
-                                    },
-                                    onGranted: {
-                                        finderActions.refreshExtensionStatus()
-                                    }
-                                )
-                                finderActions.openDiskAccessSettings()
-                            }
-                            .buttonStyle(QuietButton())
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 48)
-                } else {
+                if finderActions.coverage != .allFolders {
+                    SettingsSeparator()
                     SettingsRow("操作文件夹", detail: finderActions.selectedFolder?.path ?? "尚未选择文件夹") {
                         HStack(spacing: 8) {
                             if finderActions.selectedFolder != nil {

@@ -2,6 +2,34 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.6] - 2026-12-19
+
+### 中文
+
+#### 更新项
+- 新增有道翻译、百度翻译与腾讯翻译：翻译引擎顺序调整为「谷歌 → 有道 → 百度 → 腾讯 → AI 翻译 → Apple 离线翻译」，全链路接入双栏翻译、划词翻译、原图渐进式翻译、启动台变量命名翻译与设置页连接测试，密钥加密存储于本机 `ai-keys.json`。
+- 截图识别文字快捷键静默直达剪贴板：默认快捷键调整为 `⌥S`（Option+S）；通过快捷键触发时不再打开文字识别窗口，识别结果直接写入系统剪贴板并在屏幕底部居中弹出非抢焦点 HUD 提示（识别中 / 已复制 N 字 / 未识别到文字 / 失败原因，自动消失）。
+
+#### 优化项
+- 权限拖拽小窗改为纵向卡片布局（`268 × 158`）：放大应用图标至 `54 × 54`，图标、应用名与说明文字上下居中排列，拖动体验更直观。
+- 访达扩展设置顺序调整：操作范围为「所有文件夹」时将「完整磁盘访问」移至「右键增强」上方。
+- 缓存自动清理周期默认调整为 3 天（自动清理超过 3 天的截图历史、录屏草稿与临时缓存，不清理配置）。
+- 双栏翻译窗口顶部 6 引擎选择器改为紧凑下拉菜单，避免窄窗口溢出，并补齐未配置密钥的引擎提示。
+
+---
+
+### English
+
+#### What's New
+- **Added Youdao, Baidu, and Tencent Translate**: Ordered engines as **Google → Youdao → Baidu → Tencent → AI → Apple Translate**, wired across text, selection, progressive image, and launcher variable-naming translation with Settings configuration, connection tests, and encrypted local credential storage in `ai-keys.json`.
+- **Silent OCR-to-clipboard shortcut (`⌥S`)**: Changed the default screenshot OCR shortcut from `⌥⇧O` to `⌥S` (Option+S). Triggering OCR via shortcut now skips the OCR workspace window, copies recognized text straight to the clipboard, and shows a compact non-activating floating HUD toast (progress, copied character count, empty, or error).
+
+#### Improvements
+- **Vertical permission drag companion card**: Redesigned the floating drag companion below System Settings into a `268 × 158` centered vertical card with a larger `54 × 54` app icon, app name, and caption.
+- **Finder Extension settings order**: Moved Full Disk Access above Right-click Enhancements when scope is set to All Folders.
+- **3-day default cache cleanup**: Changed `AppModel.cacheRetentionDays` from 45 days to 3 days for screenshots, recording drafts, and temporary update caches.
+- **Compact provider menu in translation workspace**: Replaced the 6-item segmented bar with a compact dropdown menu so narrow windows stay clean and show tailored setup prompts for unconfigured providers.
+
 ## [v0.2.5] - 2026-12-19
 
 ### 中文
