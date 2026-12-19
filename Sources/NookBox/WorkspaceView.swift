@@ -206,7 +206,9 @@ typealias StoredState<Value> = SwiftUI.State<Value>
 
 @MainActor
 private final class HotkeyCaptureCoordinator: ObservableObject {
+    let id = UUID()
     private var monitor: Any?
+    private var observers: [NSObjectProtocol] = []
     private weak var window: NSWindow?
     private var onCapture: ((HotkeySettings) -> Void)?
     private var onInvalid: ((String) -> Void)?
@@ -223,22 +225,59 @@ private final class HotkeyCaptureCoordinator: ObservableObject {
         self.onCapture = onCapture
         self.onInvalid = onInvalid
         self.onCancel = onCancel
+        let center = NotificationCenter.default
+        let cancelNow: () -> Void = { [weak self] in
+            guard let self else { return }
+            let cancel = self.onCancel
+            self.stop()
+            cancel?()
+        }
+        if let window {
+            for name in [NSWindow.didResignKeyNotification,
+                         NSWindow.willCloseNotification,
+                         NSWindow.didMiniaturizeNotification] {
+                observers.append(center.addObserver(forName: name, object: window, queue: .main) { _ in
+                    Task { @MainActor in cancelNow() }
+                })
+            }
+        }
+        observers.append(center.addObserver(forName: NSApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in cancelNow() }
+        })
+        observers.append(center.addObserver(forName: .nookboxCancelHotkeyRecording, object: nil, queue: .main) { _ in
+            Task { @MainActor in cancelNow() }
+        })
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
             guard let self else { return event }
             if let window = self.window, let eventWindow = event.window, eventWindow !== window {
+                if event.type == .leftMouseDown {
+                    let cancel = self.onCancel
+                    self.stop()
+                    cancel?()
+                }
                 return event
             }
 
             if event.type == .leftMouseDown {
-                self.onCancel?()
+                // Keep recording active when clicking inside the focused field editor
+                // so the user can reposition the cursor while typing a shortcut string.
+                if let editor = event.window?.firstResponder as? NSTextView {
+                    let rectInWindow = editor.convert(editor.bounds, to: nil).insetBy(dx: -8, dy: -8)
+                    if rectInWindow.contains(event.locationInWindow) {
+                        return event
+                    }
+                }
+                let cancel = self.onCancel
                 self.stop()
+                cancel?()
                 return event
             }
 
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if event.keyCode == 53 && flags.isEmpty {
-                self.onCancel?()
+                let cancel = self.onCancel
                 self.stop()
+                cancel?()
                 return nil
             }
 
@@ -262,6 +301,13 @@ private final class HotkeyCaptureCoordinator: ObservableObject {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
         }
+        if !observers.isEmpty {
+            let center = NotificationCenter.default
+            for observer in observers {
+                center.removeObserver(observer)
+            }
+            observers.removeAll()
+        }
         window = nil
         onCapture = nil
         onInvalid = nil
@@ -273,7 +319,7 @@ struct HotkeyRow: View {
     let title: String
     var symbol: String? = nil
     @Binding var settings: HotkeySettings
-    var onRecordingChanged: (Bool) -> Void = { _ in }
+    var onRecordingChanged: (UUID, Bool) -> Void = { _, _ in }
     var onRemove: (() -> Void)? = nil
     @StoredState private var draft = ""
     @StoredState private var message: String?
@@ -372,7 +418,7 @@ struct HotkeyRow: View {
             captureCoordinator.stop()
             if isRecording {
                 isRecording = false
-                onRecordingChanged(false)
+                onRecordingChanged(captureCoordinator.id, false)
             }
         }
     }
@@ -393,7 +439,7 @@ struct HotkeyRow: View {
         guard !isRecording else { return }
         isRecording = true
         message = nil
-        onRecordingChanged(true)
+        onRecordingChanged(captureCoordinator.id, true)
         captureCoordinator.start(window: NSApp.keyWindow, onCapture: { captured in
             settings = captured
             draft = captured.symbol
@@ -412,7 +458,7 @@ struct HotkeyRow: View {
         guard isRecording else { return }
         captureCoordinator.stop()
         isRecording = false
-        onRecordingChanged(false)
+        onRecordingChanged(captureCoordinator.id, false)
     }
 }
 

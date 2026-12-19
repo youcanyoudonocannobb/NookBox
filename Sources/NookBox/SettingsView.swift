@@ -160,6 +160,10 @@ struct SettingsView: View {
         }
         .onChange(of: selectedTab) { _, tab in
             storedPageRaw = tab.rawValue
+            NotificationCenter.default.post(name: .nookboxCancelHotkeyRecording, object: nil)
+        }
+        .onChange(of: toolsSubtab) { _, _ in
+            NotificationCenter.default.post(name: .nookboxCancelHotkeyRecording, object: nil)
         }
         .onChange(of: storedPageRaw) { _, raw in
             let resolved = NookBoxSettingsTab.resolve(storedPage: raw)
@@ -331,8 +335,6 @@ private struct SettingsDetailView: View {
     @StoredState private var configurationImportError: String?
     @StoredState private var configurationImportNotes: [String]?
     @StoredState private var accessibilityTrusted = SelectedTextReader.isTrusted
-    @StoredState private var promptedScreenPermission = false
-    @StoredState private var promptedAccessibilityPermission = false
     @StoredState private var isOpenWithAppsExpanded = false
     @StoredState private var isFavoritesExpanded = false
 
@@ -390,51 +392,33 @@ private struct SettingsDetailView: View {
             SettingsSection("系统权限") {
                 permissionStatusRow(
                     title: "屏幕录制",
-                    granted: model.screenPermission.isGranted,
-                    onRequest: {
-                        PermissionDragCompanionController.shared.arm(for: .screenCapture, onGranted: {
-                            model.checkPermission()
-                        })
-                        if promptedScreenPermission && !model.screenPermission.isGranted {
-                            model.openPermissionSettings()
-                        } else {
-                            promptedScreenPermission = true
-                            model.requestPermission()
-                        }
-                    },
-                    onOpenSettings: {
-                        PermissionDragCompanionController.shared.arm(for: .screenCapture, onGranted: {
-                            model.checkPermission()
-                        })
+                    granted: model.screenPermission.isGranted
+                ) {
+                    PermissionDragCompanionController.shared.arm(for: .screenCapture, onGranted: {
+                        model.checkPermission()
+                    })
+                    if model.hasPromptedScreenPermission && !model.screenPermission.isGranted {
                         model.openPermissionSettings()
+                    } else {
+                        model.hasPromptedScreenPermission = true
+                        model.requestPermission()
                     }
-                )
+                }
                 SettingsSeparator()
                 permissionStatusRow(
                     title: "辅助功能",
-                    granted: accessibilityTrusted,
-                    onRequest: {
-                        PermissionDragCompanionController.shared.arm(for: .accessibility, onGranted: {
-                            accessibilityTrusted = SelectedTextReader.isTrusted
-                        })
-                        if promptedAccessibilityPermission && !accessibilityTrusted {
-                            _ = SelectedTextReader.requestAccess()
-                            openAccessibilitySettings()
-                        } else {
-                            promptedAccessibilityPermission = true
-                            _ = SelectedTextReader.requestAccess()
-                        }
-                    },
-                    onOpenSettings: {
-                        PermissionDragCompanionController.shared.arm(for: .accessibility, onGranted: {
-                            accessibilityTrusted = SelectedTextReader.isTrusted
-                        })
+                    granted: accessibilityTrusted
+                ) {
+                    PermissionDragCompanionController.shared.arm(for: .accessibility, onGranted: {
+                        accessibilityTrusted = SelectedTextReader.isTrusted
+                    })
+                    if model.hasPromptedAccessibilityPermission && !accessibilityTrusted {
+                        _ = SelectedTextReader.requestAccess()
                         openAccessibilitySettings()
+                    } else {
+                        model.hasPromptedAccessibilityPermission = true
+                        _ = SelectedTextReader.requestAccess()
                     }
-                )
-                if !model.screenPermission.isGranted || !accessibilityTrusted {
-                    SettingsSeparator()
-                    DraggableAppBundleBar()
                 }
             }
 
@@ -689,9 +673,7 @@ private struct SettingsDetailView: View {
         }
     }
 
-    private func permissionStatusRow(title: String, granted: Bool,
-                                     onRequest: @escaping () -> Void,
-                                     onOpenSettings: @escaping () -> Void) -> some View {
+    private func permissionStatusRow(title: String, granted: Bool, action: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Circle()
                 .fill(granted ? Palette.success : Palette.inactiveDot)
@@ -705,12 +687,8 @@ private struct SettingsDetailView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Palette.success)
             } else {
-                HStack(spacing: 8) {
-                    Button("打开设置", action: onOpenSettings)
-                        .buttonStyle(QuietButton())
-                    Button("前往开启", action: onRequest)
-                        .buttonStyle(AccentButton())
-                }
+                Button("去授权", action: action)
+                    .buttonStyle(AccentButton())
             }
         }
         .padding(.horizontal, 16)
@@ -1754,10 +1732,6 @@ private struct SettingsDetailView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .frame(minHeight: 48)
-                    if !finderActions.fullDiskAccessGranted {
-                        SettingsSeparator()
-                        DraggableAppBundleBar()
-                    }
                 } else {
                     SettingsRow("操作文件夹", detail: finderActions.selectedFolder?.path ?? "尚未选择文件夹") {
                         HStack(spacing: 8) {

@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Carbon
 import Darwin
+import OSLog
 import Security
 import SwiftUI
 import UniformTypeIdentifiers
@@ -55,8 +56,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var overlayWindow: NSWindow?
     private var screenRegionEditor: ScreenRegionEditorController?
     private var preparedCapture: (snapshot: NSImage, screen: NSScreen)?
-    private var hotkeys: [EventHotKeyRef] = []
-    private var hotkeyCaptureActive = false
+    private static let hotkeyLogger = Logger(subsystem: "dev.nookbox.screenshot", category: "hotkeys")
+    nonisolated private static let hotkeySignature = OSType(0x53484747)
+    private var registeredHotkeys: [UInt32: EventHotKeyRef] = [:]
+    private var failedHotkeyIDs: Set<UInt32> = []
+    private var hotkeyCaptureState = HotkeyCaptureState()
+    private var hotkeyObservers: [NSObjectProtocol] = []
+    private var distributedHotkeyObservers: [NSObjectProtocol] = []
+    private var hotkeyRecoveryTask: Task<Void, Never>?
+    private var lastKeyboardLayoutID: String?
     private var lastHotkeyDispatch: (id: UInt32, at: ContinuousClock.Instant)?
     private var eventHandler: EventHandlerRef?
     private var isRestarting = false
@@ -285,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.refreshLaunchAtLoginState()
         setupHotkeys()
         model.hotkeysChanged = { [weak self] in self?.rebindHotkeys() }
-        model.hotkeyCaptureChanged = { [weak self] active in self?.setHotkeyCaptureActive(active) }
+        model.hotkeyCaptureChanged = { [weak self] token, active in self?.setHotkeyCaptureActive(token: token, active: active) }
         clipboard.start()
         finderActions.publishSettings()
         updater.onBeforeRelaunchForUpdate = { [weak self] in
@@ -399,12 +407,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         scrollCapture?.onCancel = nil
         scrollCapture?.cancel()
         if let scrollEscapeHotkey { UnregisterEventHotKey(scrollEscapeHotkey) }
+        if let recordingEscapeHotkey { UnregisterEventHotKey(recordingEscapeHotkey) }
         model.persistCurrent()
-        for key in hotkeys { UnregisterEventHotKey(key) }
+        hotkeyRecoveryTask?.cancel()
+        hotkeyRecoveryTask = nil
+        unregisterAllHotkeys()
         if let eventHandler { RemoveEventHandler(eventHandler) }
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         removeSelectionTranslationClickMonitors()
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        if let wakeUpdateObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeUpdateObserver) }
+        for observer in hotkeyObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        hotkeyObservers.removeAll()
+        for observer in distributedHotkeyObservers { DistributedNotificationCenter.default().removeObserver(observer) }
+        distributedHotkeyObservers.removeAll()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -433,6 +449,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.refreshLaunchAtLoginState()
         finderActions.refreshExtensionStatus()
         pruneExpiredCachesIfNeeded()
+        if !hotkeyCaptureState.isCapturing && !failedHotkeyIDs.isEmpty {
+            retryFailedHotkeys()
+        }
     }
 
     /// Periodically cleans expired screenshot, recording draft, and temp update
@@ -457,6 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillResignActive(_ notification: Notification) {
+        forceEndHotkeyCapture()
         quickToolWindow?.orderOut(nil)
         if selectionTranslationPanel?.isVisible == true,
            CaptureSelectionGeometry.shouldDismissSelectionTranslation(
@@ -477,6 +497,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        if let settingsWindow = window,
+           notification.object as? NSWindow === settingsWindow {
+            forceEndHotkeyCapture()
+            return
+        }
         if let translationPanel = selectionTranslationPanel,
            notification.object as? NSWindow === translationPanel {
             guard CaptureSelectionGeometry.shouldDismissSelectionTranslation(
@@ -1217,7 +1242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = "\(feature)需要辅助功能权限"
         alert.informativeText = "NookBox 只读取当前应用中被选中的文字，不记录其他输入内容。请在随后的系统提示中点击「打开系统设置」并允许 NookBox。"
-        alert.addButton(withTitle: "前往开启")
+        alert.addButton(withTitle: "去授权")
         alert.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -1778,6 +1803,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let result = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                                            nil, MemoryLayout<EventHotKeyID>.size, nil, &identifier)
             guard result == noErr else { return result }
+            guard identifier.signature == AppDelegate.hotkeySignature else {
+                return OSStatus(eventNotHandledErr)
+            }
             let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
             let id = identifier.id
             Task { @MainActor in
@@ -1785,8 +1813,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return noErr
         }, 1, &eventType, pointer, &eventHandler)
-        guard status == noErr else { model.hotkeyAvailable = false; return }
+        guard status == noErr else {
+            Self.hotkeyLogger.error("InstallEventHandler failed with OSStatus \(status, privacy: .public)")
+            model.hotkeyAvailable = false
+            return
+        }
+        lastKeyboardLayoutID = Self.currentKeyboardLayoutID()
+        installHotkeyRecoveryObservers()
         registerHotkeys()
+        if !failedHotkeyIDs.isEmpty {
+            scheduleHotkeyRecovery(initialDelay: .milliseconds(1500), rebindAll: false)
+        }
+    }
+
+    private func installHotkeyRecoveryObservers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        hotkeyObservers.append(workspaceCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hotkeyRecoveryTask?.cancel()
+                self.hotkeyRecoveryTask = nil
+                self.unregisterAllHotkeys()
+            }
+        })
+        hotkeyObservers.append(workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleHotkeyRecovery(initialDelay: .milliseconds(500), rebindAll: true)
+            }
+        })
+        hotkeyObservers.append(workspaceCenter.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleHotkeyRecovery(initialDelay: .milliseconds(300), rebindAll: true)
+            }
+        })
+        distributedHotkeyObservers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                // Only re-register when the physical keyboard layout changes,
+                // so routine Chinese/English IME toggling does not churn hotkeys.
+                let layout = Self.currentKeyboardLayoutID()
+                guard layout != self.lastKeyboardLayoutID else { return }
+                self.lastKeyboardLayoutID = layout
+                self.scheduleHotkeyRecovery(initialDelay: .milliseconds(250), rebindAll: true)
+            }
+        })
+    }
+
+    private static func currentKeyboardLayoutID() -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else {
+            return nil
+        }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    private func scheduleHotkeyRecovery(initialDelay: Duration, rebindAll: Bool) {
+        hotkeyRecoveryTask?.cancel()
+        hotkeyRecoveryTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: initialDelay) } catch { return }
+            guard let self, !self.hotkeyCaptureState.isCapturing else { return }
+            if rebindAll || self.registeredHotkeys.isEmpty {
+                self.registerHotkeys()
+            } else {
+                self.retryFailedHotkeys()
+            }
+            if !self.failedHotkeyIDs.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+                guard !self.hotkeyCaptureState.isCapturing else { return }
+                self.retryFailedHotkeys()
+            }
+            self.hotkeyRecoveryTask = nil
+        }
     }
 
     private func dispatchHotkey(id: UInt32) {
@@ -1842,7 +1955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// (e.g. while a floating panel text field is focused) so Option/Shift combos
     /// trigger their NookBox action instead of typing stray characters like "Í".
     private func matchingRegisteredHotkeyID(for event: NSEvent) -> UInt32? {
-        guard !hotkeyCaptureActive else { return nil }
+        guard !hotkeyCaptureState.isCapturing else { return nil }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard !flags.isEmpty else { return nil }
         let keyCode = UInt32(event.keyCode)
@@ -1903,20 +2016,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func registerHotkeys() {
-        model.hotkeyAvailable = true
-        for (id, settings) in registeredHotkeyEntries() {
-            guard settings.carbonModifiers != 0 else {
-                model.hotkeyAvailable = false
-                continue
-            }
-            var ref: EventHotKeyRef?
-            let keyID = EventHotKeyID(signature: OSType(0x53484747), id: id)
-            let result = RegisterEventHotKey(settings.keyCode, settings.carbonModifiers, keyID, GetApplicationEventTarget(), 0, &ref)
-            if result == noErr, let ref { hotkeys.append(ref) }
-            else { model.hotkeyAvailable = false }
+    private func unregisterAllHotkeys() {
+        for ref in registeredHotkeys.values {
+            UnregisterEventHotKey(ref)
         }
+        registeredHotkeys.removeAll()
+    }
+
+    private func registerHotkeys() {
+        unregisterAllHotkeys()
+        failedHotkeyIDs.removeAll()
+        for (id, settings) in registeredHotkeyEntries() {
+            registerSingleHotkey(id: id, settings: settings)
+        }
+        model.hotkeyAvailable = failedHotkeyIDs.isEmpty
         updateStatusMenuHotkeys()
+    }
+
+    private func retryFailedHotkeys() {
+        guard !failedHotkeyIDs.isEmpty else { return }
+        var recovered = false
+        let entries = registeredHotkeyEntries()
+        for (id, settings) in entries where failedHotkeyIDs.contains(id) && registeredHotkeys[id] == nil {
+            if registerSingleHotkey(id: id, settings: settings) {
+                recovered = true
+            }
+        }
+        model.hotkeyAvailable = failedHotkeyIDs.isEmpty
+        if recovered { updateStatusMenuHotkeys() }
+    }
+
+    @discardableResult
+    private func registerSingleHotkey(id: UInt32, settings: HotkeySettings) -> Bool {
+        guard settings.carbonModifiers != 0 else {
+            failedHotkeyIDs.insert(id)
+            Self.hotkeyLogger.error("Hotkey \(id, privacy: .public) (\(settings.symbol, privacy: .public)) has no modifiers")
+            return false
+        }
+        var ref: EventHotKeyRef?
+        let keyID = EventHotKeyID(signature: Self.hotkeySignature, id: id)
+        let result = RegisterEventHotKey(settings.keyCode, settings.carbonModifiers, keyID, GetApplicationEventTarget(), 0, &ref)
+        if result == noErr, let ref {
+            registeredHotkeys[id] = ref
+            failedHotkeyIDs.remove(id)
+            return true
+        }
+        failedHotkeyIDs.insert(id)
+        Self.hotkeyLogger.error("RegisterEventHotKey failed for id=\(id, privacy: .public) \(settings.symbol, privacy: .public) status=\(result, privacy: .public)")
+        return false
     }
 
     private func updateStatusMenuHotkeys() {
@@ -1930,19 +2077,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func rebindHotkeys() {
-        for key in hotkeys { UnregisterEventHotKey(key) }
-        hotkeys.removeAll()
-        guard !hotkeyCaptureActive else { return }
+        guard !hotkeyCaptureState.isCapturing else {
+            unregisterAllHotkeys()
+            return
+        }
         registerHotkeys()
     }
 
-    private func setHotkeyCaptureActive(_ active: Bool) {
-        guard hotkeyCaptureActive != active else { return }
-        hotkeyCaptureActive = active
-        for key in hotkeys { UnregisterEventHotKey(key) }
-        hotkeys.removeAll()
-        guard !active else { return }
-        registerHotkeys()
+    private func setHotkeyCaptureActive(token: UUID, active: Bool) {
+        if active {
+            if hotkeyCaptureState.begin(token) {
+                hotkeyRecoveryTask?.cancel()
+                hotkeyRecoveryTask = nil
+                unregisterAllHotkeys()
+            }
+        } else {
+            if hotkeyCaptureState.end(token) {
+                registerHotkeys()
+            }
+        }
+    }
+
+    private func forceEndHotkeyCapture() {
+        let wasCapturing = hotkeyCaptureState.resetAll()
+        if wasCapturing {
+            NotificationCenter.default.post(name: .nookboxCancelHotkeyRecording, object: nil)
+            registerHotkeys()
+        } else if registeredHotkeys.isEmpty && eventHandler != nil {
+            registerHotkeys()
+        }
     }
 
     private func showEditorWindowInternal() {
@@ -2838,8 +3001,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.setFrame(frame, display: true)
     }
 
+    func windowDidMiniaturize(_ notification: Notification) {
+        if let settingsWindow = window, notification.object as? NSWindow === settingsWindow {
+            forceEndHotkeyCapture()
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow else { return }
+        if closed === window { forceEndHotkeyCapture() }
         pinnedWindows.removeAll { $0 === closed }
         if closed === editorWindow { model.closeEditor() }
         if closed === clipboardWindow {

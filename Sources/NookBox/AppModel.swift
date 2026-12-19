@@ -367,6 +367,8 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var hotkeyAvailable = true
+    var hasPromptedScreenPermission = false
+    var hasPromptedAccessibilityPermission = false
     var showWindow: (() -> Void)?
     var showWorkspace: (() -> Void)?
     var showEditor: (() -> Void)?
@@ -381,7 +383,7 @@ final class AppModel: ObservableObject {
     /// global points so the pin can appear exactly where it was taken.
     var pinImage: ((NSImage, CGRect?) -> Void)?
     var hotkeysChanged: (() -> Void)?
-    var hotkeyCaptureChanged: ((Bool) -> Void)?
+    var hotkeyCaptureChanged: ((UUID, Bool) -> Void)?
     var languageChanged: (() -> Void)?
     var appearanceChanged: (() -> Void)?
     var panelPinChanged: (() -> Void)?
@@ -420,8 +422,8 @@ final class AppModel: ObservableObject {
         guard NSPasteboard.general.setString(text, forType: .string) else { throw LocalError.storage("无法写入系统剪贴板。") }
     }
 
-    func setHotkeyCaptureActive(_ active: Bool) {
-        hotkeyCaptureChanged?(active)
+    func setHotkeyCaptureActive(_ token: UUID, active: Bool) {
+        hotkeyCaptureChanged?(token, active)
     }
 
     var hasDuplicateHotkeys: Bool {
