@@ -46,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var editorWindow: NSWindow!
     private var statusItem: NSStatusItem!
     private var statusUpdateBadge: StatusUpdateBadgeView?
+    private var statusUpdateBadgeCenterX: NSLayoutConstraint?
+    private var collapseUnreadBadge: StatusUpdateBadgeView?
+    private let menuBarCollapse = MenuBarCollapseController()
+    private var menuBarCollapseMenuItem: NSMenuItem?
     private var updateRecheckTimer: Timer?
     private var wakeUpdateObserver: NSObjectProtocol?
     private var statusMenu: NSMenu?
@@ -190,6 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.openPreferences = { [weak self] in self?.preferences() }
         model.translateSelection = { [weak self] in self?.translateSelection() }
         model.statusItemPreferencesChanged = { [weak self] in self?.applyStatusItemPreferences() }
+        model.menuBarCollapsePreferencesChanged = { [weak self] in self?.applyMenuBarCollapsePreferences() }
+        model.cacheRetentionPreferencesChanged = { [weak self] in self?.pruneExpiredCachesIfNeeded(force: true) }
         model.languageChanged = { [weak self] in self?.refreshLocalization() }
         model.appearanceChanged = { [weak self] in self?.applyAppearance() }
         model.panelPinChanged = { [weak self] in self?.applyPanelPinStates() }
@@ -202,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let directory = model.store?.directory {
             let drafts = RecordingDraftStore(directory: directory.appendingPathComponent("PendingRecordings", isDirectory: true))
             if model.autoCleanHistory {
-                drafts.pruneExpired(olderThanDays: AppModel.cacheRetentionDays)
+                drafts.pruneExpired(olderThanDays: model.cacheRetentionDays)
             }
             recordingDraftStore = drafts
             pendingRecordings = drafts.loadAll()
@@ -403,6 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        menuBarCollapse.stop()
         clipboard.stop()
         pendingAutoPasteTask?.cancel()
         regionAction?.cancel()
@@ -461,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Periodically cleans expired screenshot, recording draft, and temp update
-    /// caches (45 days by default). Never deletes preferences or user config.
+    /// caches (3 days by default, customizable). Never deletes preferences or user config.
     private func pruneExpiredCachesIfNeeded(force: Bool = false) {
         let now = Date()
         if !force, let last = lastCachePruneAt, now.timeIntervalSince(last) < 6 * 3600 {
@@ -471,11 +478,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard model.autoCleanHistory else { return }
         model.pruneExpiredHistory(now: now)
         if let drafts = recordingDraftStore {
-            drafts.pruneExpired(olderThanDays: AppModel.cacheRetentionDays, now: now)
+            drafts.pruneExpired(olderThanDays: model.cacheRetentionDays, now: now)
             pendingRecordings = drafts.loadAll()
             model.recordingReady = !pendingRecordings.isEmpty
         }
-        let retentionDays = AppModel.cacheRetentionDays
+        let retentionDays = model.cacheRetentionDays
         Task.detached(priority: .utility) {
             AppUpdater.pruneExpiredTempCaches(olderThanDays: retentionDays, now: now)
         }
@@ -1598,12 +1605,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.autosaveName = "dev.nookbox.statusItem.main"
         statusMenu = makeStatusMenu()
         statusItem.menu = nil
         statusItem.button?.target = self
         statusItem.button?.action = #selector(toggleStatusMenu)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         applyStatusItemPreferences()
+        setupMenuBarCollapse()
+    }
+
+    private func setupMenuBarCollapse() {
+        menuBarCollapse.onCollapsedChanged = { [weak self] collapsed in
+            guard let self else { return }
+            if self.model.menuBarCollapseIsCollapsed != collapsed {
+                self.model.menuBarCollapseIsCollapsed = collapsed
+            }
+            self.applyStatusItemPreferences()
+            self.refreshMenuBarCollapseMenuItem()
+        }
+        menuBarCollapse.onArrangementChanged = { [weak self] arrangement in
+            self?.model.menuBarCollapseNeedsRearrangement = arrangement.needsGuidance
+        }
+        menuBarCollapse.onIssueChanged = { [weak self] issue in
+            guard let self else { return }
+            self.model.menuBarCollapseIssue = issue
+            self.model.menuBarCollapseNeedsRearrangement = issue.needsRearrangement
+        }
+        menuBarCollapse.onMainItemAppearanceChanged = { [weak self] in
+            guard let self else { return }
+            self.model.menuBarCollapseUsesInlineChevron = self.menuBarCollapse.usesInlineChevron
+            self.applyStatusItemPreferences()
+        }
+        menuBarCollapse.onUnreadChanged = { [weak self] _ in
+            self?.refreshStatusUpdateBadge()
+        }
+        menuBarCollapse.mainStatusItemProvider = { [weak self] in self?.statusItem }
+        menuBarCollapse.onToggleAutoCollapse = { [weak self] in
+            self?.model.menuBarAutoCollapse.toggle()
+        }
+        menuBarCollapse.onOpenSettings = { [weak self] in
+            UserDefaults.standard.set(NookBoxSettingsTab.general.rawValue, forKey: "settings.selectedPage")
+            self?.showWorkspace()
+        }
+        menuBarCollapse.setup(
+            initialState: MenuBarCollapseState(
+                isEnabled: model.menuBarCollapseEnabled,
+                isCollapsed: model.menuBarCollapseIsCollapsed,
+                autoCollapseEnabled: model.menuBarAutoCollapse,
+                autoCollapseSeconds: model.menuBarAutoCollapseSeconds
+            )
+        )
+        model.menuBarCollapseUsesInlineChevron = menuBarCollapse.usesInlineChevron
+        applyStatusItemPreferences()
+        refreshMenuBarCollapseMenuItem()
+    }
+
+    private func applyMenuBarCollapsePreferences() {
+        menuBarCollapse.updatePreferences(
+            enabled: model.menuBarCollapseEnabled,
+            autoCollapseEnabled: model.menuBarAutoCollapse,
+            autoCollapseSeconds: model.menuBarAutoCollapseSeconds
+        )
+        if statusItem != nil {
+            statusMenu = makeStatusMenu()
+        }
+        refreshMenuBarCollapseMenuItem()
+    }
+
+    private func refreshMenuBarCollapseMenuItem() {
+        guard let item = menuBarCollapseMenuItem else { return }
+        let collapsed = menuBarCollapse.state.isCollapsed
+        let titleKey = collapsed ? "展开菜单栏图标" : "收起菜单栏图标"
+        let symbol = collapsed ? "chevron.left" : "chevron.right"
+        item.title = L(titleKey)
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+
+    @objc private func toggleMenuBarCollapse() {
+        menuBarCollapse.toggle()
     }
 
     /// Shows a global hotkey as the item's native, right-aligned key
@@ -1681,6 +1761,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(submenuItem("效率工具", symbol: "square.grid.2x2", items: toolItems))
 
         menu.addItem(.separator())
+        if model.menuBarCollapseEnabled {
+            let collapsed = menuBarCollapse.state.isCollapsed
+            let collapseItem = menuItem(
+                collapsed ? "展开菜单栏图标" : "收起菜单栏图标",
+                action: #selector(toggleMenuBarCollapse),
+                symbol: collapsed ? "chevron.left" : "chevron.right"
+            )
+            menuBarCollapseMenuItem = collapseItem
+            menu.addItem(collapseItem)
+        } else {
+            menuBarCollapseMenuItem = nil
+        }
         menu.addItem(hotkeyMenuItem("偏好设置…", action: #selector(preferences), symbol: "gearshape",
                                     hotkey: model.customHotkeys[.preferences]))
         let updateItem = hotkeyMenuItem("检查更新…", action: #selector(checkForUpdates),
@@ -1739,29 +1831,126 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 badge.translatesAutoresizingMaskIntoConstraints = false
                 badge.layer?.zPosition = 10
                 button.addSubview(badge)
+                let centerX = badge.centerXAnchor.constraint(
+                    equalTo: button.centerXAnchor,
+                    constant: StatusUpdateBadgeView.offsetX
+                )
+                statusUpdateBadgeCenterX = centerX
                 NSLayoutConstraint.activate([
                     badge.widthAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
                     badge.heightAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
-                    badge.centerXAnchor.constraint(equalTo: button.centerXAnchor, constant: StatusUpdateBadgeView.offsetX),
+                    centerX,
                     badge.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: StatusUpdateBadgeView.offsetY)
                 ])
                 statusUpdateBadge = badge
             }
         }
+        let paired = menuBarCollapse.usesInlineChevron
+        let inlineShift: CGFloat = paired ? MenuBarCollapseState.mainBadgeShiftXWhenPaired : 0
+        statusUpdateBadgeCenterX?.constant = StatusUpdateBadgeView.offsetX + inlineShift
         statusUpdateBadge?.isHidden = release == nil
         statusUpdateBadge?.needsDisplay = true
+
+        let showUnreadBadge = paired
+            && menuBarCollapse.state.isCollapsed
+            && !menuBarCollapse.unreadItems.isEmpty
+        if showUnreadBadge {
+            button.wantsLayer = true
+            if collapseUnreadBadge == nil || collapseUnreadBadge?.superview !== button {
+                collapseUnreadBadge?.removeFromSuperview()
+                let dot = StatusUpdateBadgeView()
+                dot.translatesAutoresizingMaskIntoConstraints = false
+                dot.layer?.zPosition = 10
+                button.addSubview(dot)
+                NSLayoutConstraint.activate([
+                    dot.widthAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
+                    dot.heightAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
+                    dot.centerXAnchor.constraint(
+                        equalTo: button.centerXAnchor,
+                        constant: MenuBarCollapseState.arrowBadgeOffsetX
+                    ),
+                    dot.centerYAnchor.constraint(
+                        equalTo: button.centerYAnchor,
+                        constant: StatusUpdateBadgeView.offsetY
+                    )
+                ])
+                collapseUnreadBadge = dot
+            }
+        }
+        collapseUnreadBadge?.isHidden = !showUnreadBadge
+        collapseUnreadBadge?.needsDisplay = true
         button.needsDisplay = true
-        if let release {
+        if showUnreadBadge {
+            let summary = MenuBarCollapseState.unreadSummaryText(menuBarCollapse.unreadItems)
+            button.toolTip = "\(L("有新消息"))：\(summary) · \(L("点击左侧箭头展开"))"
+            button.setAccessibilityLabel("NookBox \(L("菜单")) · \(L("有新消息"))")
+        } else if let release {
             button.toolTip = "NookBox · \(L("发现新版本")) v\(release.version)"
             button.setAccessibilityLabel("NookBox \(L("菜单")) · \(L("发现新版本")) v\(release.version)")
+        } else if paired {
+            let toggleHint = menuBarCollapse.state.isCollapsed
+                ? L("点击左侧箭头展开已收起的图标")
+                : L("点击左侧箭头收起左侧图标")
+            button.toolTip = "NookBox · \(toggleHint)"
+            button.setAccessibilityLabel("NookBox \(L("菜单"))")
         } else {
             button.toolTip = "NookBox · \(L("菜单栏工具箱"))"
             button.setAccessibilityLabel("NookBox \(L("菜单"))")
         }
     }
 
+    private func clickHitsCollapseArrow(_ button: NSStatusBarButton, event: NSEvent?) -> Bool {
+        guard menuBarCollapse.usesInlineChevron,
+              let window = button.window,
+              let imageWidth = button.image?.size.width else {
+            return false
+        }
+        // On macOS 27, MenuBarAgent forwards status item clicks with
+        // `event.locationInWindow` pinned to the button center `(midX, midY)`
+        // even when `event.window === button.window`. Prefer the real screen
+        // cursor (`NSEvent.mouseLocation`) whenever it sits inside the item window.
+        let pointer = NSEvent.mouseLocation
+        let inWindow: NSPoint
+        if window.frame.insetBy(dx: -2, dy: -2).contains(pointer) {
+            inWindow = window.convertPoint(fromScreen: pointer)
+        } else if let event, event.window === window {
+            inWindow = event.locationInWindow
+        } else {
+            return false
+        }
+        let local = button.convert(inWindow, from: nil)
+        let threshold = button.bounds.midX - imageWidth / 2
+            + MenuBarCollapseState.arrowSlotWidth
+            + MenuBarCollapseState.slotDividerWidth / 2
+        return local.x < threshold
+    }
+
+    private func isContextMenuClick(_ event: NSEvent?) -> Bool {
+        if let event {
+            switch event.type {
+            case .rightMouseDown, .rightMouseUp:
+                return true
+            case .leftMouseDown, .leftMouseUp:
+                return event.modifierFlags.contains(.control)
+            default:
+                break
+            }
+        }
+        return NSEvent.pressedMouseButtons != 0 && NSEvent.modifierFlags.contains(.control)
+    }
+
     @objc private func toggleStatusMenu() {
         guard let menu = statusMenu, let button = statusItem.button else { return }
+        let event = NSApp.currentEvent
+        if menuBarCollapse.usesInlineChevron, clickHitsCollapseArrow(button, event: event) {
+            if isContextMenuClick(event) {
+                menuBarCollapse.showContextMenu(from: button)
+            } else {
+                menuBarCollapse.toggle()
+            }
+            return
+        }
+        refreshMenuBarCollapseMenuItem()
         if model.autoCheckForUpdates {
             updater.checkForUpdatesIfStale(maxAge: 15 * 60, silent: true)
         }
@@ -1774,10 +1963,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func applyStatusItemPreferences() {
         guard let statusItem else { return }
         statusItem.isVisible = model.showsMenuBarIcon
-        statusItem.button?.image = BrandArtwork.menuBarImage(
+        let baseImage = BrandArtwork.menuBarImage(
             tintHex: model.menuBarIconStyle.colorHex,
             customImageData: model.menuBarIconStyle == .custom ? model.customMenuBarIconData : nil
         )
+        if menuBarCollapse.usesInlineChevron {
+            statusItem.length = NSStatusItem.variableLength
+            statusItem.button?.image = MenuBarCollapseState.compositeStatusImage(
+                baseImage: baseImage,
+                isCollapsed: menuBarCollapse.state.isCollapsed
+            )
+        } else {
+            statusItem.length = NSStatusItem.squareLength
+            statusItem.button?.image = baseImage
+        }
         refreshStatusUpdateBadge()
     }
 
@@ -1788,6 +1987,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             statusMenu = makeStatusMenu()
             applyStatusItemPreferences()
         }
+        menuBarCollapse.refreshLocalization()
+        refreshMenuBarCollapseMenuItem()
         refreshUpdateMenuItems()
         window?.title = L("偏好设置")
         dismissManagedWindow(toolboxWindow)

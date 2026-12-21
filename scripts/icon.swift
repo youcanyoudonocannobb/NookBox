@@ -2,7 +2,14 @@ import AppKit
 import Foundation
 
 let directory = URL(fileURLWithPath: CommandLine.arguments[1])
-try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+let fileManager = FileManager.default
+// Clear any stale files (for example leftover icon_48x48.png from older builds)
+// so iconutil receives a strictly valid macOS .iconset directory.
+if fileManager.fileExists(atPath: directory.path) {
+    try fileManager.removeItem(at: directory)
+}
+try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+
 for points in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let size = points * scale
@@ -23,30 +30,19 @@ for points in [16, 32, 128, 256, 512] {
     }
 }
 
-// ICNS accepts PNG-backed chunks; avoid platform-specific iconutil dependencies.
-let entries = [
-    ("icp4", "icon_16x16.png"), ("icp5", "icon_32x32.png"),
-    ("icp6", "icon_32x32@2x.png"), ("ic07", "icon_128x128.png"),
-    ("ic08", "icon_256x256.png"), ("ic09", "icon_512x512.png"),
-    ("ic10", "icon_512x512@2x.png"), ("ic11", "icon_16x16@2x.png"),
-    ("ic12", "icon_32x32@2x.png"), ("ic13", "icon_128x128@2x.png"),
-    ("ic14", "icon_256x256@2x.png")
-]
-func header(_ type: String, length: Int) -> Data {
-    var data = Data(type.utf8)
-    var size = UInt32(length).bigEndian
-    withUnsafeBytes(of: &size) { data.append(contentsOf: $0) }
-    return data
-}
-var chunks = Data()
-for (type, file) in entries {
-    let png = try Data(contentsOf: directory.appendingPathComponent(file))
-    chunks.append(header(type, length: png.count + 8))
-    chunks.append(png)
-}
-var icon = header("icns", length: chunks.count + 8)
-icon.append(chunks)
 let destination = CommandLine.arguments.count > 2
     ? URL(fileURLWithPath: CommandLine.arguments[2])
     : directory.deletingPathExtension().appendingPathExtension("icns")
-try icon.write(to: destination)
+
+// Use Apple's iconutil so 16x16 / 32x32 slots are encoded as valid ARGB
+// (`ic04` / `ic05`) rather than PNG bytes stuffed into legacy `icp4` / `icp5`
+// chunks (which System Settings decodes as corrupted rainbow pixels).
+let process = Process()
+process.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+process.arguments = ["-c", "icns", directory.path, "-o", destination.path]
+try process.run()
+process.waitUntilExit()
+guard process.terminationStatus == 0 else {
+    fputs("iconutil failed with status \(process.terminationStatus)\n", stderr)
+    exit(process.terminationStatus)
+}

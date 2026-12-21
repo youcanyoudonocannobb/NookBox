@@ -174,6 +174,60 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { statusItemPreferencesChanged?() }
         }
     }
+    static let menuBarCollapseEnabledKey = "menuBarCollapse.enabled.v1"
+    static let menuBarAutoCollapseKey = "menuBarCollapse.autoCollapse.v1"
+    static let menuBarAutoCollapseSecondsKey = "menuBarCollapse.autoCollapseSeconds.v1"
+    static let menuBarCollapseIsCollapsedKey = "menuBarCollapse.isCollapsed.v1"
+    @Published var menuBarCollapseEnabled: Bool {
+        didSet {
+            preferences.set(menuBarCollapseEnabled, forKey: Self.menuBarCollapseEnabledKey)
+            if !menuBarCollapseEnabled {
+                menuBarCollapseIsCollapsed = false
+            }
+            if !isApplyingConfiguration { menuBarCollapsePreferencesChanged?() }
+        }
+    }
+    @Published var menuBarAutoCollapse: Bool {
+        didSet {
+            preferences.set(menuBarAutoCollapse, forKey: Self.menuBarAutoCollapseKey)
+            if !isApplyingConfiguration { menuBarCollapsePreferencesChanged?() }
+        }
+    }
+    @Published var menuBarAutoCollapseSeconds: Int {
+        didSet {
+            let clamped = MenuBarCollapseState.clampedAutoCollapseSeconds(menuBarAutoCollapseSeconds)
+            if menuBarAutoCollapseSeconds != clamped {
+                menuBarAutoCollapseSeconds = clamped
+                return
+            }
+            preferences.set(menuBarAutoCollapseSeconds, forKey: Self.menuBarAutoCollapseSecondsKey)
+            if !isApplyingConfiguration { menuBarCollapsePreferencesChanged?() }
+        }
+    }
+    @Published var menuBarCollapseIsCollapsed: Bool {
+        didSet {
+            preferences.set(menuBarCollapseIsCollapsed, forKey: Self.menuBarCollapseIsCollapsedKey)
+        }
+    }
+    /// Runtime-only: true when the divider and chevron are not adjacent to the
+    /// NookBox icon (macOS ≤ 26 separator engine).
+    @Published var menuBarCollapseNeedsRearrangement = false
+    /// Runtime-only: actionable blocker reported by either collapse engine.
+    @Published var menuBarCollapseIssue: MenuBarCollapseIssue = .none
+    /// Runtime-only: true when the macOS 27+ native allow-list engine renders
+    /// the collapse chevron inside NookBox's main status item.
+    @Published var menuBarCollapseUsesInlineChevron = false
+
+    func requestMenuBarCollapseAccessibility() {
+        _ = SelectedTextReader.requestAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openApplicationsFolderForMenuBarCollapse() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
+    }
     @Published var autoCheckForUpdates: Bool {
         didSet {
             preferences.set(autoCheckForUpdates, forKey: "updates.autoCheckOnLaunch.v1")
@@ -341,10 +395,30 @@ final class AppModel: ObservableObject {
     @Published var keepHistory: Bool {
         didSet { preferences.set(keepHistory, forKey: "keepHistory") }
     }
+    static let cacheRetentionDaysKey = "history.cacheRetentionDays.v1"
     @Published var autoCleanHistory: Bool {
         didSet {
             preferences.set(autoCleanHistory, forKey: "history.autoCleanHistory30Days.v1")
-            if autoCleanHistory { pruneExpiredHistory() }
+            if autoCleanHistory {
+                pruneExpiredHistory()
+                if !isApplyingConfiguration { cacheRetentionPreferencesChanged?() }
+            }
+        }
+    }
+    @Published var cacheRetentionDays: Int {
+        didSet {
+            let clamped = Self.clampedCacheRetentionDays(cacheRetentionDays)
+            if cacheRetentionDays != clamped {
+                cacheRetentionDays = clamped
+                return
+            }
+            preferences.set(cacheRetentionDays, forKey: Self.cacheRetentionDaysKey)
+            if autoCleanHistory {
+                pruneExpiredHistory()
+                if !isApplyingConfiguration && cacheRetentionDays != oldValue {
+                    cacheRetentionPreferencesChanged?()
+                }
+            }
         }
     }
     enum DefaultHotkeys {
@@ -428,6 +502,8 @@ final class AppModel: ObservableObject {
     var appearanceChanged: (() -> Void)?
     var panelPinChanged: (() -> Void)?
     var statusItemPreferencesChanged: (() -> Void)?
+    var menuBarCollapsePreferencesChanged: (() -> Void)?
+    var cacheRetentionPreferencesChanged: (() -> Void)?
     var autoCheckForUpdatesChanged: ((Bool) -> Void)?
     var restartApp: (() -> Void)?
     var beginRecording: ((RecordingFormat, CGRect?) -> Void)?
@@ -686,6 +762,15 @@ final class AppModel: ObservableObject {
         if let source = preferences.string(forKey: "translation.sourceLanguage"), !source.isEmpty { sourceLanguage = source }
         if let target = preferences.string(forKey: "translation.targetLanguage"), !target.isEmpty { targetLanguage = target }
         showsMenuBarIcon = preferences.object(forKey: "showsMenuBarIcon") as? Bool ?? true
+        menuBarCollapseEnabled = preferences.object(forKey: Self.menuBarCollapseEnabledKey) as? Bool ?? false
+        menuBarAutoCollapse = preferences.object(forKey: Self.menuBarAutoCollapseKey) as? Bool ?? false
+        menuBarAutoCollapseSeconds = MenuBarCollapseState.clampedAutoCollapseSeconds(
+            preferences.object(forKey: Self.menuBarAutoCollapseSecondsKey) as? Int
+                ?? MenuBarCollapseState.defaultAutoCollapseSeconds
+        )
+        menuBarCollapseIsCollapsed = (preferences.object(forKey: Self.menuBarCollapseEnabledKey) as? Bool ?? false)
+            ? (preferences.object(forKey: Self.menuBarCollapseIsCollapsedKey) as? Bool ?? false)
+            : false
         autoCheckForUpdates = preferences.object(forKey: "updates.autoCheckOnLaunch.v1") as? Bool ?? true
         appLanguage = AppLanguage(
             rawValue: preferences.string(forKey: "appLanguage") ?? ""
@@ -707,6 +792,10 @@ final class AppModel: ObservableObject {
         autoTranslate = preferences.bool(forKey: "autoTranslate")
         keepHistory = preferences.object(forKey: "keepHistory") as? Bool ?? true
         autoCleanHistory = preferences.object(forKey: "history.autoCleanHistory30Days.v1") as? Bool ?? true
+        cacheRetentionDays = Self.clampedCacheRetentionDays(
+            preferences.object(forKey: Self.cacheRetentionDaysKey) as? Int
+                ?? Self.defaultCacheRetentionDays
+        )
         fillShapes = preferences.bool(forKey: "fillShapes")
         screenPermission = permission
         screenPermission.refresh()
@@ -2645,12 +2734,18 @@ final class AppModel: ObservableObject {
         } catch { errorMessage = "清理失败：\(error.localizedDescription)" }
     }
 
-    static let cacheRetentionDays = 3
+    static let defaultCacheRetentionDays = 3
+    static let cacheRetentionDayRange = 1...365
+    static let cacheRetentionOptions = [1, 3, 7, 15, 30, 45]
+
+    static func clampedCacheRetentionDays(_ days: Int) -> Int {
+        min(max(days, cacheRetentionDayRange.lowerBound), cacheRetentionDayRange.upperBound)
+    }
 
     private func screenshotRetentionCutoff(now: Date = Date()) -> Date {
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
-        return calendar.date(byAdding: .day, value: -(Self.cacheRetentionDays - 1), to: startOfToday) ?? startOfToday
+        return calendar.date(byAdding: .day, value: -(cacheRetentionDays - 1), to: startOfToday) ?? startOfToday
     }
 
     func pruneExpiredHistory(now: Date = Date()) {

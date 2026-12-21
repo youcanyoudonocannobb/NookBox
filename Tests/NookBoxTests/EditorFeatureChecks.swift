@@ -3848,8 +3848,235 @@ struct EditorFeatureChecks {
             "Translation providers must follow Google, Youdao, Baidu, Tencent, AI, Apple order"
         )
         try require(
-            AppModel.cacheRetentionDays == 3,
-            "Default cache auto-cleanup retention must be 3 days"
+            AppModel.defaultCacheRetentionDays == 3 &&
+            AppModel.clampedCacheRetentionDays(0) == 1 &&
+            AppModel.clampedCacheRetentionDays(-5) == 1 &&
+            AppModel.clampedCacheRetentionDays(14) == 14 &&
+            AppModel.clampedCacheRetentionDays(999) == 365,
+            "Default cache auto-cleanup retention must be 3 days and clamp custom values to 1...365"
+        )
+        let retentionSuite = "dev.nookbox.test.retention.\(UUID().uuidString)"
+        if let suiteDefaults = UserDefaults(suiteName: retentionSuite) {
+            defer { suiteDefaults.removePersistentDomain(forName: retentionSuite) }
+            let tempHistory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nookbox-retention-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: tempHistory) }
+            let defaultModel = AppModel(historyDirectory: tempHistory, preferences: suiteDefaults)
+            try require(
+                defaultModel.cacheRetentionDays == 3 && !defaultModel.menuBarCollapseEnabled,
+                "Fresh model must default to 3-day cache retention and disabled menu bar collapse"
+            )
+            defaultModel.cacheRetentionDays = 14
+            defaultModel.menuBarCollapseEnabled = true
+            defaultModel.menuBarAutoCollapse = true
+            defaultModel.menuBarAutoCollapseSeconds = 20
+            defaultModel.menuBarCollapseIsCollapsed = true
+            let reloadedModel = AppModel(historyDirectory: tempHistory, preferences: suiteDefaults)
+            try require(
+                reloadedModel.cacheRetentionDays == 14 &&
+                reloadedModel.menuBarCollapseEnabled &&
+                reloadedModel.menuBarAutoCollapse &&
+                reloadedModel.menuBarAutoCollapseSeconds == 20 &&
+                reloadedModel.menuBarCollapseIsCollapsed,
+                "Custom cache retention and menu bar collapse settings must persist"
+            )
+            reloadedModel.cacheRetentionDays = 0
+            try require(
+                reloadedModel.cacheRetentionDays == 1,
+                "Cache retention setter must clamp values below 1"
+            )
+            reloadedModel.menuBarCollapseEnabled = false
+            try require(
+                !reloadedModel.menuBarCollapseIsCollapsed,
+                "Disabling menu bar collapse must reset collapsed state"
+            )
+        }
+        var collapseState = MenuBarCollapseState(
+            isEnabled: false,
+            isCollapsed: true,
+            autoCollapseEnabled: true,
+            autoCollapseSeconds: 1
+        )
+        try require(
+            !collapseState.isCollapsed &&
+            collapseState.autoCollapseSeconds == 3 &&
+            collapseState.separatorLength == MenuBarCollapseState.expandedSeparatorLength &&
+            !collapseState.shouldScheduleAutoCollapse,
+            "Disabled MenuBarCollapseState must stay expanded, clamp delay, and skip auto-collapse"
+        )
+        collapseState.setEnabled(true)
+        try require(
+            collapseState.shouldScheduleAutoCollapse &&
+            collapseState.toggleSymbolName == "chevron.right" &&
+            collapseState.toggleMenuTitleKey == "收起菜单栏图标",
+            "Enabled expanded MenuBarCollapseState must schedule auto-collapse and show collapse chevron"
+        )
+        collapseState.toggle()
+        try require(
+            collapseState.isCollapsed &&
+            collapseState.separatorLength == MenuBarCollapseState.collapsedSeparatorLength &&
+            collapseState.toggleSymbolName == "chevron.left" &&
+            collapseState.toggleMenuTitleKey == "展开菜单栏图标" &&
+            !collapseState.shouldScheduleAutoCollapse,
+            "Collapsed MenuBarCollapseState must expand separator, flip chevron, and stop auto-collapse"
+        )
+        collapseState.setEnabled(false)
+        try require(
+            !collapseState.isCollapsed &&
+            collapseState.separatorLength == MenuBarCollapseState.expandedSeparatorLength,
+            "Disabling MenuBarCollapseState must restore expanded separator length"
+        )
+        try require(
+            MenuBarCollapseState.fittedCollapsedSeparatorLength(
+                toggleMinX: 1040, screenMinX: 0
+            ) == 776 &&
+            MenuBarCollapseState.fittedCollapsedSeparatorLength(
+                toggleMinX: 1200, screenMinX: 0, rightAreaMinX: 820
+            ) == 356 &&
+            MenuBarCollapseState.fittedCollapsedSeparatorLength(
+                toggleMinX: 200, screenMinX: 0
+            ) == 120,
+            "Dynamic macOS 26+ separator length must respect screen edge, notch right area, and minimum width"
+        )
+        // Measured window frames from the layout that broke collapsing: the
+        // separator and toggle are adjacent to each other at the far left,
+        // while the NookBox icon sits ~185 pt to their right.
+        let interleaved = MenuBarCollapseState.arrangement(
+            separator: CGRect(x: 1044, y: 1020, width: 26, height: 30),
+            toggle: CGRect(x: 1070, y: 1020, width: 36, height: 30),
+            main: CGRect(x: 1291, y: 1020, width: 30, height: 30)
+        )
+        try require(
+            interleaved == .needsRearrangement && interleaved.needsGuidance,
+            "Interleaved icons between toggle and main icon must require rearrangement"
+        )
+        try require(
+            MenuBarCollapseState.arrangement(
+                separator: CGRect(x: 1225, y: 1020, width: 26, height: 30),
+                toggle: CGRect(x: 1251, y: 1020, width: 36, height: 30),
+                main: CGRect(x: 1287, y: 1020, width: 30, height: 30)
+            ) == .ready,
+            "Adjacent separator, toggle, and main icon must be ready"
+        )
+        try require(
+            MenuBarCollapseState.arrangement(
+                separator: CGRect(x: 1287, y: 1020, width: 26, height: 30),
+                toggle: CGRect(x: 1251, y: 1020, width: 36, height: 30),
+                main: CGRect(x: 1225, y: 1020, width: 30, height: 30)
+            ) == .needsRearrangement,
+            "Separator to the right of the main icon must require rearrangement"
+        )
+        try require(
+            MenuBarCollapseState.arrangement(separator: nil, toggle: nil, main: nil) == .unavailable &&
+            MenuBarCollapseState.arrangement(
+                separator: CGRect(x: 1225, y: 1020, width: 0, height: 30),
+                toggle: CGRect(x: 1251, y: 1020, width: 36, height: 30),
+                main: CGRect(x: 1287, y: 1020, width: 30, height: 30)
+            ) == .unavailable,
+            "Missing or not-yet-laid-out status items must report unavailable"
+        )
+        // While collapsed the wide separator is ignored, but an interleaved
+        // main icon must still be caught so guidance shows on launch-collapsed.
+        try require(
+            MenuBarCollapseState.arrangement(
+                separator: CGRect(x: 100, y: 1020, width: 900, height: 30),
+                toggle: CGRect(x: 1070, y: 1020, width: 36, height: 30),
+                main: CGRect(x: 1291, y: 1020, width: 30, height: 30),
+                ignoringSeparator: true
+            ) == .needsRearrangement &&
+            MenuBarCollapseState.arrangement(
+                separator: nil,
+                toggle: CGRect(x: 1251, y: 1020, width: 36, height: 30),
+                main: CGRect(x: 1287, y: 1020, width: 30, height: 30),
+                ignoringSeparator: true
+            ) == .ready,
+            "Collapsed layout must judge only the toggle to main icon gap"
+        )
+        // Dual-engine selection: macOS <= 26 always uses separator; macOS 27+ uses
+        // native allow-list only when MenuBarClientCore is available.
+        try require(
+            MenuBarCollapseState.engineKind(osMajorVersion: 15, nativeAllowListAvailable: true) == .separator &&
+            MenuBarCollapseState.engineKind(osMajorVersion: 26, nativeAllowListAvailable: true) == .separator &&
+            MenuBarCollapseState.engineKind(osMajorVersion: 27, nativeAllowListAvailable: true) == .nativeAllowList &&
+            MenuBarCollapseState.engineKind(osMajorVersion: 27, nativeAllowListAvailable: false) == .separator,
+            "Engine selection must keep separator engine on macOS <= 26 and use native allow-list on macOS 27+ when available"
+        )
+        try require(
+            MenuBarCollapseState.separatorCollapsedLength(screenWidths: [1440]) == 2880 &&
+            MenuBarCollapseState.separatorCollapsedLength(screenWidths: [1440, 2560]) == 5120 &&
+            MenuBarCollapseState.separatorCollapsedLength(screenWidths: [6000]) == 10_000 &&
+            MenuBarCollapseState.separatorCollapsedLength(screenWidths: [180]) == 500,
+            "Separator collapsed length must cover the widest display bounded to 500...10000"
+        )
+        try require(
+            MenuBarCollapseState.isInApplicationsFolder(URL(fileURLWithPath: "/Applications/NookBox.app")) &&
+            MenuBarCollapseState.isInApplicationsFolder(URL(fileURLWithPath: "/System/Applications/Test.app")) &&
+            !MenuBarCollapseState.isInApplicationsFolder(URL(fileURLWithPath: "/Users/test/dist/NookBox.app")),
+            "Applications folder check must accept /Applications and reject build directories"
+        )
+        let nestedRefusal = NSError(
+            domain: "WrapperDomain",
+            code: 99,
+            userInfo: [
+                NSUnderlyingErrorKey: NSError(
+                    domain: "MenuBarClientCore.VisibilityRestrictionError",
+                    code: 1
+                )
+            ]
+        )
+        try require(
+            MenuBarCollapseState.isPermanentNativeRefusal(domain: "MenuBarClientCore.VisibilityRestrictionError", code: 1) &&
+            MenuBarCollapseState.isPermanentNativeRefusal(domain: "MenuBarCore.VisibilityRestrictionXPCServerError", code: 2) &&
+            MenuBarCollapseState.isPermanentNativeRefusal(nestedRefusal) &&
+            !MenuBarCollapseState.isPermanentNativeRefusal(domain: "MenuBarClientCore.VisibilityRestrictionError", code: 99),
+            "Permanent refusal detection must match direct and nested macOS 27.4+ entitlement errors"
+        )
+        let iconEntries: [MenuBarIconEntry] = [
+            MenuBarIconEntry(bundleID: "com.left.app", frame: CGRect(x: 1100, y: 0, width: 24, height: 24)),
+            MenuBarIconEntry(bundleID: "com.right.app", frame: CGRect(x: 1320, y: 0, width: 24, height: 24)),
+            MenuBarIconEntry(bundleID: "com.straddle.app", frame: CGRect(x: 1150, y: 0, width: 24, height: 24)),
+            MenuBarIconEntry(bundleID: "com.straddle.app", frame: CGRect(x: 1360, y: 0, width: 24, height: 24)),
+            MenuBarIconEntry(bundleID: "com.otherdisplay.app", frame: CGRect(x: 2100, y: 0, width: 24, height: 24)),
+            MenuBarIconEntry(bundleID: "com.apple.controlcenter", frame: CGRect(x: 1050, y: 0, width: 24, height: 24)),
+            MenuBarIconEntry(bundleID: "dev.nookbox.screenshot", frame: CGRect(x: 1080, y: 0, width: 24, height: 24))
+        ]
+        let hiddenSet = MenuBarCollapseState.hiddenBundleIDs(
+            items: iconEntries,
+            boundaryMinX: 1290,
+            screenMinX: 0,
+            screenMaxX: 1680,
+            ownBundleID: "dev.nookbox.screenshot"
+        )
+        let allowedList = MenuBarCollapseState.allowedBundleIDs(
+            runningBundles: ["com.left.app", "com.right.app", "com.straddle.app", "com.noicon.app"],
+            hiddenBundles: hiddenSet,
+            ownBundleID: "dev.nookbox.screenshot"
+        )
+        try require(
+            hiddenSet == ["com.left.app"] &&
+            !allowedList.contains("com.left.app") &&
+            allowedList.contains("com.right.app") &&
+            allowedList.contains("com.straddle.app") &&
+            allowedList.contains("com.noicon.app") &&
+            allowedList.contains("dev.nookbox.screenshot") &&
+            allowedList.contains("com.apple.controlcenter"),
+            "Native allow-list filtering must hide only apps strictly left of NookBox on the same display"
+        )
+        let axRect = MenuBarCollapseState.cocoaRectToAXRect(
+            CGRect(x: 1200, y: 1050, width: 44, height: 24),
+            primaryScreenHeight: 1080
+        )
+        let unreadSummary = MenuBarCollapseState.unreadSummaryText([
+            MenuBarUnreadItem(bundleID: "com.electron.lark", appName: "飞书", badgeLabel: "3"),
+            MenuBarUnreadItem(bundleID: "com.tencent.xinWeChat", appName: "微信", badgeLabel: "•")
+        ])
+        try require(
+            axRect == CGRect(x: 1200, y: 6, width: 44, height: 24) &&
+            MenuBarCollapseState.isArrowSlotClick(localX: 8, buttonWidth: 52) &&
+            !MenuBarCollapseState.isArrowSlotClick(localX: 34, buttonWidth: 52) &&
+            MenuBarCollapseState.normalizedAppPath(URL(fileURLWithPath: "/Applications/WeChat.app/")) == "/Applications/WeChat.app" &&
+            unreadSummary == "飞书 (3)、微信",
+            "Coordinate conversion, paired arrow hit-testing, path normalization, and unread summary formatting must be exact"
         )
         try require(
             QuickLauncherTranslation.effectiveProvider(configured: .google, aiConfigured: false, aiHasCredentials: false) == .google &&
