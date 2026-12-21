@@ -2,6 +2,36 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.7] - 2026-12-21
+
+### 中文
+
+#### 更新项
+- 新增菜单栏图标收缩功能（双引擎适配 macOS ≤ 26 与 macOS 27+）：
+  - **macOS 27+**：采用原生白名单机制（`MenuBarClientCore`）并在 NookBox 图标紧左侧渲染配对的 `< | [N]` 收缩/展开箭头，彻底避免独立状态栏项被系统丢到最左侧或过宽分隔线被踢出菜单栏；单击 `<` / `>` 直接收起或展开左侧图标，右键弹出收缩菜单（展开/收起、自动重新收起、偏好设置），单击 `[N]` 照常打开主菜单。
+  - **macOS ≤ 26**：使用公开的 `NSStatusItem` 分隔线方案（`max(500, min(最宽屏宽 × 2, 10_000))`），macOS 26 自动按屏幕边缘/刘海安全区动态计算宽度，并保留图标错位检测与 `⌘` 拖动引导。
+- 新增被收起应用未读消息红点提醒：收起期间后台通过已有辅助功能权限读取被隐藏应用的 Dock 角标（支持飞书、微信、QQ、钉钉、Slack、Telegram、邮件、信息等），箭头右上角显示独立小红点，悬停提示与右键菜单显示具体应用和未读数量，展开后自动清除。
+- 菜单栏收缩稳定与权限兜底：支持无闪烁白名单切换、`MenuBarAgent` 重启自动恢复、无隐藏项时自动释放、macOS 27.4+ 拒绝错误码识别、`/Applications` 路径检查及设置页分类引导（4 种语言）。
+
+#### 修复的 Bug
+- 修复 macOS 27.2+ 点击 `< | [N]` 左侧箭头仍弹出下拉菜单的问题：`MenuBarAgent` 转发的 `event.locationInWindow` 会被固定在按钮中心，现优先使用真实屏幕鼠标坐标 `NSEvent.mouseLocation` 换算点击区域。
+- 修复应用图标生成问题：改用系统 `iconutil` 生成标准 `.icns` 并先清理过期 iconset 文件，避免系统设置里 16×16 / 32×32 小图标花屏。
+
+---
+
+### English
+
+#### What's New
+- **Added dual-engine menu bar icon collapsing (macOS ≤ 26 & macOS 27+)**:
+  - **macOS 27+**: Uses a native `MenuBarClientCore` allow-list assertion paired with an adjacent `< | [N]` arrow control next to the NookBox icon so the toggle never drifts to the far left and oversized separators are never evicted. Left-clicking `<` / `>` collapses or expands icons to the left; right-clicking opens collapse options; clicking `[N]` opens the main NookBox menu as usual.
+  - **macOS ≤ 26**: Uses the public `NSStatusItem` separator engine (`max(500, min(widestScreen × 2, 10_000))`) with dynamic notch/edge fitting on macOS 26 and `⌘`-drag arrangement guidance.
+- **Added unread message badge indicators for collapsed apps**: While collapsed, NookBox checks Dock badges (`AXStatusLabel`) using the existing Accessibility permission for hidden apps (Feishu/Lark, WeChat, QQ, DingTalk, Slack, Telegram, Mail, Messages, etc.). A dedicated red dot appears on the collapse arrow with app names and counts in the tooltip and right-click menu, clearing automatically when expanded.
+- **Reliability and localized guidance**: Flicker-free assertion swaps, `MenuBarAgent` restart recovery, automatic release when nothing is hidden, macOS 27.4+ refusal detection, `/Applications` install check, and categorized Settings guidance across 4 languages.
+
+#### Bug Fixes
+- **Fixed arrow clicks opening the dropdown menu on macOS 27.2+**: `MenuBarAgent` pins forwarded `event.locationInWindow` values to the button center, so hit-testing now prefers the real screen cursor via `NSEvent.mouseLocation`.
+- **Fixed app icon encoding**: Switched `scripts/icon.swift` to clean stale iconset files and encode `.icns` via `iconutil` so 16×16 / 32×32 icons render cleanly in System Settings.
+
 ## [v0.2.6] - 2026-12-19
 
 ### 中文

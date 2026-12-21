@@ -340,6 +340,8 @@ private struct SettingsDetailView: View {
     @StoredState private var accessibilityTrusted = SelectedTextReader.isTrusted
     @StoredState private var isOpenWithAppsExpanded = false
     @StoredState private var isFavoritesExpanded = false
+    @StoredState private var cacheRetentionText = ""
+    @FocusState private var cacheRetentionFocused: Bool
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -356,6 +358,18 @@ private struct SettingsDetailView: View {
         .onAppear {
             model.checkPermission()
             accessibilityTrusted = SelectedTextReader.isTrusted
+            cacheRetentionText = String(model.cacheRetentionDays)
+        }
+        .onChange(of: model.cacheRetentionDays) { _, days in
+            let text = String(days)
+            if cacheRetentionText != text {
+                cacheRetentionText = text
+            }
+        }
+        .onChange(of: cacheRetentionFocused) { wasFocused, isFocused in
+            if wasFocused && !isFocused {
+                commitCacheRetentionText()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.checkPermission()
@@ -472,6 +486,89 @@ private struct SettingsDetailView: View {
                     MenuBarIconPicker(selection: $model.menuBarIconStyle,
                                       customImageData: $model.customMenuBarIconData,
                                       language: model.appLanguage)
+                }
+                SettingsSeparator()
+                SettingsToggle(
+                    "启用菜单栏图标收缩",
+                    detail: "在 NookBox 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示",
+                    isOn: $model.menuBarCollapseEnabled
+                )
+                if model.menuBarCollapseEnabled {
+                    switch model.menuBarCollapseIssue {
+                    case .none:
+                        EmptyView()
+                    case .needsRearrangement:
+                        SettingsSeparator()
+                        SettingsRow(
+                            "需要先调整图标顺序",
+                            detail: "分隔线和箭头目前不在 NookBox 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧，再把想收起的图标拖到分隔线左侧。"
+                        ) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Palette.warning)
+                                .accessibilityHidden(true)
+                        }
+                    case .needsAccessibility:
+                        SettingsSeparator()
+                        SettingsRow(
+                            "需要辅助功能权限",
+                            detail: "macOS 27 起需要辅助功能权限来识别 NookBox 左侧的菜单栏图标（无需屏幕录制权限）。"
+                        ) {
+                            Button("授权辅助功能") {
+                                model.requestMenuBarCollapseAccessibility()
+                            }
+                            .buttonStyle(QuietButton())
+                        }
+                    case .outsideApplications:
+                        SettingsSeparator()
+                        SettingsRow(
+                            "需要放入应用程序文件夹",
+                            detail: "macOS 27 要求从 /Applications 运行 NookBox，否则系统会在收起时隐藏 NookBox 自己的图标。"
+                        ) {
+                            Button("打开应用程序") {
+                                model.openApplicationsFolderForMenuBarCollapse()
+                            }
+                            .buttonStyle(QuietButton())
+                        }
+                    case .unavailable:
+                        SettingsSeparator()
+                        SettingsRow(
+                            "当前系统暂不支持原生收起",
+                            detail: "未能启用 macOS 菜单栏原生收起接口，图标将保持展开状态。"
+                        ) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Palette.warning)
+                                .accessibilityHidden(true)
+                        }
+                    case .activationFailed:
+                        SettingsSeparator()
+                        SettingsRow(
+                            "收起暂时失败",
+                            detail: "系统菜单栏服务暂时未响应，稍后会自动重试。"
+                        ) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Palette.warning)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    SettingsSeparator()
+                    SettingsToggle(
+                        "自动重新收起",
+                        detail: "展开后等待指定秒数自动再次收起",
+                        isOn: $model.menuBarAutoCollapse
+                    )
+                    if model.menuBarAutoCollapse {
+                        SettingsSeparator()
+                        SettingsRow("自动收起延迟") {
+                            Picker("自动收起延迟", selection: $model.menuBarAutoCollapseSeconds) {
+                                ForEach(MenuBarCollapseState.autoCollapseOptions, id: \.self) { seconds in
+                                    Text(L("\(seconds) 秒")).tag(seconds)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(width: 96, alignment: .trailing)
+                        }
+                    }
                 }
             }
 
@@ -1660,7 +1757,29 @@ private struct SettingsDetailView: View {
                 SettingsSection("截图与存储") {
                     SettingsToggle("保留截图历史", detail: "本机保存截图、标注与译文", isOn: $model.keepHistory)
                     SettingsSeparator()
-                    SettingsToggle("3 天自动清理缓存", detail: "自动删除超过 3 天的截图、录屏草稿与临时缓存，不清理任何配置", isOn: $model.autoCleanHistory)
+                    SettingsToggle("自动清理缓存", detail: "自动删除超过所选天数的截图、录屏草稿与临时缓存，不清理任何配置", isOn: $model.autoCleanHistory)
+                    SettingsSeparator()
+                    SettingsRow("清理周期", detail: "支持自定义 1–365 天，默认 3 天") {
+                        HStack(spacing: 6) {
+                            TextField("天数", text: $cacheRetentionText)
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12).monospacedDigit())
+                                .multilineTextAlignment(.center)
+                                .frame(width: 56)
+                                .focused($cacheRetentionFocused)
+                                .onSubmit { commitCacheRetentionText() }
+                                .accessibilityLabel("清理周期")
+                            Stepper("", value: $model.cacheRetentionDays, in: AppModel.cacheRetentionDayRange)
+                                .labelsHidden()
+                                .accessibilityLabel("调整清理天数")
+                            Text("天")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Palette.secondaryInk)
+                        }
+                        .disabled(!model.autoCleanHistory)
+                        .opacity(model.autoCleanHistory ? 1 : 0.5)
+                    }
                     SettingsSeparator()
                     SettingsRow("本地存储") {
                         Button("在访达中打开") { openDataDirectory() }
@@ -2005,6 +2124,17 @@ private struct SettingsDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             finderActions.refreshExtensionStatus()
         }
+    }
+
+    private func commitCacheRetentionText() {
+        let trimmed = cacheRetentionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = Int(trimmed) else {
+            cacheRetentionText = String(model.cacheRetentionDays)
+            return
+        }
+        let clamped = AppModel.clampedCacheRetentionDays(parsed)
+        model.cacheRetentionDays = clamped
+        cacheRetentionText = String(clamped)
     }
 
     private func openDataDirectory() {

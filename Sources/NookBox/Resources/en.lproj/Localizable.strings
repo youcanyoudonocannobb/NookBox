@@ -1463,3 +1463,55 @@
 "已复制识别文字（%d 字）" = "Copied recognized text (%d chars)";
 "识别失败：" = "Recognition failed: ";
 "无法读取截图画面" = "Unable to read capture image";
+
+"启用菜单栏图标收缩" = "Collapse Menu Bar Icons";
+"按住 ⌘ 拖动其他菜单栏图标到分隔线左侧，点击箭头即可一键收起" = "Hold ⌘ and drag other menu bar icons left of the divider, then click the arrow to hide them.";
+"自动重新收起" = "Auto-collapse";
+"展开后等待指定秒数自动再次收起" = "Automatically hide icons again after the selected delay";
+"自动收起延迟" = "Auto-collapse delay";
+"5 秒" = "5 sec";
+"10 秒" = "10 sec";
+"20 秒" = "20 sec";
+"30 秒" = "30 sec";
+"60 秒" = "60 sec";
+"展开菜单栏图标" = "Expand Menu Bar Icons";
+"收起菜单栏图标" = "Collapse Menu Bar Icons";
+"点击展开已收起的图标（右键更多选项）" = "Click to expand hidden icons (right-click for options)";
+"点击收起左侧图标（右键更多选项）" = "Click to collapse icons on the left (right-click for options)";
+"按住 ⌘ 拖动此分隔线，左侧图标将被收起" = "Hold ⌘ to drag this divider; icons to its left will be collapsed";
+"菜单栏收缩分隔线" = "Menu bar collapse divider";
+"自动清理缓存" = "Auto-clean cache";
+"自动删除超过所选天数的截图、录屏草稿与临时缓存，不清理任何配置" = "Automatically delete screenshots, recording drafts, and temporary caches older than the selected days without removing settings";
+"清理周期" = "Retention period";
+"支持自定义 1–365 天，默认 3 天" = "Customizable from 1 to 365 days (default: 3 days)";
+"调整清理天数" = "Adjust retention days";
+"天" = "days";
+
+"分隔线左侧没有图标：请按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧" = "No icons left of the divider: hold ⌘ and drag the divider and arrow next to the NookBox icon";
+"需要先调整图标顺序" = "Rearrange icons first";
+"分隔线和箭头目前不在 NookBox 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧，再把想收起的图标拖到分隔线左侧。" = "The divider and arrow are not next to the NookBox icon, so nothing to their left can be collapsed. Hold ⌘ and drag the divider and arrow to the left of the NookBox icon, then drag the icons you want to hide to the left of the divider.";
+
+"点击左侧箭头展开已收起的图标" = "Click the left arrow to expand hidden icons";
+"点击左侧箭头收起左侧图标" = "Click the left arrow to hide icons to its left";
+"点击 NookBox 图标左侧箭头一键收起其左侧图标；按住 ⌘ 可拖动调整位置" = "Click the arrow left of the NookBox icon to hide icons to its left; hold ⌘ to drag and reorder";
+"需要辅助功能权限" = "Accessibility permission required";
+"macOS 27 起需要辅助功能权限来识别 NookBox 左侧的菜单栏图标（无需屏幕录制权限）。" = "On macOS 27 and later, Accessibility permission is required to detect menu bar icons left of NookBox (no Screen Recording needed).";
+"授权辅助功能" = "Grant Access";
+"需要放入应用程序文件夹" = "Move to Applications folder";
+"macOS 27 要求从 /Applications 运行 NookBox，否则系统会在收起时隐藏 NookBox 自己的图标。" = "macOS 27 requires running NookBox from /Applications; otherwise the system hides NookBox's own icon when collapsing.";
+"打开应用程序" = "Open Applications";
+"当前系统暂不支持原生收起" = "Native collapsing unavailable";
+"未能启用 macOS 菜单栏原生收起接口，图标将保持展开状态。" = "Could not enable macOS native menu bar collapsing; icons will remain expanded.";
+"收起暂时失败" = "Collapsing temporarily failed";
+"系统菜单栏服务暂时未响应，稍后会自动重试。" = "The system menu bar service did not respond; NookBox will retry automatically.";
+
+"开启后菜单栏新增一个收缩/展开箭头，单击即可收起或展开其左侧图标；按住 ⌘ 可拖动位置" = "Adds an arrow icon to the menu bar. Click it to collapse or expand icons to its left; hold ⌘ to drag and reposition";
+"点击收起左侧图标（右键更多选项；按住 ⌘ 可拖动位置）" = "Click to hide icons to the left (right-click for options; hold ⌘ to drag)";
+"需要辅助功能权限：请在偏好设置中授权" = "Accessibility permission required: grant access in Preferences";
+"需要放入应用程序文件夹才能收起图标" = "Move NookBox to /Applications to collapse icons";
+"收起暂时失败，稍后会自动重试" = "Collapsing failed temporarily; retrying shortly";
+
+"在 NookBox 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示" = "Adds a collapse/expand arrow right next to the NookBox icon. Click it to hide or show icons to its left; shows a red dot when a hidden app has new messages";
+"有新消息" = "New messages";
+"点击展开" = "Click to expand";
+"点击左侧箭头展开" = "Click the left arrow to expand";
