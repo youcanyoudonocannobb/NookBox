@@ -170,17 +170,21 @@ enum HotkeyCategory: String, CaseIterable {
     case capture
     case translation
     case tools
+    case system
 
     var title: String {
         switch self {
         case .capture: return "截图与录屏"
         case .translation: return "识别与翻译"
         case .tools: return "效率工具"
+        case .system: return "系统与桌面"
         }
     }
 }
 
 /// All additional app features that users can optionally bind to global shortcuts.
+/// Adding a new case here automatically makes it discoverable and searchable in
+/// Settings → Shortcuts → Add Shortcut.
 enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
     case scrollAutomatic
     case scrollManual
@@ -191,6 +195,16 @@ enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
     case textTranslation
     case quickActions
     case toolbox
+    case screenColorPicker
+    case pdfTools
+    case qrGenerator
+    case imageWatermark
+    case codeConverter
+    case toggleMenuBarCollapse
+    case toggleDockPreview
+    case toggleDesktopOrganizer
+    case organizeDesktopNow
+    case toggleDesktopIcons
     case preferences
     case checkForUpdates
 
@@ -209,6 +223,16 @@ enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
         case .toolbox: return 109
         case .preferences: return 110
         case .checkForUpdates: return 111
+        case .screenColorPicker: return 112
+        case .pdfTools: return 113
+        case .qrGenerator: return 114
+        case .imageWatermark: return 115
+        case .codeConverter: return 116
+        case .toggleMenuBarCollapse: return 117
+        case .toggleDockPreview: return 118
+        case .toggleDesktopOrganizer: return 119
+        case .organizeDesktopNow: return 120
+        case .toggleDesktopIcons: return 121
         }
     }
 
@@ -223,6 +247,16 @@ enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
         case .textTranslation: return "文字翻译"
         case .quickActions: return "快捷操作"
         case .toolbox: return "工具箱"
+        case .screenColorPicker: return "屏幕取色"
+        case .pdfTools: return "PDF 工具"
+        case .qrGenerator: return "二维码生成"
+        case .imageWatermark: return "图片水印"
+        case .codeConverter: return "代码语言转换"
+        case .toggleMenuBarCollapse: return "收起/展开菜单栏图标"
+        case .toggleDockPreview: return "开关程序坞窗口预览"
+        case .toggleDesktopOrganizer: return "显示/隐藏桌面整理"
+        case .organizeDesktopNow: return "一键整理桌面"
+        case .toggleDesktopIcons: return "显示/隐藏桌面图标"
         case .preferences: return "偏好设置"
         case .checkForUpdates: return "检查更新"
         }
@@ -239,6 +273,16 @@ enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
         case .textTranslation: return "text.bubble"
         case .quickActions: return "bolt"
         case .toolbox: return "wrench.and.screwdriver"
+        case .screenColorPicker: return "eyedropper"
+        case .pdfTools: return "doc.richtext"
+        case .qrGenerator: return "qrcode"
+        case .imageWatermark: return "drop.halffull"
+        case .codeConverter: return "chevron.left.forwardslash.chevron.right"
+        case .toggleMenuBarCollapse: return "menubar.arrow.up.rectangle"
+        case .toggleDockPreview: return "dock.rectangle"
+        case .toggleDesktopOrganizer: return "rectangle.grid.2x2"
+        case .organizeDesktopNow: return "sparkles"
+        case .toggleDesktopIcons: return "eye.slash"
         case .preferences: return "gearshape"
         case .checkForUpdates: return "arrow.triangle.2.circlepath"
         }
@@ -250,8 +294,10 @@ enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
             return .capture
         case .textTranslation:
             return .translation
-        case .quickActions, .toolbox, .preferences, .checkForUpdates:
+        case .quickActions, .toolbox, .screenColorPicker, .pdfTools, .qrGenerator, .imageWatermark, .codeConverter:
             return .tools
+        case .toggleMenuBarCollapse, .toggleDockPreview, .toggleDesktopOrganizer, .organizeDesktopNow, .toggleDesktopIcons, .preferences, .checkForUpdates:
+            return .system
         }
     }
 
@@ -266,8 +312,58 @@ enum CustomHotkeyAction: String, CaseIterable, Codable, Identifiable, Hashable {
         case .textTranslation: return "E"
         case .quickActions: return "K"
         case .toolbox: return "B"
+        case .screenColorPicker: return "C"
+        case .pdfTools: return "D"
+        case .qrGenerator: return "Q"
+        case .imageWatermark: return "W"
+        case .codeConverter: return "J"
+        case .toggleMenuBarCollapse: return "H"
+        case .toggleDockPreview: return "Y"
+        case .toggleDesktopOrganizer: return "F"
+        case .organizeDesktopNow: return "N"
+        case .toggleDesktopIcons: return "X"
         case .preferences: return ","
         case .checkForUpdates: return "U"
+        }
+    }
+
+    /// Extra search terms for Settings → Shortcuts → Add Shortcut.
+    var searchKeywords: [String] {
+        switch self {
+        case .scrollAutomatic: return ["长截图", "自动", "scroll", "stitch"]
+        case .scrollManual: return ["长截图", "手动", "scroll"]
+        case .recordVideo: return ["录屏", "录制", "mp4", "video", "record"]
+        case .recordGIF: return ["录屏", "动图", "gif", "record"]
+        case .importImage: return ["导入", "图片", "import", "image"]
+        case .pasteImage: return ["粘贴", "图片", "paste"]
+        case .textTranslation: return ["翻译", "文字", "translate"]
+        case .quickActions: return ["快捷", "模板", "action"]
+        case .toolbox: return ["工具", "json", "base64", "toolbox"]
+        case .screenColorPicker: return ["取色", "吸管", "颜色", "color", "picker", "hex"]
+        case .pdfTools: return ["pdf", "文档", "转换", "合并", "拆分"]
+        case .qrGenerator: return ["二维码", "qr", "qrcode"]
+        case .imageWatermark: return ["水印", "去水印", "加水印", "watermark"]
+        case .codeConverter: return ["代码", "转换", "ts", "js", "go", "python", "code"]
+        case .toggleMenuBarCollapse: return ["菜单栏", "收缩", "收起", "展开", "折叠", "menubar", "collapse", "ibar"]
+        case .toggleDockPreview: return ["程序坞", "dock", "预览", "缩略图", "idock", "preview"]
+        case .toggleDesktopOrganizer: return ["桌面", "整理", "分区", "deskx", "desktop", "organizer"]
+        case .organizeDesktopNow: return ["桌面", "一键", "归档", "整理", "organize", "archive"]
+        case .toggleDesktopIcons: return ["桌面", "图标", "隐藏", "显示", "desktop", "icons", "hide"]
+        case .preferences: return ["设置", "偏好", "preferences", "settings"]
+        case .checkForUpdates: return ["更新", "版本", "update"]
+        }
+    }
+
+    static func matching(_ rawQuery: String, in actions: [CustomHotkeyAction]) -> [CustomHotkeyAction] {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return actions }
+        return actions.filter { action in
+            action.title.lowercased().contains(query)
+                || L(action.title).lowercased().contains(query)
+                || action.rawValue.lowercased().contains(query)
+                || action.category.title.lowercased().contains(query)
+                || L(action.category.title).lowercased().contains(query)
+                || action.searchKeywords.contains(where: { $0.lowercased().contains(query) })
         }
     }
 }

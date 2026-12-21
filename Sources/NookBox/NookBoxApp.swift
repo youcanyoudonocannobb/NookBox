@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusUpdateBadgeCenterX: NSLayoutConstraint?
     private var collapseUnreadBadge: StatusUpdateBadgeView?
     private let menuBarCollapse = MenuBarCollapseController()
+    private let dockPreview = DockPreviewController()
+    private let desktopOrganizer = DesktopOrganizerController()
     private var menuBarCollapseMenuItem: NSMenuItem?
     private var updateRecheckTimer: Timer?
     private var wakeUpdateObserver: NSObjectProtocol?
@@ -195,6 +197,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.translateSelection = { [weak self] in self?.translateSelection() }
         model.statusItemPreferencesChanged = { [weak self] in self?.applyStatusItemPreferences() }
         model.menuBarCollapsePreferencesChanged = { [weak self] in self?.applyMenuBarCollapsePreferences() }
+        model.dockPreviewPreferencesChanged = { [weak self] in self?.applyDockPreviewPreferences() }
+        model.desktopOrganizerPreferencesChanged = { [weak self] in self?.applyDesktopOrganizerPreferences() }
+        model.toggleDesktopOrganizerBoard = { [weak self] in self?.desktopOrganizer.toggleBoard() }
+        model.organizeDesktopAction = { [weak self] in
+            guard let self else { return }
+            self.desktopOrganizer.organizeDesktopNow()
+            self.model.desktopOrganizerCanUndo = self.desktopOrganizer.canUndoLastOrganize
+        }
+        model.undoDesktopOrganizeAction = { [weak self] in
+            guard let self else { return }
+            self.desktopOrganizer.undoLastOrganize()
+            self.model.desktopOrganizerCanUndo = self.desktopOrganizer.canUndoLastOrganize
+        }
+        model.toggleDesktopIconsAction = { [weak self] in
+            guard let self else { return }
+            self.desktopOrganizer.toggleDesktopIconsVisibility()
+            self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
+        }
         model.cacheRetentionPreferencesChanged = { [weak self] in self?.pruneExpiredCachesIfNeeded(force: true) }
         model.languageChanged = { [weak self] in self?.refreshLocalization() }
         model.appearanceChanged = { [weak self] in self?.applyAppearance() }
@@ -410,6 +430,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ notification: Notification) {
         menuBarCollapse.stop()
+        dockPreview.stop()
+        desktopOrganizer.stop()
         clipboard.stop()
         pendingAutoPasteTask?.cancel()
         regionAction?.cancel()
@@ -1613,6 +1635,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         applyStatusItemPreferences()
         setupMenuBarCollapse()
+        setupDockPreview()
+        setupDesktopOrganizer()
+    }
+
+    private func setupDesktopOrganizer() {
+        desktopOrganizer.onDesktopIconsToggled = { [weak self] hidden in
+            self?.model.desktopIconsHidden = hidden
+        }
+        desktopOrganizer.setup(
+            initialState: DesktopOrganizerState(
+                isEnabled: model.desktopOrganizerEnabled,
+                showFloatingOrb: model.desktopOrganizerShowOrb,
+                orbOpacity: model.desktopOrganizerOrbOpacity
+            )
+        )
+        model.desktopOrganizerCanUndo = desktopOrganizer.canUndoLastOrganize
+        model.desktopIconsHidden = desktopOrganizer.areIconsHidden
+    }
+
+    private func applyDesktopOrganizerPreferences() {
+        desktopOrganizer.updatePreferences(
+            DesktopOrganizerState(
+                isEnabled: model.desktopOrganizerEnabled,
+                showFloatingOrb: model.desktopOrganizerShowOrb,
+                orbOpacity: model.desktopOrganizerOrbOpacity
+            )
+        )
+        model.desktopOrganizerCanUndo = desktopOrganizer.canUndoLastOrganize
+    }
+
+    private func setupDockPreview() {
+        dockPreview.setup(
+            initialState: DockPreviewState(
+                isEnabled: model.dockPreviewEnabled,
+                hoverDelay: model.dockPreviewHoverDelay,
+                thumbnailSize: model.dockPreviewThumbnailSize,
+                showMinimizedWindows: model.dockPreviewShowMinimized,
+                showWindowControls: model.dockPreviewShowControls
+            )
+        )
+    }
+
+    private func applyDockPreviewPreferences() {
+        dockPreview.updatePreferences(
+            DockPreviewState(
+                isEnabled: model.dockPreviewEnabled,
+                hoverDelay: model.dockPreviewHoverDelay,
+                thumbnailSize: model.dockPreviewThumbnailSize,
+                showMinimizedWindows: model.dockPreviewShowMinimized,
+                showWindowControls: model.dockPreviewShowControls
+            )
+        )
     }
 
     private func setupMenuBarCollapse() {
@@ -2206,6 +2280,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .textTranslation: newText()
         case .quickActions: showQuickActionsWindow()
         case .toolbox: showToolboxWindow()
+        case .screenColorPicker: model.pickScreenColor?()
+        case .pdfTools:
+            model.requestedToolboxTab = "pdf"
+            showToolboxWindow()
+        case .qrGenerator:
+            model.requestedToolboxTab = "qrcode"
+            showToolboxWindow()
+        case .imageWatermark:
+            model.requestedToolboxTab = "watermark"
+            showToolboxWindow()
+        case .codeConverter:
+            model.requestedToolboxTab = "codeConvert"
+            showToolboxWindow()
+        case .toggleMenuBarCollapse:
+            if model.menuBarCollapseEnabled {
+                menuBarCollapse.toggle()
+            } else {
+                model.menuBarCollapseEnabled = true
+            }
+        case .toggleDockPreview:
+            model.dockPreviewEnabled.toggle()
+        case .toggleDesktopOrganizer:
+            if !model.desktopOrganizerEnabled {
+                model.desktopOrganizerEnabled = true
+            }
+            desktopOrganizer.toggleBoard()
+        case .organizeDesktopNow:
+            desktopOrganizer.organizeDesktopNow()
+            model.desktopOrganizerCanUndo = desktopOrganizer.canUndoLastOrganize
+        case .toggleDesktopIcons:
+            desktopOrganizer.toggleDesktopIconsVisibility()
+            model.desktopIconsHidden = desktopOrganizer.areIconsHidden
         case .preferences: preferences()
         case .checkForUpdates: checkForUpdates()
         }

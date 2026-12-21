@@ -131,27 +131,12 @@ enum OCRTools {
     }
 
     static func blocks(in image: CGImage) async throws -> [OCRTextBlock] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.automaticallyDetectsLanguage = true
-        // Same languages as plain text recognition, so 原图翻译 also reads
-        // French, German and Spanish.
-        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES"]
-        return try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) {
-                let supported = try request.supportedRecognitionLanguages()
-                request.recognitionLanguages = request.recognitionLanguages.filter { supported.contains($0) }
-                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-                return (request.results ?? []).compactMap { observation -> OCRTextBlock? in
-                    guard let candidate = observation.topCandidates(1).first else { return nil }
-                    let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return nil }
-                    return OCRTextBlock(text: text, box: observation.boundingBox)
-                }
-            }.value
-        } onCancel: {
-            request.cancel()
+        let observations = try await OCRService.recognizeObservations(in: image)
+        return observations.compactMap { observation -> OCRTextBlock? in
+            guard let candidate = observation.topCandidates(1).first else { return nil }
+            let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return OCRTextBlock(text: text, box: observation.boundingBox)
         }
     }
 

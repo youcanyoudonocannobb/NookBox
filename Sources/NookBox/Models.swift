@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import CoreML
 import CoreText
 import Foundation
 import Vision
@@ -693,21 +694,147 @@ enum OCRService {
     }
 
     static func recognize(_ image: CGImage) async throws -> String {
+        let observations = try await recognizeObservations(in: image)
+        return observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+
+    /// Runs Vision text recognition with automatic recovery from transient
+    /// `TextRecognition.CRImageReaderError` / Neural Engine (`e5rt`) failures:
+    /// 1. Standard `.accurate` request on the original (or upscaled) image.
+    /// 2. Fresh `.accurate` request on a normalized 8-bit sRGB RGBA image forced to CPU.
+    /// 3. Fresh `.fast` request on the normalized image as a final fallback.
+    static func recognizeObservations(in image: CGImage) async throws -> [VNRecognizedTextObservation] {
+        guard image.width > 0, image.height > 0 else { return [] }
+        let languages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES"]
+        let primaryImage = prepareForRecognition(image, forceSRGB: false) ?? image
+
+        do {
+            return try await performRecognition(
+                on: primaryImage,
+                level: .accurate,
+                languages: languages,
+                autoDetect: true,
+                cpuOnly: false
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Retry with a fresh request, normalized 8-bit sRGB pixels, and CPU
+            // compute to bypass corrupted Neural Engine / e5rt execution streams.
+            let normalized = prepareForRecognition(image, forceSRGB: true) ?? primaryImage
+            do {
+                return try await performRecognition(
+                    on: normalized,
+                    level: .accurate,
+                    languages: languages,
+                    autoDetect: false,
+                    cpuOnly: true
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                do {
+                    return try await performRecognition(
+                        on: normalized,
+                        level: .fast,
+                        languages: ["zh-Hans", "zh-Hant", "en-US"],
+                        autoDetect: false,
+                        cpuOnly: true
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw friendlyOCRError(error)
+                }
+            }
+        }
+    }
+
+    private static func performRecognition(
+        on image: CGImage,
+        level: VNRequestTextRecognitionLevel,
+        languages: [String],
+        autoDetect: Bool,
+        cpuOnly: Bool
+    ) async throws -> [VNRecognizedTextObservation] {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.automaticallyDetectsLanguage = true
-        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES"]
+        request.recognitionLevel = level
+        request.usesLanguageCorrection = level == .accurate
+        request.automaticallyDetectsLanguage = autoDetect
+        if cpuOnly,
+           let cpuDevice = MLComputeDevice.allComputeDevices.first(where: {
+               if case .cpu = $0 { return true }
+               return false
+           }) {
+            request.setComputeDevice(cpuDevice, for: .main)
+        }
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
-                let supported = try request.supportedRecognitionLanguages()
-                request.recognitionLanguages = request.recognitionLanguages.filter { supported.contains($0) }
-                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-                return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                let supported = (try? request.supportedRecognitionLanguages()) ?? []
+                let filtered = languages.filter { supported.contains($0) }
+                if !filtered.isEmpty {
+                    request.recognitionLanguages = filtered
+                }
+                let handler = VNImageRequestHandler(cgImage: image, options: [:])
+                try handler.perform([request])
+                try Task.checkCancellation()
+                return request.results ?? []
             }.value
         } onCancel: {
             request.cancel()
         }
+    }
+
+    /// Normalizes tiny crops (upscaled to avoid Vision reader bounds errors) and
+    /// optionally converts exotic/HDR pixel formats into standard 8-bit sRGB RGBA.
+    static func prepareForRecognition(_ image: CGImage, forceSRGB: Bool) -> CGImage? {
+        let minDim: CGFloat = 48
+        let srcW = CGFloat(image.width)
+        let srcH = CGFloat(image.height)
+        let scale: CGFloat
+        if srcW < minDim || srcH < minDim {
+            scale = min(4.0, max(minDim / max(1, srcW), minDim / max(1, srcH)))
+        } else {
+            scale = 1.0
+        }
+        let needsResize = scale > 1.01
+        guard forceSRGB || needsResize else { return image }
+
+        let dstW = max(1, Int((srcW * scale).rounded(.up)))
+        let dstH = max(1, Int((srcH * scale).rounded(.up)))
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil,
+                width: dstW,
+                height: dstH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return image
+        }
+        context.interpolationQuality = .high
+        // Paint opaque white behind transparent crops so OCR contrast stays crisp.
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: dstW, height: dstH))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+        return context.makeImage() ?? image
+    }
+
+    static func friendlyOCRError(_ error: Error) -> NSError {
+        let nsError = error as NSError
+        let raw = "\(nsError.domain) \(nsError.localizedDescription)"
+        if raw.contains("CRImageReaderError") || raw.contains("e5rt") {
+            return NSError(
+                domain: "dev.nookbox.ocr",
+                code: -1,
+                userInfo: [
+                    NSLocalizedDescriptionKey: L("系统文字识别引擎暂时异常，请重试或重启 NookBox。")
+                ]
+            )
+        }
+        return nsError
     }
 }
 
