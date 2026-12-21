@@ -2,6 +2,36 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.10] - 2026-12-21
+
+### 中文
+
+#### 更新项
+- **新增程序坞窗口预览（参考 iDock）**：悬停底部 / 左侧 / 右侧或自动隐藏的 Dock 应用图标，实时展示窗口缩略图（基于 ScreenCaptureKit），支持单击切换或恢复最小化窗口、悬停卡片左上角关闭 / 最小化 / 全屏、顶部退出应用、悬停延迟与缩略图尺寸配置。
+- **新增桌面整理功能（参考 DeskX）**：无损按 8 类自动分组展示桌面文件（支持搜索、折叠、双击打开、访达定位、移到废纸篓）、支持映射任意外部文件夹工作区、可撤销一键归档、一键隐藏/显示系统桌面图标以及可调节透明度的右侧快捷悬浮球（支持原生流畅拖拽并记忆位置）。
+- **启动台新增快速访问网址**：直接输入网址、域名（如 `github.com`）或 `localhost:3000` 回车用默认浏览器打开，支持 `web` 标签模式与常用网址收藏管理（设置 → 效率工具 → 启动台 → 常用网址）。
+- **快捷键添加器升级为全功能自动检索**：新增「系统与桌面」分类及 10 项后续功能（屏幕取色、PDF 工具、二维码生成、图片水印、代码语言转换、收起/展开菜单栏图标、开关程序坞窗口预览、显示/隐藏桌面整理、一键整理桌面、显示/隐藏桌面图标），并将「添加快捷键」升级为带实时搜索的弹窗，自动覆盖所有功能。
+
+#### 修复的 Bug
+- 修复 Vision OCR `TextRecognition.CRImageReaderError` 报错：加入三级自动降级流水线（标准 `.accurate` + 小图放大 → 标准化 8-bit sRGB + CPU `.accurate` → `.fast`），并将底层异常转换为友好提示。
+- 修复程序坞预览浮窗在鼠标移开后不自动消失的问题（移除轮询重置倒计时与 SwiftUI `.onHover` 状态卡住，直接按实时光标位置与异步竞态守卫控制显隐）。
+- 修复桌面整理悬浮球与整理窗口无法拖动的问题，改用纯 AppKit 同步事件跟踪拖拽并持久化窗口与悬浮球位置。
+
+---
+
+### English
+
+#### What's New
+- **Added Dock Window Preview (iDock-inspired)**: Hover over Dock icons (bottom, left, right, or auto-hidden) for live Retina thumbnails via ScreenCaptureKit, with one-click window switching/restore, close/minimize/fullscreen controls, app quit button, hover delay, and thumbnail size settings.
+- **Added Desktop Organizer (DeskX-inspired)**: Non-destructive 8-category desktop board with filtering, collapsible groups, external mapped folder workspaces, reversible one-click archiving, desktop icon visibility toggle, and a draggable translucent floating orb with remembered positions.
+- **Added Quick URL access in Launcher**: Type any URL, domain (e.g. `github.com`), or `localhost:3000` to open directly in the default browser; adds `web` mode and persisted Quick URL bookmarks under Settings → Tools → Launcher.
+- **Upgraded Add Shortcut to a searchable all-feature picker**: Added the `System & Desktop` category and 10 shortcut actions (color picker, PDF tools, QR generator, watermark, code converter, menu bar collapse toggle, Dock preview toggle, desktop organizer toggle, organize desktop now, desktop icons toggle) inside a live-searchable popover generated dynamically from `CustomHotkeyAction.allCases`.
+
+#### Bug Fixes
+- **Fixed Vision OCR `TextRecognition.CRImageReaderError`**: Added a 3-stage fallback pipeline (standard `.accurate` with tiny-crop upscaling → normalized 8-bit sRGB + CPU `.accurate` → `.fast`) with friendly error messages.
+- **Fixed Dock preview staying visible after moving cursor away**: Eliminated timer-reset loop, stopped relying on sticky SwiftUI `.onHover`, and added live-cursor guards against async pop-up races.
+- **Fixed Desktop Organizer orb and board dragging**: Replaced SwiftUI drag overlays with pure AppKit synchronous event tracking and persisted board frame / orb position.
+
 ## [v0.2.9] - 2026-12-21
 
 ### 中文

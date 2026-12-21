@@ -325,6 +325,8 @@ private struct SettingsDetailView: View {
     let tab: NookBoxSettingsTab
     @Binding var captureSubtab: CaptureSubtab
     @Binding var toolsSubtab: ToolsSubtab
+    @StoredState private var showAddShortcutPopover = false
+    @StoredState private var shortcutSearchQuery = ""
     @StoredState private var revealsAIKey = false
     @StoredState private var revealsYoudaoSecret = false
     @StoredState private var revealsBaiduSecret = false
@@ -572,9 +574,140 @@ private struct SettingsDetailView: View {
                 }
             }
 
+            dockPreviewSection
+
+            desktopOrganizerSection
+
             softwareUpdateContent
 
             configurationExportContent
+        }
+    }
+
+    private var dockPreviewSection: some View {
+        SettingsSection("程序坞窗口预览") {
+            SettingsToggle(
+                "启用程序坞窗口预览",
+                detail: "悬停程序坞应用图标实时预览窗口缩略图，支持快速切换、关闭、最小化、全屏与退出",
+                isOn: $model.dockPreviewEnabled
+            )
+            if model.dockPreviewEnabled {
+                if !AXIsProcessTrusted() {
+                    SettingsSeparator()
+                    SettingsRow(
+                        "需要辅助功能权限",
+                        detail: "用于识别悬停的应用图标以及控制窗口关闭、最小化、全屏与切换。"
+                    ) {
+                        Button("授权辅助功能") {
+                            model.requestMenuBarCollapseAccessibility()
+                        }
+                        .buttonStyle(QuietButton())
+                    }
+                }
+                if !CGPreflightScreenCaptureAccess() {
+                    SettingsSeparator()
+                    SettingsRow(
+                        "需要屏幕录制权限",
+                        detail: "未授权时仍可预览标题与切换窗口，但不会显示实时窗口缩略图。"
+                    ) {
+                        Button("前往授权") {
+                            model.openScreenRecordingSettingsForDockPreview()
+                        }
+                        .buttonStyle(QuietButton())
+                    }
+                }
+                SettingsSeparator()
+                SettingsRow("悬停延迟") {
+                    Picker("悬停延迟", selection: $model.dockPreviewHoverDelay) {
+                        ForEach(DockPreviewState.hoverDelayOptions, id: \.self) { delay in
+                            Text(String(format: "%.2f %@", delay, L("秒"))).tag(delay)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 112, alignment: .trailing)
+                }
+                SettingsSeparator()
+                SettingsRow("缩略图尺寸") {
+                    Picker("缩略图尺寸", selection: $model.dockPreviewThumbnailSize) {
+                        ForEach(DockPreviewSize.allCases) { size in
+                            Text(L(size.titleKey)).tag(size)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 160, alignment: .trailing)
+                }
+                SettingsSeparator()
+                SettingsToggle(
+                    "显示最小化窗口",
+                    detail: "最小化的窗口会以应用图标卡片显示，点击可直接恢复",
+                    isOn: $model.dockPreviewShowMinimized
+                )
+                SettingsSeparator()
+                SettingsToggle(
+                    "显示窗口控制按钮",
+                    detail: "悬停缩略图时在左上角显示关闭、最小化与全屏按钮",
+                    isOn: $model.dockPreviewShowControls
+                )
+            }
+        }
+    }
+
+    private var desktopOrganizerSection: some View {
+        SettingsSection("桌面整理") {
+            SettingsToggle(
+                "启用桌面整理",
+                detail: "参考 DeskX：按分类查看桌面文件、映射常用文件夹、一键可撤销归档与隐藏桌面图标",
+                isOn: $model.desktopOrganizerEnabled
+            )
+            SettingsSeparator()
+            SettingsRow("整理面板", detail: "打开悬浮分区窗口查看桌面分类与映射文件夹") {
+                HStack(spacing: 8) {
+                    Button("打开面板") {
+                        model.toggleDesktopOrganizerBoard?()
+                    }
+                    .buttonStyle(QuietButton())
+                    Button("一键整理") {
+                        model.organizeDesktopAction?()
+                    }
+                    .buttonStyle(QuietButton())
+                    if model.desktopOrganizerCanUndo {
+                        Button("撤销") {
+                            model.undoDesktopOrganizeAction?()
+                        }
+                        .buttonStyle(QuietButton())
+                    }
+                }
+            }
+            SettingsSeparator()
+            SettingsRow("系统桌面图标", detail: "演示或录屏时可一键隐藏桌面上的所有图标") {
+                Button(model.desktopIconsHidden ? "显示桌面图标" : "隐藏桌面图标") {
+                    model.toggleDesktopIconsAction?()
+                }
+                .buttonStyle(QuietButton())
+            }
+            if model.desktopOrganizerEnabled {
+                SettingsSeparator()
+                SettingsToggle(
+                    "显示悬浮球",
+                    detail: "在屏幕右侧显示快捷悬浮球，单击即可呼出/收起桌面整理面板",
+                    isOn: $model.desktopOrganizerShowOrb
+                )
+                if model.desktopOrganizerShowOrb {
+                    SettingsSeparator()
+                    SettingsRow("悬浮球透明度") {
+                        HStack(spacing: 8) {
+                            Slider(value: $model.desktopOrganizerOrbOpacity, in: 0.35...1.0)
+                                .frame(width: 120)
+                            Text("\(Int((model.desktopOrganizerOrbOpacity * 100).rounded()))%")
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(Palette.secondaryInk)
+                                .frame(width: 38, alignment: .trailing)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1014,25 +1147,9 @@ private struct SettingsDetailView: View {
 
                 Spacer(minLength: 12)
 
-                Menu {
-                    if model.unboundCustomHotkeyActions.isEmpty {
-                        Text("全部功能已添加快捷键")
-                    } else {
-                        ForEach(HotkeyCategory.allCases, id: \.self) { category in
-                            let actions = model.unboundCustomHotkeyActions.filter { $0.category == category }
-                            if !actions.isEmpty {
-                                Section(LocalizedStringKey(category.title)) {
-                                    ForEach(actions) { action in
-                                        Button {
-                                            model.addCustomHotkey(for: action)
-                                        } label: {
-                                            Label(LocalizedStringKey(action.title), systemImage: action.symbol)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Button {
+                    shortcutSearchQuery = ""
+                    showAddShortcutPopover.toggle()
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "plus")
@@ -1045,10 +1162,11 @@ private struct SettingsDetailView: View {
                     .frame(height: 28)
                     .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .buttonStyle(.plain)
                 .disabled(model.unboundCustomHotkeyActions.isEmpty)
+                .popover(isPresented: $showAddShortcutPopover, arrowEdge: .bottom) {
+                    addShortcutPopoverContent
+                }
 
                 Button {
                     model.resetDefaultHotkeys()
@@ -1095,7 +1213,102 @@ private struct SettingsDetailView: View {
                           onRecordingChanged: model.setHotkeyCaptureActive)
                 customHotkeyRows(in: .tools)
             }
+
+            if !model.boundCustomHotkeyActions(in: .system).isEmpty {
+                SettingsSection("系统与桌面") {
+                    let items = model.boundCustomHotkeyActions(in: .system)
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, action in
+                        if index > 0 { SettingsSeparator() }
+                        HotkeyRow(
+                            title: action.title,
+                            symbol: action.symbol,
+                            settings: Binding(
+                                get: { model.customHotkeys[action] ?? model.suggestedHotkey(for: action) },
+                                set: { model.setCustomHotkey($0, for: action) }
+                            ),
+                            onRecordingChanged: model.setHotkeyCaptureActive,
+                            onRemove: { model.removeCustomHotkey(for: action) }
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    private var addShortcutPopoverContent: some View {
+        let filtered = CustomHotkeyAction.matching(shortcutSearchQuery, in: model.unboundCustomHotkeyActions)
+        return VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+                TextField(L("搜索功能或关键词…"), text: $shortcutSearchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                if !shortcutSearchQuery.isEmpty {
+                    Button {
+                        shortcutSearchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            Divider()
+            ScrollView {
+                if filtered.isEmpty {
+                    Text(model.unboundCustomHotkeyActions.isEmpty ? "全部功能已添加快捷键" : "没有匹配的功能")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(HotkeyCategory.allCases, id: \.self) { category in
+                            let actions = filtered.filter { $0.category == category }
+                            if !actions.isEmpty {
+                                Text(LocalizedStringKey(category.title))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Palette.muted)
+                                    .padding(.horizontal, 10)
+                                    .padding(.top, 6)
+                                ForEach(actions) { action in
+                                    Button {
+                                        model.addCustomHotkey(for: action)
+                                        showAddShortcutPopover = false
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: action.symbol)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Palette.accent)
+                                                .frame(width: 18)
+                                            Text(LocalizedStringKey(action.title))
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(Palette.ink)
+                                            Spacer()
+                                            Image(systemName: "plus.circle")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(Palette.muted)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .frame(maxHeight: 320)
+        }
+        .frame(width: 280)
     }
 
     @ViewBuilder
@@ -1901,7 +2114,16 @@ private struct SettingsDetailView: View {
                 }
             }
 
+            quickURLBookmarksSection
+
             SettingsSection("使用方法") {
+                QuickInputGuideRow(
+                    symbol: "globe",
+                    title: "快速访问网址",
+                    detail: "直接输入网址、域名或 localhost 地址回车打开；输入 web 浏览和管理常用网址收藏。",
+                    example: "github.com / localhost:3000 / web"
+                )
+                SettingsSeparator()
                 QuickInputGuideRow(
                     symbol: "magnifyingglass",
                     title: "搜索应用与文件",
@@ -1952,6 +2174,10 @@ private struct SettingsDetailView: View {
                 )
             }
         }
+    }
+
+    private var quickURLBookmarksSection: some View {
+        QuickURLBookmarksSection(model: model)
     }
 
     private var finderActionsContent: some View {
@@ -2823,5 +3049,110 @@ private struct DraggableAppBundleBar: View {
         }
         .padding(.horizontal, compact ? 12 : 16)
         .padding(.vertical, compact ? 10 : 11)
+    }
+}
+
+private struct QuickURLBookmarksSection: View {
+    @ObservedObject var model: AppModel
+    @StoredState private var titleDraft = ""
+    @StoredState private var keywordDraft = ""
+    @StoredState private var urlDraft = ""
+    @StoredState private var validationMessage: String?
+
+    var body: some View {
+        SettingsSection("常用网址") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField(L("名称（可选）"), text: $titleDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 120)
+                    TextField(L("快捷词（如 gh）"), text: $keywordDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 110)
+                    TextField(L("网址，如 github.com"), text: $urlDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addBookmark)
+                    Button("添加") { addBookmark() }
+                        .buttonStyle(QuietButton())
+                        .disabled(urlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if let validationMessage {
+                    Text(validationMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.danger)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            if model.quickURLBookmarks.isEmpty {
+                SettingsSeparator()
+                Text("暂无收藏网址。在上方添加，或在启动台输入网址后选择「收藏到常用网址」。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            } else {
+                ForEach(model.quickURLBookmarks) { bookmark in
+                    SettingsSeparator()
+                    HStack(spacing: 10) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.accent)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(bookmark.title)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Palette.ink)
+                                    .lineLimit(1)
+                                if !bookmark.keyword.isEmpty {
+                                    Text(bookmark.keyword)
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(Palette.accent)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                }
+                            }
+                            Text(bookmark.urlString)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        Button("打开") {
+                            if let url = bookmark.url {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .buttonStyle(QuietButton())
+                        Button {
+                            model.removeQuickURLBookmark(id: bookmark.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("删除"))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                }
+            }
+        }
+    }
+
+    private func addBookmark() {
+        if model.addQuickURLBookmark(title: titleDraft, keyword: keywordDraft, urlString: urlDraft) {
+            titleDraft = ""
+            keywordDraft = ""
+            urlDraft = ""
+            validationMessage = nil
+        } else {
+            validationMessage = L("请输入有效的网址或域名，例如 github.com 或 localhost:3000")
+        }
     }
 }

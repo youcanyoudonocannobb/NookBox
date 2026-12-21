@@ -4098,6 +4098,113 @@ struct EditorFeatureChecks {
             !MenuBarCollapseState.isMessagingBundle("com.tencent.inputmethod.wetype"),
             "Coordinate conversion, paired arrow hit-testing, path normalization, LaunchServices/menu-bar unread parsing, and summary formatting must be exact"
         )
+        // iDock-style Dock window preview pure state and geometry checks.
+        let previewState = DockPreviewState(
+            isEnabled: true,
+            hoverDelay: 0.01,
+            thumbnailSize: .large,
+            showMinimizedWindows: true,
+            showWindowControls: true
+        )
+        try require(
+            previewState.hoverDelay == 0.05 &&
+            DockPreviewState.clampedHoverDelay(.nan) == DockPreviewState.defaultHoverDelay &&
+            DockPreviewState.clampedHoverDelay(9.0) == 1.5,
+            "DockPreviewState must clamp hover delays safely"
+        )
+        let screenFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let bottomVisible = CGRect(x: 0, y: 70, width: 1440, height: 800)
+        let leftVisible = CGRect(x: 68, y: 0, width: 1372, height: 870)
+        let rightVisible = CGRect(x: 0, y: 0, width: 1372, height: 870)
+        let hiddenVisible = CGRect(x: 0, y: 0, width: 1440, height: 870)
+        try require(
+            DockPreviewGeometry.detectEdge(screenFrame: screenFrame, visibleFrame: bottomVisible) == .bottom &&
+            DockPreviewGeometry.detectEdge(screenFrame: screenFrame, visibleFrame: leftVisible) == .left &&
+            DockPreviewGeometry.detectEdge(screenFrame: screenFrame, visibleFrame: rightVisible) == .right &&
+            DockPreviewGeometry.detectEdge(screenFrame: screenFrame, visibleFrame: hiddenVisible) == nil &&
+            DockPreviewGeometry.isCursorNearDock(cursor: CGPoint(x: 500, y: 30), screenFrame: screenFrame, visibleFrame: bottomVisible) &&
+            !DockPreviewGeometry.isCursorNearDock(cursor: CGPoint(x: 500, y: 400), screenFrame: screenFrame, visibleFrame: bottomVisible) &&
+            DockPreviewGeometry.isCursorNearDock(cursor: CGPoint(x: 500, y: 6), screenFrame: screenFrame, visibleFrame: hiddenVisible),
+            "Dock edge detection and cursor proximity pre-filter must support bottom, left, right, and auto-hidden Dock"
+        )
+        let compactSizing = DockPreviewGeometry.panelSize(
+            windowCount: 2, thumbnailSize: .medium, availableWidth: 1440, availableHeight: 800
+        )
+        let overflowSizing = DockPreviewGeometry.panelSize(
+            windowCount: 12, thumbnailSize: .large, availableWidth: 1440, availableHeight: 800
+        )
+        try require(
+            !compactSizing.usesScroll && overflowSizing.usesScroll && overflowSizing.size.width <= 1440 - 16,
+            "Dock preview panel sizing must fit few windows cleanly and enable horizontal scrolling on overflow"
+        )
+        let originBottom = DockPreviewGeometry.panelOrigin(
+            dockItemFrame: CGRect(x: 10, y: 4, width: 56, height: 56),
+            panelSize: CGSize(width: 506, height: 230),
+            screenVisibleFrame: bottomVisible,
+            edge: .bottom
+        )
+        let originLeft = DockPreviewGeometry.panelOrigin(
+            dockItemFrame: CGRect(x: 4, y: 300, width: 56, height: 56),
+            panelSize: CGSize(width: 260, height: 230),
+            screenVisibleFrame: leftVisible,
+            edge: .left
+        )
+        try require(
+            originBottom.x >= bottomVisible.minX + 8 &&
+            originBottom.y >= bottomVisible.minY + 10 &&
+            originLeft.x >= leftVisible.minX + 10 &&
+            DockPreviewGeometry.axRectToCocoaRect(CGRect(x: 100, y: 840, width: 50, height: 50), primaryScreenHeight: 900) == CGRect(x: 100, y: 10, width: 50, height: 50) &&
+            DockPreviewGeometry.aspectFitSize(content: CGSize(width: 1920, height: 1080), max: CGSize(width: 240, height: 150)) == CGSize(width: 240, height: 135) &&
+            DockPreviewGeometry.shouldIncludeWindow(bounds: CGRect(x: 0, y: 0, width: 800, height: 600), layer: 0) &&
+            !DockPreviewGeometry.shouldIncludeWindow(bounds: CGRect(x: 0, y: 0, width: 24, height: 24), layer: 0) &&
+            !DockPreviewGeometry.shouldIncludeWindow(bounds: CGRect(x: 0, y: 0, width: 800, height: 600), layer: 25),
+            "Dock preview panel placement, coordinate conversion, aspect fit, and window filtering must be exact"
+        )
+        // Quick URL launcher helper checks.
+        try require(
+            LauncherURLHelper.parse("github.com")?.absoluteString == "https://github.com" &&
+            LauncherURLHelper.parse("https://docs.swift.org/swift-book")?.absoluteString == "https://docs.swift.org/swift-book" &&
+            LauncherURLHelper.parse("localhost:3000")?.absoluteString == "http://localhost:3000" &&
+            LauncherURLHelper.parse("127.0.0.1:8080/health")?.absoluteString == "http://127.0.0.1:8080/health" &&
+            LauncherURLHelper.parse("notes.txt") == nil &&
+            LauncherURLHelper.parse("AppModel.swift") == nil &&
+            LauncherURLHelper.parse("/Users/test/file.txt") == nil &&
+            LauncherURLHelper.parse("hello world") == nil &&
+            LauncherURLHelper.displayHost(for: URL(string: "http://localhost:3000/api")!) == "localhost:3000",
+            "LauncherURLHelper must recognize URLs, domains, and localhost while rejecting local filenames and plain text"
+        )
+        // Desktop organizer classification, collision handling, and searchable hotkey checks.
+        try require(
+            DesktopFileCategory.classify(fileName: "photo.PNG", isDirectory: false) == .images &&
+            DesktopFileCategory.classify(fileName: "report.pdf", isDirectory: false) == .documents &&
+            DesktopFileCategory.classify(fileName: "demo.mp4", isDirectory: false) == .media &&
+            DesktopFileCategory.classify(fileName: "backup.zip", isDirectory: false) == .archives &&
+            DesktopFileCategory.classify(fileName: "main.swift", isDirectory: false) == .code &&
+            DesktopFileCategory.classify(fileName: "NookBox.app", isDirectory: true) == .apps &&
+            DesktopFileCategory.classify(fileName: "Projects", isDirectory: true) == .folders &&
+            !DesktopOrganizerLogic.shouldIncludeItem(name: ".DS_Store") &&
+            !DesktopOrganizerLogic.shouldIncludeItem(name: DesktopOrganizerLogic.archiveRootFolderName) &&
+            !DesktopOrganizerLogic.shouldIncludeItem(name: "file.crdownload") &&
+            DesktopOrganizerLogic.shouldIncludeItem(name: "notes.txt") &&
+            DesktopOrganizerLogic.uniqueDestinationURL(
+                for: "notes.txt",
+                in: URL(fileURLWithPath: "/tmp/archive"),
+                existingNames: ["notes.txt", "notes (2).txt"]
+            ).lastPathComponent == "notes (3).txt",
+            "Desktop organizer classification, filtering, and collision-safe naming must be exact"
+        )
+        let hotkeyHits = CustomHotkeyAction.matching("桌面", in: CustomHotkeyAction.allCases)
+        let dockHits = CustomHotkeyAction.matching("dock", in: CustomHotkeyAction.allCases)
+        let menuHits = CustomHotkeyAction.matching("菜单栏", in: CustomHotkeyAction.allCases)
+        try require(
+            hotkeyHits.contains(.toggleDesktopOrganizer) &&
+            hotkeyHits.contains(.organizeDesktopNow) &&
+            hotkeyHits.contains(.toggleDesktopIcons) &&
+            dockHits.contains(.toggleDockPreview) &&
+            menuHits.contains(.toggleMenuBarCollapse) &&
+            Set(CustomHotkeyAction.allCases.map(\.hotkeyID)).count == CustomHotkeyAction.allCases.count,
+            "All custom hotkey actions must have unique IDs and be searchable across newly added features"
+        )
         try require(
             QuickLauncherTranslation.effectiveProvider(configured: .google, aiConfigured: false, aiHasCredentials: false) == .google &&
             QuickLauncherTranslation.effectiveProvider(configured: .youdao, aiConfigured: false, aiHasCredentials: false, youdaoReady: false) == .google &&

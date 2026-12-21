@@ -9,6 +9,7 @@ enum LauncherActiveMode: Equatable, Hashable {
     case color
     case timestamp
     case files
+    case web
 
     var id: String {
         switch self {
@@ -18,6 +19,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .color: return "mode.color"
         case .timestamp: return "mode.timestamp"
         case .files: return "mode.files"
+        case .web: return "mode.web"
         }
     }
 
@@ -29,6 +31,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .color: return L("颜色转换")
         case .timestamp: return L("时间戳")
         case .files: return L("文件搜索")
+        case .web: return L("快速网址")
         }
     }
 
@@ -43,6 +46,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .color: return "color"
         case .timestamp: return "ts"
         case .files: return "file"
+        case .web: return "web"
         }
     }
 
@@ -54,6 +58,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .color: return "paintpalette"
         case .timestamp: return "clock"
         case .files: return "doc.text.magnifyingglass"
+        case .web: return "globe"
         }
     }
 
@@ -77,6 +82,8 @@ enum LauncherActiveMode: Equatable, Hashable {
             return L("输入时间戳或日期（如 2026-12-12 18:00:00）即时互转")
         case .files:
             return L("使用本机索引快速检索文件名并打开")
+        case .web:
+            return L("浏览常用网址收藏，或直接输入域名在浏览器中打开")
         }
     }
 
@@ -100,6 +107,8 @@ enum LauncherActiveMode: Equatable, Hashable {
             return L("留空取当前时间，或输入时间戳 / yyyy-MM-dd HH:mm:ss")
         case .files:
             return L("输入文件名关键词搜索本机文件…")
+        case .web:
+            return L("搜索常用网址，或输入 github.com / localhost:3000 打开…")
         }
     }
 
@@ -111,6 +120,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .color: return Color(nsColor: NSColor(srgbRed: 0.94, green: 0.45, blue: 0.14, alpha: 1))
         case .timestamp: return Color(nsColor: NSColor(srgbRed: 0.08, green: 0.62, blue: 0.68, alpha: 1))
         case .files: return Color(nsColor: NSColor(srgbRed: 0.25, green: 0.50, blue: 0.88, alpha: 1))
+        case .web: return Color(nsColor: NSColor(srgbRed: 0.12, green: 0.58, blue: 0.95, alpha: 1))
         }
     }
 
@@ -135,6 +145,8 @@ enum LauncherActiveMode: Equatable, Hashable {
             return .timestamp
         case "file", "find", "wj", "文件", "找文件":
             return .files
+        case "web", "site", "bm", "bookmark", "书签", "常用网址", "打开网址", "网址直达":
+            return .web
         default:
             if QuickLauncherCommand.isAllRandomKeyword(lower) {
                 return .randomAll
@@ -155,6 +167,7 @@ enum LauncherActiveMode: Equatable, Hashable {
             (.color, ["color", "rgb", "hsl", "ys", "颜色", "色值", "颜色转换"]),
             (.timestamp, ["ts", "time", "timestamp", "sjc", "时间戳"]),
             (.files, ["file", "find", "wj", "文件", "文件搜索"]),
+            (.web, ["web", "site", "bm", "bookmark", "书签", "常用网址", "打开网址", "网址直达", "快速网址"]),
             (.randomAll, ["random", "mock", "faker", "sj", "随机", "随机数据", "假数据", "测试数据"])
         ]
         var scored: [(Self, Int)] = []
@@ -370,6 +383,9 @@ struct QuickToolView: View {
         case color(LauncherColorPreview, LauncherColorPreview.Item)
         case timestamp(title: String, detail: String, value: String)
         case localIP(LocalIPAddress)
+        case openURL(URL)
+        case bookmark(QuickURLBookmark)
+        case saveBookmark(URL)
 
         var id: String {
             switch self {
@@ -384,6 +400,9 @@ struct QuickToolView: View {
             case .color(_, let item): return "color.\(item.id)"
             case .timestamp(let title, _, _): return "ts.\(title)"
             case .localIP(let item): return "localip.\(item.id)"
+            case .openURL(let url): return "openurl.\(url.absoluteString)"
+            case .bookmark(let item): return "bookmark.\(item.id.uuidString)"
+            case .saveBookmark(let url): return "savebm.\(url.absoluteString)"
             }
         }
     }
@@ -406,7 +425,7 @@ struct QuickToolView: View {
         switch activeMode {
         case .variable(let style):
             return QuickLauncherInvocation(command: .variable(style), argument: trimmedQuery)
-        case .codec, .randomAll, .color, .timestamp, .files:
+        case .codec, .randomAll, .color, .timestamp, .files, .web:
             return nil
         case nil:
             return QuickLauncherParser.invocation(from: query)
@@ -492,6 +511,19 @@ struct QuickToolView: View {
                     return index.recentLocalFiles(limit: maxVisibleRows).map(Row.entry)
                 }
                 return mergedLocalFiles(limit: maxVisibleRows, allowSingleCharacter: true, excludeApps: false).map(Row.entry)
+            case .web:
+                var items: [Row] = []
+                if let url = LauncherURLHelper.parse(trimmedQuery) {
+                    items.append(.openURL(url))
+                    let alreadySaved = model.quickURLBookmarks.contains {
+                        $0.urlString.lowercased() == url.absoluteString.lowercased()
+                    }
+                    if !alreadySaved {
+                        items.append(.saveBookmark(url))
+                    }
+                }
+                items += model.matchingQuickURLBookmarks(trimmedQuery).prefix(maxVisibleRows).map(Row.bookmark)
+                return items
             }
         }
 
@@ -534,6 +566,20 @@ struct QuickToolView: View {
             }
             return [.entry(LauncherEntry(kind: .path, title: path,
                                          subtitle: detail, url: url))]
+        }
+
+        // 5b. Direct website URL / domain / localhost opener (`github.com`, `https://...`, `localhost:3000`)
+        if let url = LauncherURLHelper.parse(trimmedQuery) {
+            var webRows: [Row] = [.openURL(url)]
+            let matchingBookmarks = model.matchingQuickURLBookmarks(trimmedQuery)
+            let alreadySaved = model.quickURLBookmarks.contains {
+                $0.urlString.lowercased() == url.absoluteString.lowercased()
+            }
+            if !alreadySaved {
+                webRows.append(.saveBookmark(url))
+            }
+            webRows += matchingBookmarks.prefix(3).map(Row.bookmark)
+            return webRows
         }
 
         // 6. All-random keyword (`random`, `随机数据`, `假数据`)
@@ -602,6 +648,7 @@ struct QuickToolView: View {
             result.append(.builtin(.qrGenerator))
         }
         result += matchingCustomActions.map(Row.custom)
+        result += model.matchingQuickURLBookmarks(trimmedQuery).prefix(4).map(Row.bookmark)
         result += highPrioritySystem.prefix(4).map { .system($0.action) }
         let entryModes = LauncherActiveMode.matchingEntryModes(trimmedQuery)
         result += entryModes.prefix(2).map(Row.modeEntry)
@@ -1286,6 +1333,36 @@ struct QuickToolView: View {
                 trailingText: item.address,
                 actionLabel: L("复制")
             )
+        case .openURL(let url):
+            actionCardRow(
+                index: rowIndex,
+                symbol: "globe",
+                title: L("打开网页"),
+                badge: LauncherURLHelper.displayHost(for: url),
+                detail: url.absoluteString,
+                trailingText: nil,
+                actionLabel: L("打开")
+            )
+        case .bookmark(let bookmark):
+            actionCardRow(
+                index: rowIndex,
+                symbol: "bookmark.fill",
+                title: bookmark.title,
+                badge: bookmark.keyword.isEmpty ? nil : bookmark.keyword,
+                detail: bookmark.urlString,
+                trailingText: nil,
+                actionLabel: L("打开")
+            )
+        case .saveBookmark(let url):
+            actionCardRow(
+                index: rowIndex,
+                symbol: "bookmark.badge.plus",
+                title: L("收藏到常用网址"),
+                badge: LauncherURLHelper.displayHost(for: url),
+                detail: url.absoluteString,
+                trailingText: nil,
+                actionLabel: L("收藏")
+            )
         }
     }
 
@@ -1713,6 +1790,20 @@ struct QuickToolView: View {
             finishInsert(value)
         case .localIP(let item):
             finishInsert(item.address)
+        case .openURL(let url):
+            NSWorkspace.shared.open(url)
+            onClose(false)
+        case .bookmark(let bookmark):
+            guard let url = bookmark.url else { return }
+            NSWorkspace.shared.open(url)
+            onClose(false)
+        case .saveBookmark(let url):
+            let host = LauncherURLHelper.displayHost(for: url)
+            if model.addQuickURLBookmark(title: host, keyword: "", urlString: url.absoluteString) {
+                errorMessage = nil
+                enterMode(.web)
+                query = ""
+            }
         }
     }
 

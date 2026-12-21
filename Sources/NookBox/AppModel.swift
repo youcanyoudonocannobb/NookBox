@@ -20,6 +20,116 @@ struct OCRTimingPolicy {
     var preparationNoticeDelay: Duration = .seconds(3)
 }
 
+/// User-saved website shortcut accessible directly from the Launcher.
+struct QuickURLBookmark: Codable, Identifiable, Equatable, Sendable {
+    var id: UUID
+    var title: String
+    var keyword: String
+    var urlString: String
+
+    init(id: UUID = UUID(), title: String, keyword: String = "", urlString: String) {
+        self.id = id
+        self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.urlString = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var normalizedKeyword: String {
+        keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    var url: URL? {
+        LauncherURLHelper.parse(urlString)
+    }
+}
+
+/// Pure URL / domain recognition helper for Launcher quick web access.
+enum LauncherURLHelper {
+    private static let fileExtensions: Set<String> = [
+        "txt", "md", "rtf", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv",
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "bmp", "ico", "tiff",
+        "mp4", "mov", "mkv", "avi", "mp3", "wav", "m4a", "flac",
+        "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "dmg", "pkg", "app", "iso",
+        "swift", "py", "js", "ts", "tsx", "jsx", "java", "go", "rs", "c", "cpp", "h",
+        "hpp", "m", "mm", "rb", "php", "sh", "zsh", "sql", "json", "xml", "yaml", "yml",
+        "toml", "ini", "plist", "html", "htm", "css", "scss", "less", "log", "env",
+        "lock", "xcodeproj", "xcworkspace", "pbxproj", "strings", "entitlements"
+    ]
+
+    static func parse(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: { $0.isWhitespace }),
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("~"),
+              !trimmed.hasPrefix(".") else {
+            return nil
+        }
+
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            guard let components = URLComponents(string: trimmed),
+                  let host = components.host,
+                  !host.isEmpty,
+                  let url = components.url else {
+                return nil
+            }
+            return url
+        }
+
+        // Localhost or IPv4 address (optionally with :port and /path)
+        if lower == "localhost"
+            || lower.hasPrefix("localhost:")
+            || lower.hasPrefix("localhost/")
+            || trimmed.range(of: #"^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?:[/?#].*)?$"#, options: .regularExpression) != nil {
+            let candidate = "http://" + trimmed
+            guard let components = URLComponents(string: candidate),
+                  let host = components.host,
+                  !host.isEmpty else {
+                return nil
+            }
+            return components.url
+        }
+
+        // Domain name such as github.com, docs.swift.org/swift-book, www.baidu.com?q=test
+        guard trimmed.range(
+            of: #"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}(?::\d{1,5})?(?:[/?#].*)?$"#,
+            options: .regularExpression
+        ) != nil else {
+            return nil
+        }
+
+        // Avoid treating plain filenames like "notes.txt" or "AppModel.swift" as websites.
+        let hostAndPort = trimmed.split(whereSeparator: { $0 == "/" || $0 == "?" || $0 == "#" }).first.map(String.init) ?? trimmed
+        let host = hostAndPort.split(separator: ":").first.map(String.init) ?? hostAndPort
+        let tld = host.split(separator: ".").last.map { String($0).lowercased() } ?? ""
+        if !trimmed.contains("/") && !trimmed.contains("?") && !trimmed.contains("#") && !hostAndPort.contains(":") {
+            if fileExtensions.contains(tld) {
+                return nil
+            }
+        }
+
+        guard let components = URLComponents(string: "https://" + trimmed),
+              let parsedHost = components.host,
+              !parsedHost.isEmpty else {
+            return nil
+        }
+        return components.url
+    }
+
+    static func displayHost(for url: URL) -> String {
+        guard let host = url.host else { return url.absoluteString }
+        if let port = url.port {
+            return "\(host):\(port)"
+        }
+        return host
+    }
+
+    static func normalizeURLString(_ raw: String) -> String? {
+        parse(raw)?.absoluteString
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var records: [CaptureRecord] = []
@@ -67,8 +177,69 @@ final class AppModel: ObservableObject {
     @Published var customQuickActionVariables: [CustomQuickActionVariable] {
         didSet { Self.saveCustomQuickActionVariables(customQuickActionVariables, preferences) }
     }
-    private static let customQuickActionsKey = "quickActions.custom.v1"
-    private static let customQuickActionVariablesKey = "quickActions.variables.v1"
+    static let customQuickActionsKey = "quickActions.custom.v1"
+    static let customQuickActionVariablesKey = "quickActions.variables.v1"
+    static let quickURLBookmarksKey = "quickURLBookmarks.v1"
+    @Published var quickURLBookmarks: [QuickURLBookmark] = [] {
+        didSet { saveQuickURLBookmarks() }
+    }
+
+    func matchingQuickURLBookmarks(_ query: String) -> [QuickURLBookmark] {
+        let lower = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return quickURLBookmarks }
+        let scored = quickURLBookmarks.compactMap { item -> (QuickURLBookmark, Int)? in
+            if !item.normalizedKeyword.isEmpty && item.normalizedKeyword == lower {
+                return (item, 0)
+            }
+            if item.title.lowercased() == lower {
+                return (item, 1)
+            }
+            if !item.normalizedKeyword.isEmpty && item.normalizedKeyword.hasPrefix(lower) {
+                return (item, 2)
+            }
+            if item.title.lowercased().contains(lower) || item.urlString.lowercased().contains(lower) {
+                return (item, 3)
+            }
+            return nil
+        }
+        return scored.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    @discardableResult
+    func addQuickURLBookmark(title: String, keyword: String, urlString: String) -> Bool {
+        guard let normalized = LauncherURLHelper.normalizeURLString(urlString),
+              let url = URL(string: normalized) else {
+            return false
+        }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = cleanTitle.isEmpty ? LauncherURLHelper.displayHost(for: url) : cleanTitle
+        let cleanKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existingIndex = quickURLBookmarks.firstIndex(where: { $0.urlString.lowercased() == normalized.lowercased() }) {
+            quickURLBookmarks[existingIndex].title = resolvedTitle
+            quickURLBookmarks[existingIndex].keyword = cleanKeyword
+            return true
+        }
+        quickURLBookmarks.append(QuickURLBookmark(title: resolvedTitle, keyword: cleanKeyword, urlString: normalized))
+        return true
+    }
+
+    func removeQuickURLBookmark(id: UUID) {
+        quickURLBookmarks.removeAll { $0.id == id }
+    }
+
+    private func saveQuickURLBookmarks() {
+        guard !isApplyingConfiguration,
+              let data = try? JSONEncoder().encode(quickURLBookmarks) else { return }
+        preferences.set(data, forKey: Self.quickURLBookmarksKey)
+    }
+
+    private static func loadQuickURLBookmarks(_ preferences: UserDefaults) -> [QuickURLBookmark] {
+        guard let data = preferences.data(forKey: quickURLBookmarksKey),
+              let decoded = try? JSONDecoder().decode([QuickURLBookmark].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
 
     private static func loadCustomQuickActions(_ preferences: UserDefaults) -> [CustomQuickAction] {
         guard let data = preferences.data(forKey: customQuickActionsKey),
@@ -224,6 +395,86 @@ final class AppModel: ObservableObject {
             NSWorkspace.shared.open(url)
         }
     }
+
+    static let dockPreviewEnabledKey = "dockPreview.enabled.v1"
+    static let dockPreviewHoverDelayKey = "dockPreview.hoverDelay.v1"
+    static let dockPreviewThumbnailSizeKey = "dockPreview.thumbnailSize.v1"
+    static let dockPreviewShowMinimizedKey = "dockPreview.showMinimized.v1"
+    static let dockPreviewShowControlsKey = "dockPreview.showControls.v1"
+
+    @Published var dockPreviewEnabled: Bool {
+        didSet {
+            preferences.set(dockPreviewEnabled, forKey: Self.dockPreviewEnabledKey)
+            if !isApplyingConfiguration { dockPreviewPreferencesChanged?() }
+        }
+    }
+    @Published var dockPreviewHoverDelay: Double {
+        didSet {
+            let clamped = DockPreviewState.clampedHoverDelay(dockPreviewHoverDelay)
+            if dockPreviewHoverDelay != clamped {
+                dockPreviewHoverDelay = clamped
+                return
+            }
+            preferences.set(dockPreviewHoverDelay, forKey: Self.dockPreviewHoverDelayKey)
+            if !isApplyingConfiguration { dockPreviewPreferencesChanged?() }
+        }
+    }
+    @Published var dockPreviewThumbnailSize: DockPreviewSize {
+        didSet {
+            preferences.set(dockPreviewThumbnailSize.rawValue, forKey: Self.dockPreviewThumbnailSizeKey)
+            if !isApplyingConfiguration { dockPreviewPreferencesChanged?() }
+        }
+    }
+    @Published var dockPreviewShowMinimized: Bool {
+        didSet {
+            preferences.set(dockPreviewShowMinimized, forKey: Self.dockPreviewShowMinimizedKey)
+            if !isApplyingConfiguration { dockPreviewPreferencesChanged?() }
+        }
+    }
+    @Published var dockPreviewShowControls: Bool {
+        didSet {
+            preferences.set(dockPreviewShowControls, forKey: Self.dockPreviewShowControlsKey)
+            if !isApplyingConfiguration { dockPreviewPreferencesChanged?() }
+        }
+    }
+
+    func openScreenRecordingSettingsForDockPreview() {
+        var permission = ScreenCapturePermission()
+        _ = permission.authorize()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    static let desktopOrganizerEnabledKey = "desktopOrganizer.enabled.v1"
+    static let desktopOrganizerShowOrbKey = "desktopOrganizer.showOrb.v1"
+    static let desktopOrganizerOrbOpacityKey = "desktopOrganizer.orbOpacity.v1"
+
+    @Published var desktopOrganizerEnabled: Bool {
+        didSet {
+            preferences.set(desktopOrganizerEnabled, forKey: Self.desktopOrganizerEnabledKey)
+            if !isApplyingConfiguration { desktopOrganizerPreferencesChanged?() }
+        }
+    }
+    @Published var desktopOrganizerShowOrb: Bool {
+        didSet {
+            preferences.set(desktopOrganizerShowOrb, forKey: Self.desktopOrganizerShowOrbKey)
+            if !isApplyingConfiguration { desktopOrganizerPreferencesChanged?() }
+        }
+    }
+    @Published var desktopOrganizerOrbOpacity: Double {
+        didSet {
+            let clamped = DesktopOrganizerState.clampedOrbOpacity(desktopOrganizerOrbOpacity)
+            if desktopOrganizerOrbOpacity != clamped {
+                desktopOrganizerOrbOpacity = clamped
+                return
+            }
+            preferences.set(desktopOrganizerOrbOpacity, forKey: Self.desktopOrganizerOrbOpacityKey)
+            if !isApplyingConfiguration { desktopOrganizerPreferencesChanged?() }
+        }
+    }
+    @Published var desktopIconsHidden = false
+    @Published var desktopOrganizerCanUndo = false
 
     func openApplicationsFolderForMenuBarCollapse() {
         NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
@@ -503,6 +754,12 @@ final class AppModel: ObservableObject {
     var panelPinChanged: (() -> Void)?
     var statusItemPreferencesChanged: (() -> Void)?
     var menuBarCollapsePreferencesChanged: (() -> Void)?
+    var dockPreviewPreferencesChanged: (() -> Void)?
+    var desktopOrganizerPreferencesChanged: (() -> Void)?
+    var toggleDesktopOrganizerBoard: (() -> Void)?
+    var organizeDesktopAction: (() -> Void)?
+    var undoDesktopOrganizeAction: (() -> Void)?
+    var toggleDesktopIconsAction: (() -> Void)?
     var cacheRetentionPreferencesChanged: (() -> Void)?
     var autoCheckForUpdatesChanged: ((Bool) -> Void)?
     var restartApp: (() -> Void)?
@@ -744,6 +1001,7 @@ final class AppModel: ObservableObject {
         localAISource = preferences.string(forKey: Self.aiSourceKey).flatMap(LocalAISource.init(rawValue:))
         customQuickActions = Self.loadCustomQuickActions(preferences)
         customQuickActionVariables = Self.loadCustomQuickActionVariables(preferences)
+        quickURLBookmarks = Self.loadQuickURLBookmarks(preferences)
         self.recognizeImage = recognizeImage
         self.recognizeTextBlocks = recognizeTextBlocks
         self.ocrTiming = ocrTiming
@@ -771,6 +1029,22 @@ final class AppModel: ObservableObject {
         menuBarCollapseIsCollapsed = (preferences.object(forKey: Self.menuBarCollapseEnabledKey) as? Bool ?? false)
             ? (preferences.object(forKey: Self.menuBarCollapseIsCollapsedKey) as? Bool ?? false)
             : false
+        dockPreviewEnabled = preferences.object(forKey: Self.dockPreviewEnabledKey) as? Bool ?? false
+        dockPreviewHoverDelay = DockPreviewState.clampedHoverDelay(
+            preferences.object(forKey: Self.dockPreviewHoverDelayKey) as? Double
+                ?? DockPreviewState.defaultHoverDelay
+        )
+        dockPreviewThumbnailSize = DockPreviewSize(
+            rawValue: preferences.string(forKey: Self.dockPreviewThumbnailSizeKey) ?? ""
+        ) ?? .medium
+        dockPreviewShowMinimized = preferences.object(forKey: Self.dockPreviewShowMinimizedKey) as? Bool ?? true
+        dockPreviewShowControls = preferences.object(forKey: Self.dockPreviewShowControlsKey) as? Bool ?? true
+        desktopOrganizerEnabled = preferences.object(forKey: Self.desktopOrganizerEnabledKey) as? Bool ?? false
+        desktopOrganizerShowOrb = preferences.object(forKey: Self.desktopOrganizerShowOrbKey) as? Bool ?? true
+        desktopOrganizerOrbOpacity = DesktopOrganizerState.clampedOrbOpacity(
+            preferences.object(forKey: Self.desktopOrganizerOrbOpacityKey) as? Double ?? 0.85
+        )
+        desktopIconsHidden = DesktopOrganizerController.areDesktopIconsHidden()
         autoCheckForUpdates = preferences.object(forKey: "updates.autoCheckOnLaunch.v1") as? Bool ?? true
         appLanguage = AppLanguage(
             rawValue: preferences.string(forKey: "appLanguage") ?? ""
