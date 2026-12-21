@@ -83,7 +83,7 @@ struct MenuBarCollapseState: Equatable {
 
 
     /// Known messaging/collaboration apps whose menu bar icon may show an unread
-    /// count (e.g. WeChat `[WeChat] 2`) even when their Dock badge is disabled.
+    /// count (e.g. WeChat `[WeChat] 2`, Feishu/Lark) even when their Dock badge is disabled.
     static let messagingBundleIDs: Set<String> = [
         "com.tencent.xinWeChat",
         "com.tencent.WeWorkMac",
@@ -92,7 +92,9 @@ struct MenuBarCollapseState: Equatable {
         "com.electron.lark",
         "com.electron.lark.iron",
         "com.bytedance.feishu",
+        "com.bytedance.macos.feishu",
         "com.larksuite.lark",
+        "com.larksuite.larkApp",
         "com.alibaba.DingTalkMac",
         "com.tinyspeck.slackmacgap",
         "ru.keepcoder.Telegram",
@@ -103,6 +105,21 @@ struct MenuBarCollapseState: Equatable {
         "com.apple.mail",
         "com.apple.MobileSMS"
     ]
+
+    /// Match known messaging apps plus regional/enterprise bundle variants
+    /// (excluding input methods and helper/renderer sub-processes).
+    static func isMessagingBundle(_ bundleID: String) -> Bool {
+        if messagingBundleIDs.contains(bundleID) {
+            return true
+        }
+        let lower = bundleID.lowercased()
+        let ignored = ["inputmethod", "wetype", ".helper", ".renderer", ".xplayer", ".weapp", "findersync"]
+        if ignored.contains(where: { lower.contains($0) }) {
+            return false
+        }
+        let keywords = ["feishu", "lark", "wechat", "wework", "dingtalk", "telegram", "slack", "discord", "teams"]
+        return keywords.contains(where: { lower.contains($0) })
+    }
 
     /// System processes that should always remain visible in native allow-list mode.
     static let systemExtraBundles: Set<String> = [
@@ -759,9 +776,9 @@ private enum DockUnreadBadgeScanner {
                     }
                 }
 
-                // 3. Menu bar AX title/value fallback for known messaging apps (e.g. WeChat "2").
+                // 3. Menu bar AX title/value fallback for known messaging apps (e.g. WeChat "2", Feishu).
                 let missingMessaging = targets.filter {
-                    foundByBundle[$0.bundleID] == nil && MenuBarCollapseState.messagingBundleIDs.contains($0.bundleID)
+                    foundByBundle[$0.bundleID] == nil && MenuBarCollapseState.isMessagingBundle($0.bundleID)
                 }
                 for target in missingMessaging {
                     if let label = readMenuBarUnreadLabel(pid: target.pid) {
@@ -1735,10 +1752,12 @@ final class MenuBarCollapseController: NSObject {
         }
 
         let targets = NSWorkspace.shared.runningApplications.compactMap { app -> DockUnreadBadgeScanner.Target? in
-            guard let bundleID = app.bundleIdentifier,
-                  targetBundleIDs.contains(bundleID) else {
-                return nil
+            guard let bundleID = app.bundleIdentifier else { return nil }
+            let directlyHidden = targetBundleIDs.contains(bundleID)
+            let ownsHiddenHelper = !directlyHidden && app.activationPolicy == .regular && targetBundleIDs.contains { hiddenID in
+                hiddenID.hasPrefix(bundleID + ".")
             }
+            guard directlyHidden || ownsHiddenHelper else { return nil }
             let name = app.localizedName ?? bundleID
             let bundleFileName = app.bundleURL?.deletingPathExtension().lastPathComponent
             let path = app.bundleURL.map { MenuBarCollapseState.normalizedAppPath($0) }

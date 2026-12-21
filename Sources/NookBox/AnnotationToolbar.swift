@@ -185,16 +185,8 @@ struct AnnotationToolbar: View {
 
     private func markToolButton(_ tool: MarkTool) -> some View {
         let hasPopover = tool != .picker
-        return Group {
-            if tool == .text {
-                action(tool.title, text: "T", selected: model.tool == tool, showsChevron: hasPopover) {
-                    chooseMarkTool(tool)
-                }
-            } else {
-                action(tool.title, symbol: tool.symbol, selected: model.tool == tool, showsChevron: hasPopover) {
-                    chooseMarkTool(tool)
-                }
-            }
+        return action(tool.title, symbol: tool.symbol, selected: model.tool == tool, showsChevron: hasPopover) {
+            chooseMarkTool(tool)
         }
         .disabled(model.isBusy)
         .popover(isPresented: stylePopoverBinding(for: tool), arrowEdge: .bottom) {
@@ -219,7 +211,7 @@ struct AnnotationToolbar: View {
                     .frame(width: 28, height: 28)
                     .contentShape(RoundedRectangle(cornerRadius: 6))
             } else {
-                icon(translatingText ? "stop.circle" : "character.bubble",
+                icon(translatingText ? "stop.circle" : "translate",
                      selected: showsTranslation,
                      showsChevron: !translatingText)
             }
