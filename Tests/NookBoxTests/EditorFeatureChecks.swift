@@ -4075,8 +4075,24 @@ struct EditorFeatureChecks {
             MenuBarCollapseState.isArrowSlotClick(localX: 8, buttonWidth: 52) &&
             !MenuBarCollapseState.isArrowSlotClick(localX: 34, buttonWidth: 52) &&
             MenuBarCollapseState.normalizedAppPath(URL(fileURLWithPath: "/Applications/WeChat.app/")) == "/Applications/WeChat.app" &&
-            unreadSummary == "飞书 (3)、微信",
-            "Coordinate conversion, paired arrow hit-testing, path normalization, and unread summary formatting must be exact"
+            unreadSummary == "飞书 (3)、微信" &&
+            MenuBarCollapseState.extractStatusLabel(["label": "2"]) == "2" &&
+            MenuBarCollapseState.extractStatusLabel(["label": "99+"]) == "99+" &&
+            MenuBarCollapseState.extractStatusLabel(["label": 5 as NSNumber]) == "5" &&
+            MenuBarCollapseState.extractStatusLabel(["label": ""]) == nil &&
+            MenuBarCollapseState.extractStatusLabel(["label": "0"]) == nil &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("2") == "2" &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("99+") == "99+" &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("•") == "•" &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("WeChat 2") == "2" &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("微信 (3)") == "3" &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("0") == nil &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("7°C") == nil &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("100%") == nil &&
+            MenuBarCollapseState.parseMenuBarUnreadLabel("12:17") == nil &&
+            MenuBarCollapseState.messagingBundleIDs.contains("com.tencent.xinWeChat") &&
+            MenuBarCollapseState.messagingBundleIDs.contains("com.electron.lark"),
+            "Coordinate conversion, paired arrow hit-testing, path normalization, LaunchServices/menu-bar unread parsing, and summary formatting must be exact"
         )
         try require(
             QuickLauncherTranslation.effectiveProvider(configured: .google, aiConfigured: false, aiHasCredentials: false) == .google &&
