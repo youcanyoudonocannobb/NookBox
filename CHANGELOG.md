@@ -2,6 +2,32 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.9] - 2026-12-21
+
+### 中文
+
+#### 优化项
+- 更新截图工具栏图标：
+  - **翻译**：`character.bubble` → `translate`（`文 / A`）
+  - **文字**：移除字母 `T` 特判，统一改为 `square.and.pencil`（方框 + 斜铅笔）
+  - **编号**：`number.circle` → `list.number`（`1 — / 2 — / 3 —`）
+
+#### 修复的 Bug
+- 修复飞书未读消息无红点标记的问题：补全飞书真实 Bundle ID（`com.bytedance.macos.feishu`、`com.larksuite.larkApp`），新增 `isMessagingBundle(_:)` 关键词匹配（排除输入法及 helper/renderer 等子进程），并在隐藏名单包含子进程（如 `.helper`）时自动回溯到对应主应用读取角标。
+
+---
+
+### English
+
+#### Improvements
+- **Updated screenshot annotation toolbar icons**:
+  - **Translate**: `character.bubble` → `translate` (`文 / A`)
+  - **Text**: Removed the literal `"T"` override and switched to `square.and.pencil`
+  - **Number**: `number.circle` → `list.number`
+
+#### Bug Fixes
+- **Fixed missing unread red dot for Feishu/Lark**: Added `com.bytedance.macos.feishu` and `com.larksuite.larkApp`, added keyword matching via `isMessagingBundle(_:)` (excluding input methods and helper/renderer sub-processes), and mapped hidden `.helper` sub-processes back to their parent app when polling unread badges.
+
 ## [v0.2.8] - 2026-12-21
 
 ### 中文

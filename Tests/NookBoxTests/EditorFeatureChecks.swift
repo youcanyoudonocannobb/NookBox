@@ -4091,7 +4091,11 @@ struct EditorFeatureChecks {
             MenuBarCollapseState.parseMenuBarUnreadLabel("100%") == nil &&
             MenuBarCollapseState.parseMenuBarUnreadLabel("12:17") == nil &&
             MenuBarCollapseState.messagingBundleIDs.contains("com.tencent.xinWeChat") &&
-            MenuBarCollapseState.messagingBundleIDs.contains("com.electron.lark"),
+            MenuBarCollapseState.messagingBundleIDs.contains("com.electron.lark") &&
+            MenuBarCollapseState.isMessagingBundle("com.bytedance.macos.feishu") &&
+            MenuBarCollapseState.isMessagingBundle("com.larksuite.larkApp") &&
+            !MenuBarCollapseState.isMessagingBundle("com.bytedance.macos.feishu.helper") &&
+            !MenuBarCollapseState.isMessagingBundle("com.tencent.inputmethod.wetype"),
             "Coordinate conversion, paired arrow hit-testing, path normalization, LaunchServices/menu-bar unread parsing, and summary formatting must be exact"
         )
         try require(
