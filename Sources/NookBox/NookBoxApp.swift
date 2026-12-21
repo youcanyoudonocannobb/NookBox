@@ -1638,7 +1638,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.applyStatusItemPreferences()
         }
         menuBarCollapse.onUnreadChanged = { [weak self] _ in
-            self?.refreshStatusUpdateBadge()
+            self?.applyStatusItemPreferences()
         }
         menuBarCollapse.mainStatusItemProvider = { [weak self] in self?.statusItem }
         menuBarCollapse.onToggleAutoCollapse = { [weak self] in
@@ -1848,36 +1848,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let paired = menuBarCollapse.usesInlineChevron
         let inlineShift: CGFloat = paired ? MenuBarCollapseState.mainBadgeShiftXWhenPaired : 0
         statusUpdateBadgeCenterX?.constant = StatusUpdateBadgeView.offsetX + inlineShift
-        statusUpdateBadge?.isHidden = release == nil
+        // In paired macOS 27+ mode both badges are rendered directly into the
+        // composite NSImage so MenuBarAgent can never clip or drop subviews.
+        statusUpdateBadge?.isHidden = paired || release == nil
         statusUpdateBadge?.needsDisplay = true
 
         let showUnreadBadge = paired
             && menuBarCollapse.state.isCollapsed
             && !menuBarCollapse.unreadItems.isEmpty
-        if showUnreadBadge {
-            button.wantsLayer = true
-            if collapseUnreadBadge == nil || collapseUnreadBadge?.superview !== button {
-                collapseUnreadBadge?.removeFromSuperview()
-                let dot = StatusUpdateBadgeView()
-                dot.translatesAutoresizingMaskIntoConstraints = false
-                dot.layer?.zPosition = 10
-                button.addSubview(dot)
-                NSLayoutConstraint.activate([
-                    dot.widthAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
-                    dot.heightAnchor.constraint(equalToConstant: StatusUpdateBadgeView.side),
-                    dot.centerXAnchor.constraint(
-                        equalTo: button.centerXAnchor,
-                        constant: MenuBarCollapseState.arrowBadgeOffsetX
-                    ),
-                    dot.centerYAnchor.constraint(
-                        equalTo: button.centerYAnchor,
-                        constant: StatusUpdateBadgeView.offsetY
-                    )
-                ])
-                collapseUnreadBadge = dot
-            }
-        }
-        collapseUnreadBadge?.isHidden = !showUnreadBadge
+        collapseUnreadBadge?.isHidden = true
         collapseUnreadBadge?.needsDisplay = true
         button.needsDisplay = true
         if showUnreadBadge {
@@ -1969,9 +1948,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
         if menuBarCollapse.usesInlineChevron {
             statusItem.length = NSStatusItem.variableLength
+            let hasUnread = menuBarCollapse.state.isCollapsed && !menuBarCollapse.unreadItems.isEmpty
+            let hasUpdate = updater.availableRelease != nil
+            let appearance = statusItem.button?.effectiveAppearance ?? NSApp.effectiveAppearance
+            let match = appearance.bestMatch(from: [.darkAqua, .vibrantDark, .aqua, .vibrantLight])
+            let isDark = match == .darkAqua || match == .vibrantDark
+            let fg: NSColor = isDark ? .white : .black
             statusItem.button?.image = MenuBarCollapseState.compositeStatusImage(
                 baseImage: baseImage,
-                isCollapsed: menuBarCollapse.state.isCollapsed
+                isCollapsed: menuBarCollapse.state.isCollapsed,
+                hasUnreadBadge: hasUnread,
+                hasUpdateBadge: hasUpdate,
+                foregroundColor: fg
             )
         } else {
             statusItem.length = NSStatusItem.squareLength

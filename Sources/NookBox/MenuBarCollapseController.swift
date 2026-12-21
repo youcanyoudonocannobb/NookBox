@@ -82,6 +82,28 @@ struct MenuBarCollapseState: Equatable {
     static let mainBadgeShiftXWhenPaired: CGFloat = 11.0
 
 
+    /// Known messaging/collaboration apps whose menu bar icon may show an unread
+    /// count (e.g. WeChat `[WeChat] 2`) even when their Dock badge is disabled.
+    static let messagingBundleIDs: Set<String> = [
+        "com.tencent.xinWeChat",
+        "com.tencent.WeWorkMac",
+        "com.tencent.qq",
+        "com.tencent.tim",
+        "com.electron.lark",
+        "com.electron.lark.iron",
+        "com.bytedance.feishu",
+        "com.larksuite.lark",
+        "com.alibaba.DingTalkMac",
+        "com.tinyspeck.slackmacgap",
+        "ru.keepcoder.Telegram",
+        "org.telegram.desktop",
+        "com.hnc.Discord",
+        "com.microsoft.teams2",
+        "com.microsoft.teams",
+        "com.apple.mail",
+        "com.apple.MobileSMS"
+    ]
+
     /// System processes that should always remain visible in native allow-list mode.
     static let systemExtraBundles: Set<String> = [
         "com.apple.systemuiserver",
@@ -275,6 +297,68 @@ struct MenuBarCollapseState: Equatable {
         return path
     }
 
+    /// Extract a non-empty unread badge label from a LaunchServices `StatusLabel` value.
+    static func extractStatusLabel(_ raw: Any?) -> String? {
+        guard let raw else { return nil }
+        let text: String?
+        if let dict = raw as? [String: Any] {
+            if let str = dict["label"] as? String {
+                text = str
+            } else if let num = dict["label"] as? NSNumber {
+                text = num.intValue > 0 ? num.stringValue : nil
+            } else {
+                text = nil
+            }
+        } else if let str = raw as? String {
+            text = str
+        } else if let num = raw as? NSNumber {
+            text = num.intValue > 0 ? num.stringValue : nil
+        } else {
+            text = nil
+        }
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed != "0",
+              trimmed != "0+" else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Parse an unread badge count from a messaging app's menu bar AX title/description
+    /// (for example `"2"`, `"99+"`, `"•"`, or `"WeChat 2"`). Rejects zeros, temperatures
+    /// (`"7°C"`), percentages (`"100%"`), and timestamps (`"12:17"`).
+    static func parseMenuBarUnreadLabel(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed == "•" || trimmed == "●" {
+            return "•"
+        }
+        // Reject weather, percentages, and clock formats.
+        if trimmed.contains("°") || trimmed.contains("%") || trimmed.contains(":") {
+            return nil
+        }
+        if trimmed.range(of: #"^\d+\+?$"#, options: .regularExpression) != nil {
+            let digits = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "+"))
+            if let value = Int(digits), value > 0 {
+                return trimmed
+            }
+            return nil
+        }
+        // Match trailing count such as "WeChat 2" or "微信 (3)" / "Feishu [12]".
+        if let range = trimmed.range(of: #"(?:^|[\s(\[（【])(\d+\+?)[)\]）】]?$"#, options: .regularExpression) {
+            let candidate = String(trimmed[range])
+                .trimmingCharacters(in: CharacterSet(charactersIn: " ()[]（）【】"))
+            let digits = candidate.trimmingCharacters(in: CharacterSet(charactersIn: "+"))
+            if let value = Int(digits), value > 0 {
+                return candidate
+            }
+        }
+        return nil
+    }
+
     /// Format a compact localized summary of collapsed apps with unread badges.
     static func unreadSummaryText(_ items: [MenuBarUnreadItem]) -> String {
         items.map { item in
@@ -299,17 +383,22 @@ struct MenuBarCollapseState: Equatable {
     }
 
     /// Composite `[ ‹ | N ]` image keeping the collapse/expand arrow permanently
-    /// adjacent to NookBox's own icon on macOS 27+.
+    /// adjacent to NookBox's own icon on macOS 27+. Badges are rendered directly
+    /// into the image so macOS 27's `MenuBarAgent` can never clip or drop subviews.
     static func compositeStatusImage(
         baseImage: NSImage,
-        isCollapsed: Bool
+        isCollapsed: Bool,
+        hasUnreadBadge: Bool = false,
+        hasUpdateBadge: Bool = false,
+        foregroundColor: NSColor? = nil
     ) -> NSImage {
         let size = NSSize(width: compositeIconWidth, height: compositeIconHeight)
         let symbolName = isCollapsed ? "chevron.left" : "chevron.right"
         let symbolConfig = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
         let chevron = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(symbolConfig)
-        let preserveColor = !baseImage.isTemplate
+        let preserveColor = !baseImage.isTemplate || hasUnreadBadge || hasUpdateBadge
+        let arrowTint = foregroundColor ?? .labelColor
 
         let image = NSImage(size: size, flipped: false) { rect in
             if let chevron {
@@ -323,7 +412,7 @@ struct MenuBarCollapseState: Equatable {
                 if preserveColor {
                     let mask = NSImage(size: chevronSize, flipped: false) { mRect in
                         chevron.draw(in: mRect)
-                        NSColor.labelColor.setFill()
+                        arrowTint.setFill()
                         mRect.fill(using: .sourceAtop)
                         return true
                     }
@@ -335,7 +424,7 @@ struct MenuBarCollapseState: Equatable {
 
             // Subtle vertical hairline separating the collapse icon and NookBox icon.
             let dividerColor: NSColor = preserveColor
-                ? NSColor.labelColor.withAlphaComponent(0.28)
+                ? arrowTint.withAlphaComponent(0.28)
                 : NSColor.black.withAlphaComponent(0.28)
             dividerColor.setFill()
             let dividerRect = NSRect(
@@ -358,7 +447,33 @@ struct MenuBarCollapseState: Equatable {
                 width: drawSize.width,
                 height: drawSize.height
             )
-            baseImage.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+            if baseImage.isTemplate && preserveColor {
+                let tintedIcon = NSImage(size: drawSize, flipped: false) { iRect in
+                    baseImage.draw(in: iRect)
+                    arrowTint.setFill()
+                    iRect.fill(using: .sourceAtop)
+                    return true
+                }
+                tintedIcon.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+            } else {
+                baseImage.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+            }
+
+            if hasUnreadBadge {
+                let dotRect = NSRect(x: arrowSlotWidth - 7.5, y: rect.height - 7.5, width: 7.0, height: 7.0)
+                NSColor.white.withAlphaComponent(0.95).setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+                NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).setFill()
+                NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.9, dy: 0.9)).fill()
+            }
+
+            if hasUpdateBadge {
+                let dotRect = NSRect(x: rect.width - 7.5, y: rect.height - 7.5, width: 7.0, height: 7.0)
+                NSColor.white.withAlphaComponent(0.95).setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+                NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).setFill()
+                NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.9, dy: 0.9)).fill()
+            }
             return true
         }
         image.isTemplate = !preserveColor
@@ -571,15 +686,35 @@ private enum MenuBarIconScanner {
     }
 }
 
-/// Reads Dock tile badges (`AXStatusLabel`) off the main thread for apps that
-/// are currently hidden by menu bar collapse (e.g. WeChat, Feishu/Lark, QQ,
-/// Slack, Mail, Messages). Uses the existing Accessibility permission only.
+/// Reads unread message badges for collapsed apps from three complementary
+/// sources off the main thread:
+/// 1. LaunchServices `StatusLabel` (fast, zero extra permissions, unaffected by Dock AX quirks)
+/// 2. Dock `AXStatusLabel` (Accessibility fallback)
+/// 3. Menu bar `AXExtrasMenuBar` title/description/value for known messaging apps
+///    (catches apps like WeChat showing `[WeChat] 2` even if their Dock badge is disabled)
 private enum DockUnreadBadgeScanner {
     struct Target: Sendable {
         let bundleID: String
         let appName: String
+        let bundleFileName: String?
+        let pid: pid_t
         let normalizedAppPath: String?
     }
+
+    private typealias CopyRunningFn = @convention(c) (Int32, Int64) -> Unmanaged<CFArray>?
+    private typealias CopyInfoFn = @convention(c) (Int32, AnyObject, CFArray?) -> Unmanaged<CFDictionary>?
+
+    private static let lsFunctions: (copyRunning: CopyRunningFn, copyInfo: CopyInfoFn)? = {
+        guard let handle = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_NOW),
+              let symRunning = dlsym(handle, "_LSCopyRunningApplicationArray"),
+              let symInfo = dlsym(handle, "_LSCopyApplicationInformation") else {
+            return nil
+        }
+        return (
+            unsafeBitCast(symRunning, to: CopyRunningFn.self),
+            unsafeBitCast(symInfo, to: CopyInfoFn.self)
+        )
+    }()
 
     private static let scanQueue = DispatchQueue(
         label: "dev.nookbox.menuBarCollapse.dockBadges",
@@ -587,7 +722,7 @@ private enum DockUnreadBadgeScanner {
     )
 
     static func scan(
-        dockPID: pid_t,
+        dockPID: pid_t?,
         targets: [Target],
         completion: @escaping @MainActor @Sendable ([MenuBarUnreadItem]) -> Void
     ) {
@@ -598,69 +733,143 @@ private enum DockUnreadBadgeScanner {
             return
         }
         scanQueue.async {
-            guard AXIsProcessTrusted() else {
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { completion([]) }
-                }
-                return
-            }
-
-            let targetByPath = Dictionary(
-                targets.compactMap { t in t.normalizedAppPath.map { ($0, t) } },
+            let targetByBundle = Dictionary(
+                targets.map { ($0.bundleID, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            let targetByName = Dictionary(
-                targets.map { ($0.appName.lowercased(), $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
+            var foundByBundle: [String: MenuBarUnreadItem] = [:]
 
-            let dockApp = AXUIElementCreateApplication(dockPID)
-            AXUIElementSetMessagingTimeout(dockApp, 0.25)
-            guard let dockChildren = copyChildren(dockApp) else {
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { completion([]) }
+            // 1. LaunchServices StatusLabel (works without Accessibility and when Dock hides tiles).
+            for (bundleID, label) in readLaunchServicesBadges() {
+                if let target = targetByBundle[bundleID] {
+                    foundByBundle[bundleID] = MenuBarUnreadItem(
+                        bundleID: bundleID,
+                        appName: target.appName,
+                        badgeLabel: label
+                    )
                 }
-                return
             }
 
-            var found: [MenuBarUnreadItem] = []
-            var seen = Set<String>()
-            for list in dockChildren {
-                guard let items = copyChildren(list) else { continue }
-                for item in items {
-                    guard let badge = copyString(item, attribute: "AXStatusLabel")?
-                        .trimmingCharacters(in: .whitespacesAndNewlines),
-                        !badge.isEmpty else {
-                        continue
+            if AXIsProcessTrusted() {
+                // 2. Dock AXStatusLabel fallback for any target not yet reported.
+                let missingAfterLS = targets.filter { foundByBundle[$0.bundleID] == nil }
+                if let dockPID, !missingAfterLS.isEmpty {
+                    for item in readDockAXBadges(dockPID: dockPID, targets: missingAfterLS) {
+                        foundByBundle[item.bundleID] = item
                     }
+                }
 
-                    var matched: Target?
-                    if let url = copyURL(item, attribute: kAXURLAttribute) {
-                        let path = MenuBarCollapseState.normalizedAppPath(url)
-                        matched = targetByPath[path]
-                    }
-                    if matched == nil,
-                       let title = copyString(item, attribute: kAXTitleAttribute)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .lowercased() {
-                        matched = targetByName[title]
-                    }
-
-                    if let matched, seen.insert(matched.bundleID).inserted {
-                        found.append(MenuBarUnreadItem(
-                            bundleID: matched.bundleID,
-                            appName: matched.appName,
-                            badgeLabel: badge
-                        ))
+                // 3. Menu bar AX title/value fallback for known messaging apps (e.g. WeChat "2").
+                let missingMessaging = targets.filter {
+                    foundByBundle[$0.bundleID] == nil && MenuBarCollapseState.messagingBundleIDs.contains($0.bundleID)
+                }
+                for target in missingMessaging {
+                    if let label = readMenuBarUnreadLabel(pid: target.pid) {
+                        foundByBundle[target.bundleID] = MenuBarUnreadItem(
+                            bundleID: target.bundleID,
+                            appName: target.appName,
+                            badgeLabel: label
+                        )
                     }
                 }
             }
 
-            let sorted = found.sorted { $0.appName.localizedStandardCompare($1.appName) == .orderedAscending }
+            let sorted = foundByBundle.values.sorted {
+                $0.appName.localizedStandardCompare($1.appName) == .orderedAscending
+            }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { completion(sorted) }
             }
         }
+    }
+
+    private static func readLaunchServicesBadges() -> [String: String] {
+        guard let lsFunctions,
+              let apps = lsFunctions.copyRunning(-2, 0)?.takeRetainedValue() as? [AnyObject] else {
+            return [:]
+        }
+        var badges: [String: String] = [:]
+        for asn in apps {
+            guard let dict = lsFunctions.copyInfo(-2, asn, nil)?.takeRetainedValue() as? [String: Any],
+                  let bundleID = dict["CFBundleIdentifier"] as? String,
+                  let label = MenuBarCollapseState.extractStatusLabel(dict["StatusLabel"]) else {
+                continue
+            }
+            badges[bundleID] = label
+        }
+        return badges
+    }
+
+    private static func readDockAXBadges(dockPID: pid_t, targets: [Target]) -> [MenuBarUnreadItem] {
+        let targetByPath = Dictionary(
+            targets.compactMap { t in t.normalizedAppPath.map { ($0, t) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var targetByName: [String: Target] = [:]
+        for t in targets {
+            targetByName[t.appName.lowercased()] = t
+            if let fileName = t.bundleFileName?.lowercased() {
+                targetByName[fileName] = t
+            }
+        }
+
+        let dockApp = AXUIElementCreateApplication(dockPID)
+        AXUIElementSetMessagingTimeout(dockApp, 0.25)
+        guard let dockChildren = copyChildren(dockApp) else { return [] }
+
+        var found: [MenuBarUnreadItem] = []
+        var seen = Set<String>()
+        for list in dockChildren {
+            guard let items = copyChildren(list) else { continue }
+            for item in items {
+                guard let raw = copyAny(item, attribute: "AXStatusLabel"),
+                      let badge = MenuBarCollapseState.extractStatusLabel(raw) else {
+                    continue
+                }
+
+                var matched: Target?
+                if let url = copyURL(item, attribute: kAXURLAttribute) {
+                    let path = MenuBarCollapseState.normalizedAppPath(url)
+                    matched = targetByPath[path]
+                }
+                if matched == nil,
+                   let title = copyString(item, attribute: kAXTitleAttribute)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased() {
+                    matched = targetByName[title]
+                }
+
+                if let matched, seen.insert(matched.bundleID).inserted {
+                    found.append(MenuBarUnreadItem(
+                        bundleID: matched.bundleID,
+                        appName: matched.appName,
+                        badgeLabel: badge
+                    ))
+                }
+            }
+        }
+        return found
+    }
+
+    private static func readMenuBarUnreadLabel(pid: pid_t) -> String? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        var barRaw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, "AXExtrasMenuBar" as CFString, &barRaw) == .success,
+              let barRaw,
+              CFGetTypeID(barRaw) == AXUIElementGetTypeID(),
+              let items = copyChildren(barRaw as! AXUIElement) else {
+            return nil
+        }
+        for item in items {
+            for attr in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute] {
+                if let text = copyString(item, attribute: attr),
+                   let badge = MenuBarCollapseState.parseMenuBarUnreadLabel(text) {
+                    return badge
+                }
+            }
+        }
+        return nil
     }
 
     private static func copyChildren(_ element: AXUIElement) -> [AXUIElement]? {
@@ -670,6 +879,15 @@ private enum DockUnreadBadgeScanner {
               let children = raw as? [AXUIElement]
         else { return nil }
         return children
+    }
+
+    private static func copyAny(_ element: AXUIElement, attribute: String) -> Any? {
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success else {
+            return nil
+        }
+        return raw
     }
 
     private static func copyString(_ element: AXUIElement, attribute: String) -> String? {
@@ -1329,6 +1547,7 @@ final class MenuBarCollapseController: NSObject {
 
             if applyIfCollapsed && self.state.isCollapsed {
                 self.activateNativeAllowList(hiddenBundles: hidden)
+                self.pollUnreadBadges()
             }
         }
     }
@@ -1487,14 +1706,12 @@ final class MenuBarCollapseController: NSObject {
     }
 
     private func pollUnreadBadges() {
-        guard state.isEnabled, state.isCollapsed, !isScanningUnread, AXIsProcessTrusted() else {
+        guard state.isEnabled, state.isCollapsed, !isScanningUnread else {
             if !state.isCollapsed { setUnreadItems([]) }
             return
         }
-        guard let dockPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
-            .first?.processIdentifier else {
-            return
-        }
+        let dockPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+            .first?.processIdentifier
 
         let targetBundleIDs: Set<String>
         if engineKind == .nativeAllowList {
@@ -1523,10 +1740,13 @@ final class MenuBarCollapseController: NSObject {
                 return nil
             }
             let name = app.localizedName ?? bundleID
+            let bundleFileName = app.bundleURL?.deletingPathExtension().lastPathComponent
             let path = app.bundleURL.map { MenuBarCollapseState.normalizedAppPath($0) }
             return DockUnreadBadgeScanner.Target(
                 bundleID: bundleID,
                 appName: name,
+                bundleFileName: bundleFileName,
+                pid: app.processIdentifier,
                 normalizedAppPath: path
             )
         }

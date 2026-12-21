@@ -2,6 +2,26 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.8] - 2026-12-21
+
+### 中文
+
+#### 修复的 Bug
+- 修复微信等已收起应用有新消息时，`< | [N]` 收缩箭头上不显示红点标记的问题：
+  - 将未读红点与更新红点直接合成绘制到 `< | [N]` 的 `NSImage` 中（自动适配深浅及 `.vibrantDark` 毛玻璃外观），避免 macOS 27 `MenuBarAgent` 裁剪或跳过 `NSStatusBarButton` 子视图。
+  - 将未读检测升级为 3 路合并（LaunchServices `StatusLabel` → Dock `AXStatusLabel` 路径/本地化名/文件名匹配 → 微信/飞书/QQ/钉钉/企业微信/Slack/Telegram/Discord/Teams/邮件/信息等应用的菜单栏 `AXExtrasMenuBar` 未读数字解析，自动过滤 `0`、`7°C`、`100%`、`12:17`），即使关闭了 Dock 角标也能正确触发提示。
+  - 收起扫描完成时立即触发一次未读检测，减少等待延迟。
+
+---
+
+### English
+
+#### Bug Fixes
+- **Fixed missing unread red dot on the collapse arrow for WeChat and other hidden apps**:
+  - Rendered both the unread message dot and update dot directly into the composite `< | [N]` `NSImage` (adapting to `.darkAqua` / `.vibrantDark` appearances) so macOS 27 `MenuBarAgent` cannot clip or skip `NSStatusBarButton` subviews.
+  - Upgraded unread detection to a 3-source pipeline: LaunchServices `StatusLabel` (zero extra permissions), Dock `AXStatusLabel` (matching by app path, localized name, and bundle filename), and `AXExtrasMenuBar` unread count parsing for major messaging apps (WeChat, Feishu/Lark, QQ, DingTalk, WeCom, Slack, Telegram, Discord, Teams, Mail, Messages) while filtering out `0`, temperatures, percentages, and timestamps.
+  - Triggered an immediate unread check right after collapse scanning finishes.
+
 ## [v0.2.7] - 2026-12-21
 
 ### 中文
