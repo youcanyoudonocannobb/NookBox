@@ -12,6 +12,109 @@ enum ScrollWindowPolicy {
     }
 }
 
+/// Identifies remote desktop and virtualization clients whose captured frames
+/// arrive over a lossy, higher-latency video/tile stream (H.264, AVC, RemoteFX,
+/// VNC) and whose scroll input works best with discrete wheel ticks.
+enum ScrollRemoteAppPolicy {
+    private static let knownBundleIDs: Set<String> = [
+        // Microsoft Windows App / Remote Desktop
+        "com.microsoft.rdc.macos",
+        "com.microsoft.rdc.osx.beta",
+        "com.microsoft.rdc.macos.beta",
+        "com.microsoft.windowsapp",
+        // macOS Screen Sharing / VNC
+        "com.apple.screensharing",
+        "com.realvnc.vncviewer",
+        // Popular remote desktop tools
+        "com.youqu.todesk.mac",
+        "com.youqu.todesk",
+        "com.todesk.mac",
+        "com.netease.uuremote",
+        "com.oray.sunlogin.macclient",
+        "com.carriez.rustdesk",
+        "com.philandro.anydesk",
+        "com.teamviewer.teamviewer",
+        "com.parsec.mac",
+        "tv.parsec.www",
+        "com.p5sys.jump.mac.viewer",
+        "com.p5sys.jump.mac.viewer.web",
+        "com.splashtop.stb",
+        "com.splashtop.business",
+        "com.moonlight-stream.moonlight",
+        // Enterprise VDI & virtualization
+        "com.vmware.horizon",
+        "com.omnissa.horizon.client.mac",
+        "com.vmware.fusion",
+        "com.citrix.receiver.icaviewer.mac",
+        "com.citrix.receiver.nomas",
+        "com.parallels.desktop.console",
+        "com.utmapp.utm",
+        "com.lemonmojo.royaltsx.app",
+        "com.freerdp.macfreerdp",
+        "org.freerdp.mac"
+    ]
+
+    static func isRemoteDesktop(bundleID: String?, appName: String? = nil) -> Bool {
+        if let id = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !id.isEmpty {
+            if knownBundleIDs.contains(id) { return true }
+            if id.hasPrefix("com.microsoft.rdc.") || id.contains(".remotedesktop") { return true }
+        }
+        if let name = appName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !name.isEmpty {
+            if name == "windows app" || name.contains("microsoft remote desktop") || name.contains("远程桌面") {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+/// Adaptive timing and distance thresholds tuned for local vs remote desktop capture.
+struct ScrollCaptureTiming: Equatable {
+    let isRemoteDesktop: Bool
+    let postScrollInitialWaitMS: Int
+    let waitForChangeTimeoutMS: Int
+    let waitForChangePollMS: Int
+    let settlePollMS: Int
+    let settleMaxPolls: Int
+    let settleDistance: Double
+    let unchangedLimit: Int
+    let autoStepPixels: Int
+    let autoNotches: Int
+    let recoveryNotchesCap: Int
+
+    static let local = ScrollCaptureTiming(
+        isRemoteDesktop: false,
+        postScrollInitialWaitMS: 350,
+        waitForChangeTimeoutMS: 0,
+        waitForChangePollMS: 0,
+        settlePollMS: 130,
+        settleMaxPolls: 12,
+        settleDistance: 1.3,
+        unchangedLimit: 3,
+        autoStepPixels: 240,
+        autoNotches: 2,
+        recoveryNotchesCap: 2
+    )
+
+    static let remoteDesktop = ScrollCaptureTiming(
+        isRemoteDesktop: true,
+        postScrollInitialWaitMS: 220,
+        waitForChangeTimeoutMS: 1100,
+        waitForChangePollMS: 90,
+        settlePollMS: 140,
+        settleMaxPolls: 14,
+        settleDistance: 2.6,
+        unchangedLimit: 4,
+        autoStepPixels: 180,
+        autoNotches: 2,
+        recoveryNotchesCap: 2
+    )
+
+    static func forApp(isRemoteDesktop: Bool) -> Self {
+        isRemoteDesktop ? .remoteDesktop : .local
+    }
+}
+
 enum ScrollStitchError: LocalizedError {
     case invalidImage, changedSize, limit, noImage, noProgress, targetUnavailable
     var errorDescription: String? {
@@ -137,7 +240,7 @@ struct ScrollFrameSample {
         return Double(error) / Double(max(1, count))
     }
 
-    func displacement(to next: Self) -> Int? {
+    func displacement(to next: Self, remoteDesktop: Bool = false) -> Int? {
         guard height == next.height else { return nil }
         // Pass 1: strict full-width match (preserves exact pixel accuracy and
         // edge-only line numbers).
@@ -150,8 +253,98 @@ struct ScrollFrameSample {
         // by subpixel offsets. Retry excluding the rightmost ~8% scrollbar strip
         // with slightly relaxed per-row tolerance and stricter uniqueness.
         guard width > 40 else { return nil }
-        return matchDisplacement(to: next, maxColumn: width - 20, rowThreshold: 6.5,
-                                 maxRunnerUpRatio: 0.72, minimumTextured: 10)
+        if let relaxed = matchDisplacement(to: next, maxColumn: width - 20, rowThreshold: 6.5,
+                                           maxRunnerUpRatio: 0.72, minimumTextured: 10) {
+            return relaxed
+        }
+        // Pass 3 (remote desktop only): Windows App / RDP / VNC / ToDesk stream
+        // lossy H.264/AVC/ClearCodec frames with chroma ringing, baked-in remote
+        // cursors, blinking carets, and wider Windows scrollbars. Keep row
+        // comparisons untrimmed so unique left-edge line numbers still count,
+        // absorb codec ringing via a relaxed row threshold, and score by overall
+        // overlap match ratio with early exit so a single stationary remote
+        // cursor cannot break a long overlap run.
+        guard remoteDesktop else { return nil }
+        let remoteMaxColumn = max(20, width - 26)
+        return matchRemoteDisplacement(to: next, maxColumn: remoteMaxColumn,
+                                       rowThreshold: 14.0, minimumMatchRatio: 0.90,
+                                       minimumTextured: 12)
+    }
+
+    private func matchRemoteDisplacement(to next: Self, maxColumn: Int, rowThreshold: Double,
+                                         minimumMatchRatio: Double, minimumTextured: Int) -> Int? {
+        let maximum = height * 90 / 100
+        guard maximum >= 4 else { return nil }
+        let minimumRun = max(48, min(height / 7, 130))
+        let footer = fixedFooter(comparedTo: next, maxColumn: maxColumn, remoteDesktop: true)
+
+        func rowError(oldRow: Int, newRow: Int) -> Double {
+            var error = 0, count = 0
+            for column in stride(from: 2, to: maxColumn, by: 2) {
+                let lhs = Int(pixels[oldRow * width + column])
+                let rhs = Int(next.pixels[newRow * width + column])
+                if abs(lhs - background[oldRow]) < 12 && abs(rhs - next.background[newRow]) < 12 { continue }
+                error += min(100, abs(lhs - rhs))
+                count += 1
+            }
+            return count > 0 ? Double(error) / Double(count) : 0
+        }
+
+        var best: (shift: Int, ratio: Double, matched: Int, textured: Int)?
+        var runnerUp: (ratio: Double, matched: Int)?
+        for shift in 2...maximum {
+            let overlap = height - shift - footer
+            guard overlap >= minimumRun else { continue }
+            let maxBad = overlap - Int(ceil(Double(overlap) * minimumMatchRatio))
+            var matched = 0, bad = 0, textured = 0
+            var aborted = false
+            for row in 0..<overlap {
+                if rowError(oldRow: shift + row, newRow: row) < rowThreshold {
+                    matched += 1
+                    if contrast[shift + row] >= 10 || next.contrast[row] >= 10 { textured += 1 }
+                } else {
+                    bad += 1
+                    if bad > maxBad {
+                        aborted = true
+                        break
+                    }
+                }
+            }
+            guard !aborted, textured >= minimumTextured else { continue }
+            let ratio = Double(matched) / Double(overlap)
+            if let current = best {
+                // Among shifts that clear `minimumMatchRatio`, prefer the one with
+                // substantially more matched rows (a shorter periodic tail carries
+                // far less unique evidence than the full overlap).
+                let isBetter = matched > current.matched + 16 ||
+                    (abs(matched - current.matched) <= 16 && ratio > current.ratio)
+                if isBetter {
+                    if abs(shift - current.shift) > 8 {
+                        if let existing = runnerUp {
+                            if current.matched > existing.matched { runnerUp = (current.ratio, current.matched) }
+                        } else {
+                            runnerUp = (current.ratio, current.matched)
+                        }
+                    }
+                    best = (shift, ratio, matched, textured)
+                } else if abs(shift - current.shift) > 8 {
+                    if let existing = runnerUp {
+                        if matched > existing.matched { runnerUp = (ratio, matched) }
+                    } else {
+                        runnerUp = (ratio, matched)
+                    }
+                }
+            } else {
+                best = (shift, ratio, matched, textured)
+            }
+        }
+        guard let best else { return nil }
+        if let runnerUp,
+           runnerUp.ratio >= best.ratio - 0.03,
+           Double(runnerUp.matched) >= Double(best.matched) * 0.70 {
+            return nil
+        }
+        return best.shift
     }
 
     private func matchDisplacement(to next: Self, maxColumn: Int, rowThreshold: Double,
@@ -220,15 +413,32 @@ struct ScrollFrameSample {
         return best.shift
     }
 
-    func fixedFooter(comparedTo next: Self, maxColumn: Int? = nil) -> Int {
+    func fixedFooter(comparedTo next: Self, maxColumn: Int? = nil, remoteDesktop: Bool = false) -> Int {
         let limit = maxColumn ?? (width - 2)
-        let threshold = max(1, (limit - 2) / 2)
+        let sampledColumns = max(1, (limit - 2) / 2)
         var rows = 0, textured = 0
         for row in stride(from: height - 1, through: height * 4 / 5, by: -1) {
-            let error = stride(from: 2, to: limit, by: 2).reduce(0) {
-                $0 + abs(Int(pixels[row * width + $1]) - Int(next.pixels[row * width + $1]))
+            if !remoteDesktop {
+                let error = stride(from: 2, to: limit, by: 2).reduce(0) {
+                    $0 + abs(Int(pixels[row * width + $1]) - Int(next.pixels[row * width + $1]))
+                }
+                if error > sampledColumns { break }
+            } else {
+                // Under RDP/H.264 compression, a static footer still fluctuates by
+                // a few gray levels and may contain a blinking clock/status icon.
+                var matching = 0
+                var error = 0
+                var count = 0
+                for column in stride(from: 2, to: limit, by: 2) {
+                    let diff = min(100, abs(Int(pixels[row * width + column]) - Int(next.pixels[row * width + column])))
+                    if diff <= 14 { matching += 1 }
+                    error += diff
+                    count += 1
+                }
+                let matchRatio = Double(matching) / Double(max(1, count))
+                let meanError = Double(error) / Double(max(1, count))
+                if matchRatio < 0.90 && meanError > 6.0 { break }
             }
-            if error > threshold { break }
             rows += 1
             if contrast[row] > 20 { textured += 1 }
         }
@@ -239,6 +449,7 @@ struct ScrollFrameSample {
 struct ScrollStitcher {
     var maximumPixels = 32_000_000
     var maximumHeight = 30_000
+    var remoteDesktopMode = false
     private(set) var width = 0
     private(set) var height = 0
     private(set) var frameCount = 0
@@ -264,9 +475,13 @@ struct ScrollStitcher {
             return .first
         }
         guard image.width == width, image.height == lastFrame.height else { throw ScrollStitchError.changedSize }
-        if previous.distance(to: sample) < 0.8 { return .unchanged }
-        guard let shift = previous.displacement(to: sample) else {
-            if sample.displacement(to: previous) != nil { return .backwards }
+        let unchangedThreshold = remoteDesktopMode ? 2.2 : 0.8
+        if previous.distance(to: sample) < unchangedThreshold { return .unchanged }
+        guard let shift = previous.displacement(to: sample, remoteDesktop: remoteDesktopMode) else {
+            // Do not let the relaxed remote-desktop Pass 3 matcher fabricate a
+            // `.backwards` hit on a short periodic tail of a disjoint frame;
+            // returning `.noOverlap` lets gap recovery step back cleanly.
+            if sample.displacement(to: previous, remoteDesktop: false) != nil { return .backwards }
             return .noOverlap
         }
         guard shift > 0 else { return .backwards }
@@ -274,7 +489,7 @@ struct ScrollStitcher {
             throw ScrollStitchError.limit
         }
         if frameCount == 1 {
-            footerHeight = previous.fixedFooter(comparedTo: sample)
+            footerHeight = previous.fixedFooter(comparedTo: sample, remoteDesktop: remoteDesktopMode)
             if footerHeight > 0 {
                 strips = [try copyRows(lastFrame, start: 0, count: lastFrame.height - footerHeight)]
             }
@@ -347,6 +562,10 @@ struct ScrollStitcher {
 
 actor ScrollCaptureAssembler {
     private var stitcher = ScrollStitcher()
+
+    func setRemoteDesktopMode(_ enabled: Bool) {
+        stitcher.remoteDesktopMode = enabled
+    }
 
     func append(_ image: CGImage) throws -> (ScrollAppendResult, Int, Int, Int) {
         let result = try stitcher.append(image)

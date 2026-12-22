@@ -38,7 +38,7 @@ struct ClipboardChecks {
         return NSImage(cgImage: context.makeImage()!, size: CGSize(width: 64, height: 32))
     }
 
-    static func richTextAndPersistence() throws {
+    static func richTextAndPersistence() async throws {
         let f = Fixture(); defer { f.clean() }
         let history = f.history
         let values = [NSPasteboard.PasteboardType.string.rawValue: Data("Clipboard fixture 中文".utf8),
@@ -46,6 +46,7 @@ struct ClipboardChecks {
         let snapshot = ClipboardSnapshot(items: [values, ["local.nookbox.custom": Data([1, 2, 3, 4])]])
         try snapshot.write(to: f.board)
         history.poll()
+        await history.waitForPendingCapture()
         try require(history.entries.count == 1 && history.entries[0].kind == .text, "Observe a system-style copy")
         let reopened = ClipboardHistory(directory: f.folder, pasteboard: f.board, preferences: f.defaults)
         f.board.clearContents(); f.board.setString("Replace current contents", forType: .string)
@@ -53,6 +54,7 @@ struct ClipboardChecks {
         let restored = ClipboardSnapshot.read(f.board)!
         try require(restored.items == snapshot.items, "Restore every pasteboard item and representation after relaunch")
         reopened.captureCurrent()
+        await reopened.waitForPendingCapture()
         try require(reopened.entries.count == 1, "Re-copy must not duplicate history")
     }
 
@@ -95,7 +97,7 @@ struct ClipboardChecks {
         try require(ClipboardSnapshot.read(f.board)?.fileURLs == [gif], "History must re-copy the original GIF file")
     }
 
-    static func retentionAndInFlightMedia() throws {
+    static func retentionAndInFlightMedia() async throws {
         let f = Fixture(); defer { f.clean() }
         let history = ClipboardHistory(directory: f.folder, pasteboard: f.board, preferences: f.defaults, limit: 1)
         let media = try history.makeMediaURL(fileExtension: "mp4")
@@ -114,17 +116,19 @@ struct ClipboardChecks {
         try Data("external file fixture".utf8).write(to: external)
         try ClipboardSnapshot.file(external).write(to: f.board)
         history.captureCurrent()
+        await history.waitForPendingCapture()
         history.clear()
         try require(FileManager.default.fileExists(atPath: external.path), "Never delete an original copied file")
     }
 
-    static func concealedAndCorruptData() throws {
+    static func concealedAndCorruptData() async throws {
         let f = Fixture(); defer { f.clean() }
         try f.history.copyText("public fixture")
         let concealed = ClipboardSnapshot(items: [[NSPasteboard.PasteboardType.string.rawValue: Data("synthetic private fixture".utf8),
             "org.nspasteboard.ConcealedType": Data([1])]])
         try concealed.write(to: f.board)
         f.history.poll()
+        await f.history.waitForPendingCapture()
         try require(f.history.entries.count == 1 && f.history.entries[0].summary == "public fixture",
                     "Do not retain content marked concealed by its source")
         let corrupt = Data("not a clipboard history index".utf8)
@@ -136,11 +140,12 @@ struct ClipboardChecks {
                     "Preserve a corrupt index while keeping clipboard copy available")
     }
 
-    static func missingFilesAndNavigation() throws {
+    static func missingFilesAndNavigation() async throws {
         let f = Fixture(); defer { f.clean() }
         try f.history.copyText("First fixture")
         try f.history.copyText("Second fixture")
         f.history.prepareForDisplay()
+        await f.history.waitForPendingCapture()
         f.history.moveSelection(1)
         try require(f.history.entries[1].id == f.history.selectedID, "Keyboard navigation selects older content")
         f.history.search = "First"
@@ -149,6 +154,7 @@ struct ClipboardChecks {
         try Data("file fixture".utf8).write(to: file)
         try ClipboardSnapshot.file(file).write(to: f.board)
         f.history.captureCurrent()
+        await f.history.waitForPendingCapture()
         let entry = f.history.entries[0]
         try FileManager.default.removeItem(at: file)
         try f.history.copyText("preserve current clipboard")
@@ -407,6 +413,153 @@ struct ClipboardChecks {
                     "Image hover preview data carries the full-resolution image")
     }
 
+    static func stalledRemotePasteboardTimesOutAndSkipsRetry() async throws {
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            var readCalls = 0
+            var shouldTimeout = true
+            func nextAttempt() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                readCalls += 1
+                return shouldTimeout
+            }
+            var calls: Int { lock.lock(); defer { lock.unlock() }; return readCalls }
+            func setShouldTimeout(_ value: Bool) { lock.lock(); defer { lock.unlock() }; shouldTimeout = value }
+        }
+        let state = State()
+        let f = Fixture(); defer { f.clean() }
+        let history = ClipboardHistory(
+            directory: f.folder,
+            pasteboard: f.board,
+            preferences: f.defaults,
+            readTimeout: 0.12,
+            selectionReadTimeout: 0.12,
+            snapshotReader: { boardName, forRestoration, timeout in
+                if state.nextAttempt() {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    return .timedOut
+                }
+                return await ClipboardSnapshot.readWithTimeout(pasteboardName: boardName,
+                                                               forRestoration: forRestoration,
+                                                               timeout: timeout)
+            }
+        )
+        defer { history.stop() }
+
+        f.board.clearContents()
+        f.board.setString("blocked remote copy", forType: .string)
+        let started = Date()
+        history.poll()
+        try require(Date().timeIntervalSince(started) < 0.05,
+                    "poll() must return immediately without blocking the main actor")
+        await history.waitForPendingCapture()
+        try require(history.entries.isEmpty && history.message.contains("超时"),
+                    "Timed-out remote copy must not freeze or record garbage; got '\(history.message)'")
+        try require(state.calls == 1, "Expected exactly 1 read attempt, got \(state.calls)")
+
+        // Polling again on the exact same stalled changeCount must skip immediately.
+        history.poll()
+        await history.waitForPendingCapture()
+        try require(state.calls == 1,
+                    "Stalled changeCount must be skipped on subsequent polls")
+
+        // A normal copy with a new changeCount must recover cleanly.
+        state.setShouldTimeout(false)
+        f.board.clearContents()
+        f.board.setString("local recovery text", forType: .string)
+        history.poll()
+        await history.waitForPendingCapture()
+        try require(history.entries.count == 1 && history.entries[0].summary == "local recovery text",
+                    "Clipboard history must recover once a normal copy arrives")
+    }
+
+    static func selectionCopyTimeoutAndWorkerCap() async throws {
+        final class Toggle: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+            func set(_ next: Bool) { lock.lock(); defer { lock.unlock() }; value = next }
+        }
+        let f = Fixture(); defer { f.clean() }
+        // 1. Pre-copy snapshot timeout must abort cleanly without blocking or sticking `readingSelection`.
+        let backupTimeoutHistory = ClipboardHistory(
+            directory: f.folder,
+            pasteboard: f.board,
+            preferences: f.defaults,
+            selectionReadTimeout: 0.1,
+            snapshotReader: { _, _, _ in .timedOut }
+        )
+        defer { backupTimeoutHistory.stop() }
+        let backupResult = await backupTimeoutHistory.textFromSelectionCopy(sourceID: "com.microsoft.rdc.macos",
+                                                                            stillFocused: { true }) { _ in
+            _ = f.board.setString("should not run", forType: .string)
+            return true
+        }
+        try require(backupResult == nil && backupTimeoutHistory.lastSelectionReadTimedOut,
+                    "Timed-out restoration snapshot must abort selection copy cleanly")
+
+        // 2. Post-copy selection read timeout must return nil, set flag, and release `readingSelection`.
+        let allowRead = Toggle()
+        let selectionTimeoutHistory = ClipboardHistory(
+            directory: f.folder,
+            pasteboard: f.board,
+            preferences: f.defaults,
+            selectionReadTimeout: 0.1,
+            selectionReader: { boardName, sourceID, timeout in
+                if !allowRead.get() { return .timedOut }
+                return await ClipboardSnapshot.readSelectionTextWithTimeout(pasteboardName: boardName,
+                                                                            sourceID: sourceID,
+                                                                            timeout: timeout)
+            }
+        )
+        defer { selectionTimeoutHistory.stop() }
+        try ClipboardSnapshot(items: [["public.utf8-plain-text": Data("existing".utf8)]]).write(to: f.board)
+        let timedOut = await selectionTimeoutHistory.textFromSelectionCopy(sourceID: "com.microsoft.rdc.macos",
+                                                                           stillFocused: { true }) { _ in
+            f.board.clearContents()
+            f.board.setString("blocked", forType: .string)
+            return true
+        }
+        try require(timedOut == nil && selectionTimeoutHistory.lastSelectionReadTimedOut,
+                    "Timed-out selection read must set lastSelectionReadTimedOut and return nil")
+
+        allowRead.set(true)
+        let recovered = await selectionTimeoutHistory.textFromSelectionCopy(sourceID: "local.app",
+                                                                            stillFocused: { true }) { _ in
+            f.board.clearContents()
+            f.board.setString("recovered selection", forType: .string)
+            return true
+        }
+        try require(recovered == "recovered selection" && !selectionTimeoutHistory.lastSelectionReadTimedOut,
+                    "Selection copy must recover cleanly after a prior timeout")
+
+        // 3. Dedicated runner must cap active workers and return `.busy` instead of spawning unbounded threads.
+        let runner = PasteboardReadRunner(maxWorkers: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let started = DispatchSemaphore(value: 0)
+        let firstTask = Task.detached {
+            await runner.run(timeout: 0.25) { () -> String? in
+                started.signal()
+                _ = gate.wait(timeout: .now() + 0.6)
+                return "done"
+            }
+        }
+        let waited = await Task.detached { started.wait(timeout: .now() + 1) }.value
+        try require(waited == .success, "Stalled worker must start promptly")
+        let second = await runner.run(timeout: 0.12) { () -> String? in "never" }
+        guard case .busy = second else {
+            gate.signal()
+            _ = await firstTask.value
+            throw Failure(message: "Runner must return .busy when capped workers are stalled")
+        }
+        let first = await firstTask.value
+        guard case .timedOut = first else {
+            gate.signal()
+            throw Failure(message: "Stalled worker call must return .timedOut promptly")
+        }
+        gate.signal()
+    }
+
     static func main() async {
         let unchanged = NSPasteboard.general.changeCount
         let checks: [(String, () async throws -> Void)] = [
@@ -414,6 +567,8 @@ struct ClipboardChecks {
             ("dropped_copy_is_retried_on_the_second_attempt", droppedCopyIsRetriedOnTheSecondAttempt),
             ("moved_pasteboard_without_types_does_not_retry", movedPasteboardWithoutTypesDoesNotRetry),
             ("unreadable_clipboard_still_reads_the_selection", unreadableClipboardStillReadsTheSelection),
+            ("stalled_remote_pasteboard_times_out_and_skips_retry", stalledRemotePasteboardTimesOutAndSkipsRetry),
+            ("selection_copy_timeout_and_worker_cap", selectionCopyTimeoutAndWorkerCap),
             ("image_copy_publishes_png_only", imageCopyPublishesPngOnly),
             ("rich_text_multiple_items_and_relaunch", richTextAndPersistence),
             ("image_pixels_thumbnail_and_deduplication", imageCopyAndPreview),

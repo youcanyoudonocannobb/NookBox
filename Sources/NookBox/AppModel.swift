@@ -1674,8 +1674,18 @@ final class AppModel: ObservableObject {
     }
 
     func translateClipboard(from pasteboard: NSPasteboard = .general) {
-        translateClipboardContent(image: NSImage(pasteboard: pasteboard),
-                                  text: pasteboard.string(forType: .string))
+        let boardName = pasteboard.name.rawValue
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await ClipboardSnapshot.readImageAndTextWithTimeout(pasteboardName: boardName, timeout: 0.6)
+            switch outcome {
+            case .value(let payload):
+                let image = payload?.0.flatMap { NSImage(data: $0) }
+                self.translateClipboardContent(image: image, text: payload?.1)
+            case .timedOut, .busy:
+                self.errorMessage = "剪贴板响应超时（当前应用或远程桌面可能禁止复制），请稍后重试。"
+            }
+        }
     }
 
     func translateClipboardContent(image clipboardImage: NSImage?, text clipboardText: String?) {

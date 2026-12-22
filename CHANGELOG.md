@@ -2,6 +2,42 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.11] - 2026-12-22
+
+### 中文
+
+#### 优化项
+- **优化远程桌面长截图（Windows App 等）**：
+  - 自动识别远程桌面客户端（`Windows App`、`ToDesk`、`UU远程`、屏幕共享 / VNC、Parsec、RustDesk、AnyDesk、TeamViewer、向日葵、Citrix、Horizon 等），本地原生应用策略保持不变。
+  - 自动滚动在远程桌面下改用离散滚轮刻度（`units: .line`、无阶段、单格间隔 `50ms`），并支持 `(.hid, .discreteLine)` → `(.hid, .continuousPixel)` → `(.pid, .discreteLine)` → `(.pid, .continuousPixel)` 多路回退与有效路径记忆。
+  - 针对 H.264 / AVC / ClearCodec 压缩噪点、静止远端光标及闪烁底栏新增 Pass 3 抗压缩匹配（保留左侧行号不裁剪，基于整体匹配率与早停机制，且反向回看仅走严格 Pass 1/2 防止误阻断回滚恢复）。
+  - 滚动后轮询等待远端画面变化（最长 `1100ms`）与渐进渲染稳定，手动模式同样支持帧稳定等待与 `acceptWithBridge` 桥接，状态栏提示「远程桌面模式」。
+
+#### 修复的 Bug
+- **修复远端禁用复制时快捷键复制导致剪贴板 / 主界面卡死**：
+  - 新增受控后台超时读取器 `PasteboardReadRunner`（独立线程、并发上限 `2`），避免延迟承诺或受阻的 `pboard` IPC 阻塞 `@MainActor` 或耗尽 Swift 协作线程池。
+  - `ClipboardSnapshot.read` 优先读取核心格式并支持 `deadline` 截断。
+  - 剪贴板轮询（`poll` / `captureCurrent` / `prepareForDisplay`）、划词翻译备份与读取（`textFromSelectionCopy`）及「翻译剪贴板」（`translateClipboard`）全部改为异步无阻塞超时读取；超时后跳过该 `changeCount`、连续超时退避冷却并在新复制到达后自动恢复，同时给出友好提示。
+  - `pruneMedia()` / `discardUnpublishedMedia(_:)` 改为基于内存维护的文件集合，不再在主线程同步读取系统剪贴板。
+
+---
+
+### English
+
+#### Improvements
+- **Optimized scrolling screenshots inside remote desktop apps (Windows App, etc.)**:
+  - Added automatic remote-client detection (`Windows App`, `ToDesk`, `UURemote`, Screen Sharing / VNC, Parsec, RustDesk, AnyDesk, TeamViewer, Sunlogin, Citrix, Horizon, etc.) while keeping local native apps unchanged.
+  - Switched remote auto-scroll to discrete wheel notches (`units: .line`, phase-less, `50ms` spacing) with multi-path fallback across `(.hid, .discreteLine)` → `(.hid, .continuousPixel)` → `(.pid, .discreteLine)` → `(.pid, .continuousPixel)` that remembers the working path.
+  - Added a Pass 3 lossy-codec matcher for remote desktops that tolerates H.264/AVC/ClearCodec ringing, stationary remote cursors, wider scrollbars, and flickering footers while preserving left-edge line numbers and preventing false `.backwards` hits from blocking gap recovery.
+  - Added adaptive post-scroll change polling (up to `1100ms`) and progressive-frame settling for both automatic and manual remote capture, with a `远程桌面模式` status hint.
+
+#### Bug Fixes
+- **Fixed clipboard / UI freeze when remote desktop disables copying**:
+  - Added `PasteboardReadRunner` (dedicated threads capped at `2` concurrent workers) so stalled/promised `pboard` IPC never blocks `@MainActor` or starves Swift's cooperative pool.
+  - Updated `ClipboardSnapshot.read` to prioritize core formats and honor a read `deadline`.
+  - Moved clipboard polling (`poll` / `captureCurrent` / `prepareForDisplay`), selection-copy backup/read (`textFromSelectionCopy`), and `translateClipboard` onto non-blocking timed reads with per-`changeCount` skipping, consecutive-timeout cooldown, automatic recovery, and a timeout alert suggesting screenshot OCR/translation.
+  - Switched `pruneMedia()` / `discardUnpublishedMedia(_:)` to track known clipboard file URLs in memory instead of performing synchronous main-thread `pboard` reads.
+
 ## [v0.2.10] - 2026-12-21
 
 ### 中文

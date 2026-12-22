@@ -258,6 +258,7 @@ final class ScrollCaptureController: ObservableObject {
     private var outputSize = CGSize.zero
     private var scrollPoint = CGPoint.zero
     private var clampedToWindow = false
+    private var isRemoteDesktop = false
     private var lastCandidate: ScrollFrameSample?
     private let holdKey = ScrollCaptureHoldKey()
     private var frameStream: ScrollFrameStream?
@@ -296,6 +297,12 @@ final class ScrollCaptureController: ObservableObject {
                     throw ScrollStitchError.targetUnavailable
                 }
                 sourceApplication = window.owningApplication?.applicationName ?? "选中的窗口"
+                let bundleID = window.owningApplication?.bundleIdentifier
+                    ?? NSRunningApplication(processIdentifier: target.processID)?.bundleIdentifier
+                let remoteDesktop = ScrollRemoteAppPolicy.isRemoteDesktop(bundleID: bundleID, appName: sourceApplication)
+                isRemoteDesktop = remoteDesktop
+                let timing = ScrollCaptureTiming.forApp(isRemoteDesktop: remoteDesktop)
+                await assembler.setRemoteDesktopMode(remoteDesktop)
                 // Capture the target window independently so floating controls and app switching cannot interrupt stitching.
                 let filter = SCContentFilter(desktopIndependentWindow: window)
                 let scale = CGFloat(filter.pointPixelScale)
@@ -344,7 +351,7 @@ final class ScrollCaptureController: ObservableObject {
                 // The controller is main-actor; read the point here so the
                 // nested functions do not touch isolated state.
                 let scrollLocation = scrollPoint
-                var delivery = ScrollDeliveryFallback()
+                var delivery = ScrollDeliveryFallback(remoteDesktop: remoteDesktop)
                 var needsPointerPlacement = mode == .automatic
                 var wasPaused = false
                 func post(_ event: CGEvent, to target: ScrollCaptureTarget) {
@@ -353,18 +360,56 @@ final class ScrollCaptureController: ObservableObject {
                     case .pid: event.postToPid(target.processID)
                     }
                 }
-                // One scroll step, delivered as a short trackpad-style gesture:
-                // a bare wheel event without phases is ignored by many scroll
-                // views, and Electron apps drop events posted to their pid.
-                func scroll(_ amount: Int, to target: ScrollCaptureTarget) async throws {
-                    let events = ScrollGesture.events(amount: amount, at: scrollLocation)
+                // One scroll step: continuous trackpad-style gestures for local
+                // macOS views, or discrete wheel ticks for remote desktop clients
+                // (Windows App / RDP, VNC, ToDesk, RustDesk) whose input bridge
+                // handles `units: .line` far more reliably than pixel phases.
+                func scroll(_ amount: Int, to target: ScrollCaptureTarget, maxNotches: Int? = nil) async throws {
+                    let events: [CGEvent]
+                    let spacing: Int
+                    switch delivery.mode {
+                    case .continuousPixel:
+                        events = ScrollGesture.events(amount: amount, at: scrollLocation)
+                        spacing = ScrollGesture.spacingMilliseconds
+                    case .discreteLine:
+                        let notches = ScrollGesture.notches(forPixels: amount,
+                                                            maximumNotches: maxNotches ?? timing.autoNotches)
+                        events = ScrollGesture.discreteEvents(notches: notches, at: scrollLocation)
+                        spacing = ScrollGesture.discreteSpacingMilliseconds
+                    }
                     guard !events.isEmpty else { throw ScrollStitchError.invalidImage }
                     for (index, event) in events.enumerated() {
                         post(event, to: target)
                         if index < events.count - 1 {
-                            try await Task.sleep(for: .milliseconds(ScrollGesture.spacingMilliseconds))
+                            try await Task.sleep(for: .milliseconds(spacing))
                         }
                     }
+                }
+
+                /// Captures a frame and, for remote desktop sessions where RDP/H.264
+                /// updates arrive late or progressively, waits briefly for a change
+                /// after scrolling instead of immediately counting a stale frame as bottom.
+                @MainActor
+                func captureAfterScroll() async throws -> CGImage {
+                    try await Task.sleep(for: .milliseconds(timing.postScrollInitialWaitMS))
+                    var frame = try await capture()
+                    guard timing.waitForChangeTimeoutMS > 0, let baseline = self.lastCandidate else {
+                        return frame
+                    }
+                    var elapsed = 0
+                    while elapsed < timing.waitForChangeTimeoutMS {
+                        if let sample = try? ScrollFrameSample(frame),
+                           sample.distance(to: baseline) > timing.settleDistance {
+                            return frame
+                        }
+                        try await Task.sleep(for: .milliseconds(timing.waitForChangePollMS))
+                        elapsed += timing.waitForChangePollMS
+                        if finishRequested { break }
+                        if let polled = try? await capture() {
+                            frame = polled
+                        }
+                    }
+                    return frame
                 }
 
                 /// Attempts to bridge a fast jump using intermediate frames
@@ -425,8 +470,10 @@ final class ScrollCaptureController: ObservableObject {
                         }
                         status = "滚动过快，正在小步回滚找回接点"
                         self.frameStream?.clearBuffer()
-                        try await scroll(amount, to: target)
-                        try await Task.sleep(for: .milliseconds(350))
+                        try await scroll(amount, to: target, maxNotches: timing.recoveryNotchesCap)
+                        if !timing.isRemoteDesktop {
+                            try await Task.sleep(for: .milliseconds(350))
+                        }
                     } else if mode == .automatic || heldScroll {
                         if paused {
                             wasPaused = true
@@ -457,18 +504,46 @@ final class ScrollCaptureController: ObservableObject {
                             ScrollGesture.movePointerInto(visibleBounds, target: scrollLocation)
                         }
                         self.frameStream?.clearBuffer()
-                        try await scroll(-Int(min(240, local.height * 0.25)), to: target)
-                        try await Task.sleep(for: .milliseconds(350))
+                        let stepAmount = -Int(min(CGFloat(timing.autoStepPixels), local.height * 0.25))
+                        try await scroll(stepAmount, to: target, maxNotches: timing.autoNotches)
+                        if !timing.isRemoteDesktop {
+                            try await Task.sleep(for: .milliseconds(350))
+                        }
                     } else {
                         // Manual mouse/trackpad scroll: consume 30 FPS SCStream
                         // frames as soon as they arrive (zero artificial 160ms lag),
                         // falling back to fast 45ms polling if streaming stopped.
                         if let activeStream = self.frameStream, activeStream.isActive {
-                            guard let streamed = await activeStream.nextFrame(timeoutMilliseconds: 100) else {
+                            guard var streamed = await activeStream.nextFrame(timeoutMilliseconds: 100) else {
                                 continue
                             }
+                            if timing.isRemoteDesktop,
+                               let base = self.lastCandidate,
+                               let firstSample = try? ScrollFrameSample(streamed),
+                               firstSample.distance(to: base) > timing.settleDistance {
+                                // Remote desktop tiles may arrive blurry/torn first and sharpen
+                                // 100–250ms later; wait briefly for consecutive frames to settle.
+                                var prevSample = firstSample
+                                for _ in 0..<4 {
+                                    guard let next = await activeStream.nextFrame(timeoutMilliseconds: 110) else {
+                                        break
+                                    }
+                                    streamed = next
+                                    if let nextSample = try? ScrollFrameSample(next) {
+                                        if prevSample.distance(to: nextSample) < timing.settleDistance {
+                                            break
+                                        }
+                                        prevSample = nextSample
+                                    }
+                                }
+                            }
                             consecutiveCaptureErrors = 0
-                            let result = try await accept(streamed)
+                            let result = timing.isRemoteDesktop
+                                ? try await acceptWithBridge(streamed)
+                                : try await accept(streamed)
+                            if let acceptedSample = try? ScrollFrameSample(streamed) {
+                                self.lastCandidate = acceptedSample
+                            }
                             switch result {
                             case .appended, .unchanged, .backwards:
                                 if recoveringGap {
@@ -489,7 +564,9 @@ final class ScrollCaptureController: ObservableObject {
                     if finishRequested { break }
                     let frame: CGImage
                     do {
-                        frame = try await capture()
+                        frame = (mode == .automatic || shouldRecover || heldScroll) && timing.isRemoteDesktop
+                            ? try await captureAfterScroll()
+                            : try await capture()
                         consecutiveCaptureErrors = 0
                     } catch is CancellationError {
                         throw CancellationError()
@@ -527,14 +604,17 @@ final class ScrollCaptureController: ObservableObject {
                         continue
                     }
                     let sample = try ScrollFrameSample(frame)
-                    if let lastCandidate, sample.distance(to: lastCandidate) > 1.3 {
+                    if let lastCandidate, sample.distance(to: lastCandidate) > timing.settleDistance {
                         self.lastCandidate = sample
                         var stable = false
-                        for _ in 0..<12 {
-                            try await Task.sleep(for: .milliseconds(130))
+                        var latestFrame = frame
+                        for _ in 0..<timing.settleMaxPolls {
+                            try await Task.sleep(for: .milliseconds(timing.settlePollMS))
                             guard let next = try? await capture() else { continue }
+                            latestFrame = next
                             let nextSample = try ScrollFrameSample(next)
-                            if let candidate = self.lastCandidate, candidate.distance(to: nextSample) < 1.3 {
+                            if let candidate = self.lastCandidate,
+                               candidate.distance(to: nextSample) < timing.settleDistance {
                                 let result = try await acceptWithBridge(next)
                                 if result == .noOverlap { recoveringGap = true }
                                 unchangedSteps = result == .unchanged ? unchangedSteps + 1 : 0
@@ -544,8 +624,16 @@ final class ScrollCaptureController: ObservableObject {
                             self.lastCandidate = nextSample
                         }
                         if !stable {
-                            paused = true
-                            status = "画面仍在变化，暂停后点击继续"
+                            if timing.isRemoteDesktop {
+                                // Remote video streams may shimmer slightly across P-frames;
+                                // try stitching the latest frame instead of stalling the capture.
+                                let result = try await acceptWithBridge(latestFrame)
+                                if result == .noOverlap { recoveringGap = true }
+                                unchangedSteps = result == .unchanged ? unchangedSteps + 1 : 0
+                            } else {
+                                paused = true
+                                status = "画面仍在变化，暂停后点击继续"
+                            }
                         }
                     } else {
                         self.lastCandidate = sample
@@ -555,14 +643,14 @@ final class ScrollCaptureController: ObservableObject {
                     }
                     // A step that changed nothing was either dropped by the app
                     // or the page is at its end. Immediately try the alternate
-                    // event path before reporting the bottom, so an ignored
-                    // path does not end the capture early.
+                    // event path/encoding before reporting the bottom, so an
+                    // ignored path does not end the capture early.
                     if unchangedSteps == 0 {
                         delivery.recordProgress()
                     } else if mode == .automatic, !recoveringGap, targetIsFront, CGPreflightPostEventAccess(),
                               delivery.shouldRetryAfterNoMovement() {
                         status = "页面没有滚动，正在重试…"
-                    } else if mode == .automatic && unchangedSteps >= 3 {
+                    } else if mode == .automatic && unchangedSteps >= timing.unchangedLimit {
                         status = "已到达页面底部"
                         break
                     }
@@ -676,9 +764,14 @@ final class ScrollCaptureController: ObservableObject {
         switch result {
         case .first, .appended:
             if mode == .automatic {
-                status = clampedToWindow ? "选区超出窗口，已按窗口内区域自动拼接" : "正在自动滚动拼接"
+                if isRemoteDesktop {
+                    status = clampedToWindow ? "远程桌面模式 · 已按窗口内区域自动拼接" : "远程桌面模式 · 正在等待画面稳定拼接"
+                } else {
+                    status = clampedToWindow ? "选区超出窗口，已按窗口内区域自动拼接" : "正在自动滚动拼接"
+                }
             } else {
                 status = holdKey.available ? L("按住 S 向下滚动，松开暂停，也可使用滚轮") :
+                    isRemoteDesktop ? "远程桌面模式 · 向下缓慢滚动，完成后点击完成" :
                     clampedToWindow ? "选区超出窗口，已按窗口内区域拼接 · 向下滚动，完成后点击完成" :
                     "向下缓慢滚动，完成后点击完成"
             }
