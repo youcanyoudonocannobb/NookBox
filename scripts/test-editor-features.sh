@@ -25,6 +25,7 @@ swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0"
     "$PROJECT_DIR/Sources/NookBox/DesktopOrganizerController.swift" \
     "$PROJECT_DIR/Sources/NookBox/SelectedTextReader.swift" \
     "$PROJECT_DIR/Sources/NookBox/AppRelauncher.swift" \
+    "$PROJECT_DIR/Sources/NookBox/ClipboardHistory.swift" \
     "$PROJECT_DIR/Sources/NookBox/AppModel.swift" \
     "$PROJECT_DIR/Sources/NookBox/OCRTools.swift" \
     "$PROJECT_DIR/Sources/NookBox/QRCodeTools.swift" \

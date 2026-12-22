@@ -384,6 +384,143 @@ struct ScrollCaptureChecks {
                     "Decimated frames must stay strictly ordered, got \(drained)")
     }
 
+    static func remoteDesktopPolicyAndEvents() throws {
+        for bundle in [
+            "com.microsoft.rdc.macos",
+            "com.microsoft.rdc.osx.beta",
+            "com.youqu.todesk.mac",
+            "com.netease.uuremote",
+            "com.apple.screensharing",
+            "com.parsec.mac",
+            "com.carriez.rustdesk"
+        ] {
+            try require(ScrollRemoteAppPolicy.isRemoteDesktop(bundleID: bundle),
+                        "Expected \(bundle) to be recognized as a remote desktop client")
+        }
+        try require(ScrollRemoteAppPolicy.isRemoteDesktop(bundleID: "com.example.unknown", appName: "Windows App"),
+                    "App name fallback should recognize Windows App")
+        for localBundle in ["com.apple.Safari", "com.google.Chrome", "com.apple.TextEdit", "com.microsoft.VSCode"] {
+            try require(!ScrollRemoteAppPolicy.isRemoteDesktop(bundleID: localBundle),
+                        "Local app \(localBundle) must not be misclassified as remote desktop")
+        }
+
+        let location = CGPoint(x: 640, y: 480)
+        try require(ScrollGesture.notches(forPixels: 0) == 0, "Zero pixels must map to zero notches")
+        try require(ScrollGesture.notches(forPixels: -180) == -2, "Auto remote step should map to -2 notches")
+        try require(ScrollGesture.notches(forPixels: 80, maximumNotches: 2) == 1, "Small recovery step should map to +1 notch")
+        try require(ScrollGesture.discreteEvents(notches: 0, at: location).isEmpty, "Zero notches must post no events")
+        let down = ScrollGesture.discreteEvents(notches: -2, at: location)
+        try require(down.count == 2, "Discrete -2 notches must produce 2 single-tick events")
+        try require(down.allSatisfy {
+            $0.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 &&
+            $0.getIntegerValueField(.scrollWheelEventScrollPhase) == 0 &&
+            $0.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -1 &&
+            $0.location == location &&
+            $0.flags.isEmpty
+        }, "Discrete wheel events must be non-continuous, phase-less line ticks")
+
+        var remoteFallback = ScrollDeliveryFallback(remoteDesktop: true)
+        try require(remoteFallback.path == .hid && remoteFallback.mode == .discreteLine,
+                    "Remote desktop scroll must start with HID discrete line ticks")
+        try require(remoteFallback.shouldRetryAfterNoMovement() &&
+                    remoteFallback.path == .hid && remoteFallback.mode == .continuousPixel,
+                    "First remote retry should try HID continuous pixel mode")
+        try require(remoteFallback.shouldRetryAfterNoMovement() &&
+                    remoteFallback.path == .pid && remoteFallback.mode == .discreteLine,
+                    "Second remote retry should try PID discrete line mode")
+        try require(remoteFallback.shouldRetryAfterNoMovement() &&
+                    remoteFallback.path == .pid && remoteFallback.mode == .continuousPixel,
+                    "Third remote retry should try PID continuous pixel mode")
+        try require(!remoteFallback.shouldRetryAfterNoMovement(),
+                    "Remote retry budget must terminate cleanly")
+        remoteFallback.recordProgress()
+        try require(remoteFallback.path == .pid && remoteFallback.mode == .continuousPixel && remoteFallback.retries == 0,
+                    "Progress must remember the working remote delivery path and mode")
+    }
+
+    /// Simulates Windows App / RDP H.264 compression noise, chroma ringing,
+    /// a baked-in remote mouse cursor, a moving scrollbar, and a flickering
+    /// fixed status bar footer.
+    static func remoteDesktopLossyCodecAndCursor() throws {
+        let source = retinaTextDocument()
+        let viewportHeight = 1000
+        let footer = frame(document(width: source.width, height: 28), offset: 0, height: 28)
+
+        func applyRemoteArtifacts(_ raw: CGImage, stepIndex: Int, noiseSeed: Int? = nil) -> CGImage {
+            let seed = noiseSeed ?? stepIndex
+            let w = raw.width, h = raw.height
+            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(raw, in: CGRect(x: 0, y: 0, width: w, height: h))
+            // Fixed footer (status bar) at the bottom.
+            ctx.draw(footer, in: CGRect(x: 0, y: 0, width: w, height: 28))
+            // Moving remote scrollbar thumb on the right edge.
+            ctx.setFillColor(CGColor(gray: 0.45, alpha: 0.9))
+            ctx.fill(CGRect(x: w - 34, y: h - 220 - stepIndex * 140, width: 22, height: 180))
+            // Baked-in remote mouse cursor sitting at a fixed screen spot over text.
+            ctx.setFillColor(CGColor(gray: 0.05, alpha: 1))
+            ctx.fill(CGRect(x: 420, y: h - 520, width: 18, height: 26))
+
+            guard let data = ctx.data else { return ctx.makeImage()! }
+            let buf = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
+            // Deterministic lossy codec shimmer (±7..±11 around glyphs & mild ±3 on flats).
+            for y in 0..<h {
+                let rowBias = ((y &* 2654435761 &+ seed &* 97) % 13) - 6
+                for x in 0..<w {
+                    let i = (y * w + x) * 4
+                    let luma = Int(buf[i])
+                    let delta: Int
+                    if luma < 220 {
+                        // Text/edge ringing: stronger per-frame difference.
+                        delta = (((x &* 17 &+ y &* 31 &+ seed &* 19) % 21) - 10)
+                    } else {
+                        // Mild flat-area quantization noise.
+                        delta = (rowBias / 3)
+                    }
+                    let v = UInt8(max(0, min(255, luma + delta)))
+                    buf[i] = v
+                    buf[i + 1] = v
+                    buf[i + 2] = v
+                }
+            }
+            return ctx.makeImage()!
+        }
+
+        var remoteStitcher = ScrollStitcher()
+        remoteStitcher.remoteDesktopMode = true
+        let offsets = [0, 260, 560, 860]
+        for (index, offset) in offsets.enumerated() {
+            let noisy = applyRemoteArtifacts(frame(source, offset: offset, height: viewportHeight), stepIndex: index)
+            let result = try remoteStitcher.append(noisy)
+            if index == 0 {
+                try require(result == .first, "First remote frame must start the stitch")
+            } else {
+                let expected = offset - offsets[index - 1]
+                try require(result == .appended(expected),
+                            "Remote desktop lossy frame at offset \(offset) must match exact shift \(expected), got \(result)")
+            }
+        }
+        try require(remoteStitcher.height == 1860,
+                    "Remote desktop stitch height must match total scroll with fixed footer appearing once, got \(remoteStitcher.height)")
+
+        // Static frame with pure codec shimmer must be treated as unchanged, not noOverlap.
+        let staticFrame = applyRemoteArtifacts(frame(source, offset: 860, height: viewportHeight), stepIndex: 3, noiseSeed: 99)
+        let unchanged = try remoteStitcher.append(staticFrame)
+        try require(unchanged == .unchanged,
+                    "Static remote frame with codec shimmer must be unchanged, got \(unchanged)")
+
+        // Disjoint frames on periodic Retina text must still be rejected in remote mode.
+        for badOffset in [1650, 1700, 1750] {
+            var disjoint = ScrollStitcher()
+            disjoint.remoteDesktopMode = true
+            _ = try disjoint.append(applyRemoteArtifacts(frame(source, offset: 0, height: 890), stepIndex: 0))
+            let lost = try disjoint.append(applyRemoteArtifacts(frame(source, offset: badOffset, height: 890), stepIndex: 1))
+            try require(lost == .noOverlap && disjoint.height == 890,
+                        "Remote mode must still reject disjoint periodic frames at \(badOffset), got \(lost)")
+        }
+    }
+
     @MainActor static func holdToScroll() throws {
         let key = ScrollCaptureHoldKey()
         let s = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_S), keyDown: true)!
@@ -421,6 +558,8 @@ struct ScrollCaptureChecks {
             ("scroll_delivery_fallback_alternates_and_resets", scrollDeliveryFallbackAlternatesAndResets),
             ("fast_scroll_with_overlay_scrollbar_and_large_jump", fastScrollWithOverlayScrollbarAndLargeJump),
             ("frame_buffer_preserves_bridge_when_saturated", frameBufferPreservesBridgeWhenSaturated),
+            ("remote_desktop_policy_and_discrete_events", remoteDesktopPolicyAndEvents),
+            ("remote_desktop_lossy_codec_and_cursor", remoteDesktopLossyCodecAndCursor),
             ("dock_stage_manager_and_invisible_windows_are_excluded", systemOverlaysCannotBeCaptureTargets)
         ]
         var failures = 0

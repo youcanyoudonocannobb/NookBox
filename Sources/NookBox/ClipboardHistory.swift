@@ -15,20 +15,120 @@ enum ClipboardFailure: LocalizedError {
     }
 }
 
-struct ClipboardSnapshot: Codable {
+enum ClipboardReadOutcome<Value: Sendable>: Sendable {
+    case value(Value?)
+    case timedOut
+    case busy
+}
+
+/// Runs potentially blocking AppKit pasteboard IPC reads off the main actor on
+/// a strictly capped pool of dedicated threads so a stalled/restricted remote
+/// desktop pasteboard (e.g. Windows App / RDP with clipboard disabled) can
+/// never freeze the UI or starve Swift's cooperative thread pool.
+final class PasteboardReadRunner: @unchecked Sendable {
+    static let shared = PasteboardReadRunner(maxWorkers: 2)
+
+    private let lock = NSLock()
+    private let maxWorkers: Int
+    private var activeWorkers = 0
+    private let timeoutQueue = DispatchQueue(label: "dev.nookbox.pasteboard-timeout", qos: .utility)
+
+    init(maxWorkers: Int = 2) {
+        self.maxWorkers = max(1, maxWorkers)
+    }
+
+    var activeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeWorkers
+    }
+
+    private final class CompletionBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var completed = false
+        func tryComplete() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if completed { return false }
+            completed = true
+            return true
+        }
+    }
+
+    func run<Value: Sendable>(timeout: TimeInterval,
+                              operation: @escaping @Sendable () -> Value?) async -> ClipboardReadOutcome<Value> {
+        let canStart: Bool = lock.withLock {
+            guard activeWorkers < maxWorkers else { return false }
+            activeWorkers += 1
+            return true
+        }
+        guard canStart else { return .busy }
+
+        let completion = CompletionBox()
+
+        return await withCheckedContinuation { continuation in
+            let finish: @Sendable (ClipboardReadOutcome<Value>) -> Void = { outcome in
+                if completion.tryComplete() {
+                    continuation.resume(returning: outcome)
+                }
+            }
+
+            let delay = max(0.05, timeout)
+            timeoutQueue.asyncAfter(deadline: .now() + delay) {
+                finish(.timedOut)
+            }
+
+            let thread = Thread { [weak self] in
+                let result = autoreleasepool { operation() }
+                self?.lock.withLock {
+                    if let self, self.activeWorkers > 0 { self.activeWorkers -= 1 }
+                }
+                finish(.value(result))
+            }
+            thread.name = "dev.nookbox.pasteboard-reader"
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
+}
+
+struct ClipboardSelectionReadResult: Sendable {
+    let text: String?
+    let hasDisallowedType: Bool
+    let foreignSource: Bool
+    let hasTypes: Bool
+}
+
+struct ClipboardSnapshot: Codable, Sendable {
     var items: [[String: Data]]
     static let maximumBytes = 64 * 1024 * 1024
 
-    static func read(_ pasteboard: NSPasteboard, forRestoration: Bool = false) -> Self? {
+    static func read(_ pasteboard: NSPasteboard, forRestoration: Bool = false, deadline: Date? = nil) -> Self? {
         let change = pasteboard.changeCount
         guard let source = pasteboard.pasteboardItems else { return nil }
         let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]
         guard !source.contains(where: { item in excluded.contains { item.types.contains(NSPasteboard.PasteboardType($0)) } }) else { return nil }
+        let preferredOrder: [String] = [
+            NSPasteboard.PasteboardType.string.rawValue,
+            NSPasteboard.PasteboardType.png.rawValue,
+            NSPasteboard.PasteboardType.fileURL.rawValue,
+            UTType.gif.identifier,
+            NSPasteboard.PasteboardType.tiff.rawValue,
+            "org.nspasteboard.source"
+        ]
         var remaining = maximumBytes
         var items: [[String: Data]] = []
         for item in source {
+            if let deadline, Date() >= deadline { return nil }
+            let rawTypes = item.types
+            let sortedTypes = rawTypes.sorted { lhs, rhs in
+                let li = preferredOrder.firstIndex(of: lhs.rawValue) ?? Int.max
+                let ri = preferredOrder.firstIndex(of: rhs.rawValue) ?? Int.max
+                return li < ri
+            }
             var values: [String: Data] = [:]
-            for type in item.types {
+            for type in sortedTypes {
+                if let deadline, Date() >= deadline { return nil }
                 guard let data = item.data(forType: type), data.count <= remaining,
                       forRestoration || !data.isEmpty else {
                     if forRestoration { return nil }
@@ -42,6 +142,55 @@ struct ClipboardSnapshot: Codable {
         }
         guard pasteboard.changeCount == change else { return nil }
         return items.isEmpty && !forRestoration ? nil : Self(items: items)
+    }
+
+    static func readWithTimeout(pasteboardName: String,
+                                forRestoration: Bool = false,
+                                timeout: TimeInterval = 0.6,
+                                runner: PasteboardReadRunner = .shared) async -> ClipboardReadOutcome<Self> {
+        let deadline = Date().addingTimeInterval(max(0.05, timeout))
+        return await runner.run(timeout: timeout) {
+            let board = NSPasteboard(name: NSPasteboard.Name(pasteboardName))
+            return Self.read(board, forRestoration: forRestoration, deadline: deadline)
+        }
+    }
+
+    static func readSelectionTextWithTimeout(pasteboardName: String,
+                                             sourceID: String?,
+                                             timeout: TimeInterval = 0.45,
+                                             runner: PasteboardReadRunner = .shared) async -> ClipboardReadOutcome<ClipboardSelectionReadResult> {
+        return await runner.run(timeout: timeout) {
+            let board = NSPasteboard(name: NSPasteboard.Name(pasteboardName))
+            let types = board.types ?? []
+            if types.isEmpty {
+                return ClipboardSelectionReadResult(text: nil, hasDisallowedType: false, foreignSource: false, hasTypes: false)
+            }
+            if types.contains(NSPasteboard.PasteboardType("org.nspasteboard.source")),
+               let writer = board.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
+               writer != sourceID {
+                return ClipboardSelectionReadResult(text: nil, hasDisallowedType: false, foreignSource: true, hasTypes: true)
+            }
+            let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
+                            NSPasteboard.PasteboardType.fileURL.rawValue]
+            if excluded.contains(where: { types.contains(NSPasteboard.PasteboardType($0)) }) {
+                return ClipboardSelectionReadResult(text: nil, hasDisallowedType: true, foreignSource: false, hasTypes: true)
+            }
+            let text = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ClipboardSelectionReadResult(text: text, hasDisallowedType: false, foreignSource: false, hasTypes: true)
+        }
+    }
+
+    static func readImageAndTextWithTimeout(pasteboardName: String,
+                                            timeout: TimeInterval = 0.6,
+                                            runner: PasteboardReadRunner = .shared) async -> ClipboardReadOutcome<(Data?, String?)> {
+        let deadline = Date().addingTimeInterval(max(0.05, timeout))
+        return await runner.run(timeout: timeout) {
+            let board = NSPasteboard(name: NSPasteboard.Name(pasteboardName))
+            guard let snapshot = Self.read(board, forRestoration: false, deadline: deadline) else {
+                return (nil, nil)
+            }
+            return (snapshot.imageData, snapshot.text)
+        }
     }
 
     var fingerprint: String {
@@ -239,9 +388,21 @@ final class ClipboardHistory: ObservableObject {
     private let pasteboard: NSPasteboard
     private let preferences: UserDefaults
     private let limit: Int?
+    private let readTimeout: TimeInterval
+    private let selectionReadTimeout: TimeInterval
+    private let readRunner: PasteboardReadRunner
+    private let snapshotReader: (@Sendable (String, Bool, TimeInterval) async -> ClipboardReadOutcome<ClipboardSnapshot>)?
+    private let selectionReader: (@Sendable (String, String?, TimeInterval) async -> ClipboardReadOutcome<ClipboardSelectionReadResult>)?
     private var observedChange: Int
     private var readingSelection = false
+    private var activeCaptureChange: Int?
+    private var activeCaptureTask: Task<Void, Never>?
+    private var timedOutChangeCounts: [Int] = []
+    private var consecutiveTimeouts = 0
+    private var cooldownUntil: Date = .distantPast
+    private var lastKnownClipboardFileURLs: Set<URL> = []
     private var lastPublishedChange: Int?
+    private(set) var lastSelectionReadTimedOut = false
     private var timer: Timer?
     private var storageAvailable = true
     private var previews: [UUID: NSImage] = [:]
@@ -285,11 +446,24 @@ final class ClipboardHistory: ObservableObject {
         selectedID = rows[min(rows.count - 1, max(0, current + delta))].id
     }
 
-    init(directory: URL, pasteboard: NSPasteboard = .general, preferences: UserDefaults = .standard, limit: Int? = nil) {
+    init(directory: URL,
+         pasteboard: NSPasteboard = .general,
+         preferences: UserDefaults = .standard,
+         limit: Int? = nil,
+         readTimeout: TimeInterval = 0.6,
+         selectionReadTimeout: TimeInterval = 0.45,
+         readRunner: PasteboardReadRunner = .shared,
+         snapshotReader: (@Sendable (String, Bool, TimeInterval) async -> ClipboardReadOutcome<ClipboardSnapshot>)? = nil,
+         selectionReader: (@Sendable (String, String?, TimeInterval) async -> ClipboardReadOutcome<ClipboardSelectionReadResult>)? = nil) {
         self.directory = directory.standardizedFileURL.resolvingSymlinksInPath()
         self.pasteboard = pasteboard
         self.preferences = preferences
         self.limit = limit.map { max(1, $0) }
+        self.readTimeout = max(0.05, readTimeout)
+        self.selectionReadTimeout = max(0.05, selectionReadTimeout)
+        self.readRunner = readRunner
+        self.snapshotReader = snapshotReader
+        self.selectionReader = selectionReader
         let retentionMigrationKey = "clipboard.retentionDays.default45.v1"
         let storedRetention = preferences.integer(forKey: "clipboard.retentionDays")
         if !preferences.bool(forKey: retentionMigrationKey) {
@@ -333,28 +507,120 @@ final class ClipboardHistory: ObservableObject {
         self.timer = timer
     }
 
-    func stop() { timer?.invalidate(); timer = nil }
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        activeCaptureTask?.cancel()
+        activeCaptureTask = nil
+        activeCaptureChange = nil
+    }
     func reportCopyError(_ error: Error) { message = "复制失败：\(error.localizedDescription)" }
     func report(_ value: String) { message = value }
+
+    func waitForPendingCapture() async {
+        while let task = activeCaptureTask {
+            await task.value
+        }
+    }
 
     func poll() {
         guard !readingSelection else { return }
         pruneExpiredEntries()
-        guard pasteboard.changeCount != observedChange else { return }
+        let current = pasteboard.changeCount
+        guard current != observedChange else { return }
+        guard !timedOutChangeCounts.contains(current) else {
+            observedChange = current
+            return
+        }
+        guard Date() >= cooldownUntil else { return }
         guard canReadInBackground else {
             let notice = "系统尚未允许后台读取；打开面板可读取当前内容，允许系统剪贴板访问后可自动记录。"
             if monitorsSystem && message != notice { message = notice }
             return
         }
-        observedChange = pasteboard.changeCount
-        if monitorsSystem { captureCurrent() }
+        if monitorsSystem {
+            startAsyncCapture(changeCount: current, ignoreCooldown: false)
+        } else {
+            observedChange = current
+        }
     }
 
     func captureCurrent() {
         guard !readingSelection else { return }
-        observedChange = pasteboard.changeCount
-        guard let snapshot = ClipboardSnapshot.read(pasteboard) else { return }
-        record(snapshot)
+        let current = pasteboard.changeCount
+        guard !timedOutChangeCounts.contains(current) else {
+            observedChange = current
+            return
+        }
+        startAsyncCapture(changeCount: current, ignoreCooldown: true)
+    }
+
+    private func startAsyncCapture(changeCount: Int, ignoreCooldown: Bool) {
+        if !ignoreCooldown && Date() < cooldownUntil { return }
+        if activeCaptureChange == changeCount { return }
+        activeCaptureTask?.cancel()
+        activeCaptureChange = changeCount
+        let boardName = pasteboard.name.rawValue
+        let timeout = readTimeout
+        let runner = readRunner
+        let customReader = snapshotReader
+        activeCaptureTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.activeCaptureChange == changeCount {
+                    self.activeCaptureChange = nil
+                    self.activeCaptureTask = nil
+                }
+            }
+            let outcome: ClipboardReadOutcome<ClipboardSnapshot>
+            if let customReader {
+                outcome = await customReader(boardName, false, timeout)
+            } else {
+                outcome = await ClipboardSnapshot.readWithTimeout(pasteboardName: boardName,
+                                                                    forRestoration: false,
+                                                                    timeout: timeout,
+                                                                    runner: runner)
+            }
+            guard let self, !Task.isCancelled else { return }
+            switch outcome {
+            case .value(let snapshot):
+                self.consecutiveTimeouts = 0
+                self.cooldownUntil = .distantPast
+                // Only advance observedChange when we finished reading the same changeCount;
+                // a newer copy that arrived in flight will be picked up by the next poll.
+                if self.pasteboard.changeCount == changeCount {
+                    self.observedChange = changeCount
+                    if let snapshot {
+                        self.lastKnownClipboardFileURLs = Set(snapshot.fileURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath() })
+                        self.record(snapshot)
+                    } else {
+                        self.lastKnownClipboardFileURLs = []
+                    }
+                }
+            case .timedOut:
+                self.recordReadTimeout(changeCount: changeCount)
+            case .busy:
+                // Leave observedChange untouched so we retry once a worker frees up,
+                // without spamming the user or piling up threads.
+                break
+            }
+        }
+    }
+
+    private func recordReadTimeout(changeCount: Int) {
+        if !timedOutChangeCounts.contains(changeCount) {
+            timedOutChangeCounts.append(changeCount)
+            if timedOutChangeCounts.count > 16 {
+                timedOutChangeCounts.removeFirst(timedOutChangeCounts.count - 16)
+            }
+        }
+        if pasteboard.changeCount == changeCount {
+            observedChange = changeCount
+        }
+        consecutiveTimeouts += 1
+        if consecutiveTimeouts >= 2 {
+            cooldownUntil = Date().addingTimeInterval(3.0)
+        }
+        message = "当前应用的剪贴板响应超时（可能已禁止复制），已跳过本次读取。"
     }
 
     /// Only consume newly copied plain text. Leave newer user copies and other apps' writes alone.
@@ -364,15 +630,43 @@ final class ClipboardHistory: ObservableObject {
     /// Once the pasteboard changed, no further copy is ever requested.
     func textFromSelectionCopy(sourceID: String?, stillFocused: () -> Bool,
                                requestCopy: (Int) -> Bool) async -> String? {
+        lastSelectionReadTimedOut = false
         guard !readingSelection, stillFocused() else { return nil }
         let before = pasteboard.changeCount
-        // Best effort: a clipboard that cannot be read back (concealed, promised
-        // or oversized data) must not block the translation. The selection then
-        // stays on the pasteboard, exactly like the user's own ⌘C leaves it.
-        let previous = ClipboardSnapshot.read(pasteboard, forRestoration: true)
-        guard pasteboard.changeCount == before, stillFocused() else { return nil }
+        let boardName = pasteboard.name.rawValue
+        let restoreTimeout = selectionReadTimeout
+        let runner = readRunner
+        let customSnapshotReader = snapshotReader
+        let customSelectionReader = selectionReader
+
         readingSelection = true
         defer { readingSelection = false }
+
+        // Best effort & bounded off the main actor: a stalled remote-desktop
+        // pasteboard must never freeze the app while snapshotting prior content.
+        let previousOutcome: ClipboardReadOutcome<ClipboardSnapshot>
+        if let customSnapshotReader {
+            previousOutcome = await customSnapshotReader(boardName, true, restoreTimeout)
+        } else {
+            previousOutcome = await ClipboardSnapshot.readWithTimeout(pasteboardName: boardName,
+                                                                        forRestoration: true,
+                                                                        timeout: restoreTimeout,
+                                                                        runner: runner)
+        }
+        let previous: ClipboardSnapshot?
+        switch previousOutcome {
+        case .value(let snapshot):
+            previous = snapshot
+        case .timedOut, .busy:
+            previous = nil
+            if case .timedOut = previousOutcome {
+                recordReadTimeout(changeCount: before)
+                lastSelectionReadTimedOut = true
+                return nil
+            }
+        }
+
+        guard pasteboard.changeCount == before, stillFocused() else { return nil }
         for attempt in 0..<2 {
             guard stillFocused(), !Task.isCancelled, requestCopy(attempt) else { return nil }
             for _ in 0..<25 {
@@ -386,28 +680,48 @@ final class ClipboardHistory: ObservableObject {
                 // second write means someone else copied in the meantime:
                 // leave their content alone instead of reading or restoring.
                 guard change == before + 1 else { return nil }
-                let types = pasteboard.types ?? []
-                if types.isEmpty {
+
+                let readOutcome: ClipboardReadOutcome<ClipboardSelectionReadResult>
+                if let customSelectionReader {
+                    readOutcome = await customSelectionReader(boardName, sourceID, restoreTimeout)
+                } else {
+                    readOutcome = await ClipboardSnapshot.readSelectionTextWithTimeout(pasteboardName: boardName,
+                                                                                       sourceID: sourceID,
+                                                                                       timeout: restoreTimeout,
+                                                                                       runner: runner)
+                }
+                let result: ClipboardSelectionReadResult
+                switch readOutcome {
+                case .value(let parsed):
+                    guard let parsed else { return nil }
+                    result = parsed
+                case .timedOut:
+                    recordReadTimeout(changeCount: change)
+                    lastSelectionReadTimedOut = true
+                    return nil
+                case .busy:
+                    return nil
+                }
+
+                if !result.hasTypes {
                     do { try await Task.sleep(for: .milliseconds(20)) } catch { return nil }
                     continue
                 }
-                if types.contains(NSPasteboard.PasteboardType("org.nspasteboard.source")),
-                   let writer = pasteboard.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
-                   writer != sourceID { return nil }
-                let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
-                                NSPasteboard.PasteboardType.fileURL.rawValue]
-                let text = excluded.contains(where: { types.contains(NSPasteboard.PasteboardType($0)) })
-                    ? nil : pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if result.foreignSource { return nil }
+                let text = result.hasDisallowedType ? nil : result.text
                 guard pasteboard.changeCount == change, stillFocused() else { return nil }
                 if let previous {
                     do {
                         try previous.restore(to: pasteboard)
                         observedChange = pasteboard.changeCount
+                        lastKnownClipboardFileURLs = Set(previous.fileURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath() })
                     } catch { reportCopyError(error); return nil }
                 } else {
                     // Nothing to restore, so keep the temporary copy out of the history.
                     observedChange = pasteboard.changeCount
                 }
+                consecutiveTimeouts = 0
+                cooldownUntil = .distantPast
                 return text?.isEmpty == false ? text : nil
             }
             // No write at all: the app dropped the event, so asking again is safe.
@@ -446,9 +760,7 @@ final class ClipboardHistory: ObservableObject {
     func discardUnpublishedMedia(_ url: URL) {
         guard let owned = ownedMediaURL(url.lastPathComponent), owned == url.standardizedFileURL.resolvingSymlinksInPath(),
               !entries.contains(where: { $0.ownedFileName == owned.lastPathComponent }) else { return }
-        if canReadInBackground || lastPublishedChange == pasteboard.changeCount {
-            guard !(ClipboardSnapshot.read(pasteboard).map({ $0.fileURLs.contains(owned) }) ?? false) else { return }
-        }
+        if lastKnownClipboardFileURLs.contains(owned) { return }
         reservedMedia.remove(url.lastPathComponent)
         try? FileManager.default.removeItem(at: owned)
     }
@@ -458,6 +770,9 @@ final class ClipboardHistory: ObservableObject {
         try snapshot.write(to: pasteboard)
         observedChange = pasteboard.changeCount
         lastPublishedChange = observedChange
+        consecutiveTimeouts = 0
+        cooldownUntil = .distantPast
+        lastKnownClipboardFileURLs = Set(snapshot.fileURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath() })
         record(snapshot, ownedFileName: entry.ownedFileName)
         message = "已复制\(entry.kind.title)，可按 ⌘V 粘贴。"
     }
@@ -595,6 +910,9 @@ final class ClipboardHistory: ObservableObject {
         try snapshot.write(to: pasteboard)
         observedChange = pasteboard.changeCount
         lastPublishedChange = observedChange
+        consecutiveTimeouts = 0
+        cooldownUntil = .distantPast
+        lastKnownClipboardFileURLs = Set(snapshot.fileURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath() })
         record(snapshot, ownedFileName: ownedFileName)
         message = successMessage
     }
@@ -723,7 +1041,7 @@ final class ClipboardHistory: ObservableObject {
 
     private func pruneMedia() {
         guard canReadInBackground || lastPublishedChange == pasteboard.changeCount else { return }
-        let current = Set(ClipboardSnapshot.read(pasteboard)?.fileURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath() } ?? [])
+        let current = lastKnownClipboardFileURLs
         let kept = Set(entries.compactMap(\.ownedFileName))
         let files = (try? FileManager.default.contentsOfDirectory(at: mediaDirectory, includingPropertiesForKeys: nil)) ?? []
         for file in files {

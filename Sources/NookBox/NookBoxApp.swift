@@ -774,10 +774,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     presentSelectionTranslation(.init(text: text, bounds: nil), from: source)
                     return
                 }
+                if clipboard.lastSelectionReadTimedOut {
+                    showSelectionCopyTimeout()
+                    return
+                }
             case .unavailable: break
             }
             showNoSelectedText()
         }
+    }
+
+    private func showSelectionCopyTimeout() {
+        let alert = NSAlert()
+        alert.messageText = L("剪贴板响应超时")
+        alert.informativeText = L("当前应用或远程桌面可能禁止复制，已自动跳过以避免卡死。可改用「截图翻译」或「OCR 识别」。")
+        alert.addButton(withTitle: L("知道了"))
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private func showNoSelectedText() {
