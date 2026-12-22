@@ -565,8 +565,10 @@ struct ImageWatermarkView: View {
                                                 lineWidth: config.colorHex == hex ? 2.2 : 1
                                             )
                                         )
+                                        .frame(width: 24, height: 24)
+                                        .contentShape(Circle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
                             }
                         }
 

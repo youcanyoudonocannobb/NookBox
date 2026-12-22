@@ -357,24 +357,29 @@ struct HotkeyRow: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 8) {
-                TextField("⌥A", text: $draft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                    .multilineTextAlignment(.center)
-                    .labelsHidden()
-                    .frame(width: 126)
-                    .focused($focused)
-                    .onSubmit { apply() }
-                    .help("点击后直接按下组合键，也可以输入 option+shift+s")
-                    .padding(.horizontal, 10)
-                    .frame(height: 29)
-                    .background(isRecording ? Palette.accentSoft : Palette.inputBg,
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(isRecording ? Palette.accent : focused ? Palette.accent.opacity(0.75) : Palette.borderStrong.opacity(0.75),
-                                    lineWidth: isRecording ? 1.5 : 1)
-                    }
+                let fieldShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                ZStack {
+                    fieldShape
+                        .fill(isRecording ? Palette.accentSoft : Palette.inputBg)
+                        .contentShape(fieldShape)
+                        .onTapGesture { focused = true }
+                    TextField("⌥A", text: $draft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .multilineTextAlignment(.center)
+                        .labelsHidden()
+                        .focused($focused)
+                        .onSubmit { apply() }
+                        .help("点击后直接按下组合键，也可以输入 option+shift+s")
+                        .padding(.horizontal, 10)
+                }
+                .frame(width: 126, height: 29)
+                .overlay {
+                    fieldShape
+                        .stroke(isRecording ? Palette.accent : focused ? Palette.accent.opacity(0.75) : Palette.borderStrong.opacity(0.75),
+                                lineWidth: isRecording || focused ? 1.5 : 1)
+                        .allowsHitTesting(false)
+                }
                 if draft != settings.symbol {
                     Button("应用") { apply() }
                         .buttonStyle(QuietButton())
@@ -562,6 +567,70 @@ struct PorcelainBarBackground: View {
                     .stroke(Palette.borderStrong, lineWidth: 1)
             }
             .shadow(color: Palette.shadow, radius: shadowRadius, y: shadowY)
+    }
+}
+
+struct FullHitPlainButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 7
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .opacity(configuration.isPressed && isEnabled ? 0.78 : 1)
+    }
+}
+
+/// Renders an input box background behind a plain `TextField`/`SecureField` so
+/// clicking anywhere in the padding or empty space focuses the field (without
+/// intercepting text clicks or drag-selection) and highlights the border while
+/// focused.
+struct InputBoxSurface<Content: View>: View {
+    let cornerRadius: CGFloat
+    let minHeight: CGFloat?
+    let horizontalPadding: CGFloat
+    let verticalPadding: CGFloat
+    let focused: Bool
+    let fillColor: Color
+    let onTapFocus: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    init(cornerRadius: CGFloat = 8,
+         minHeight: CGFloat? = 34,
+         horizontalPadding: CGFloat = 10,
+         verticalPadding: CGFloat = 0,
+         focused: Bool = false,
+         fillColor: Color = Palette.inputBg,
+         onTapFocus: @escaping () -> Void,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.cornerRadius = cornerRadius
+        self.minHeight = minHeight
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.focused = focused
+        self.fillColor = fillColor
+        self.onTapFocus = onTapFocus
+        self.content = content
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack(alignment: .leading) {
+            shape
+                .fill(fillColor)
+                .contentShape(shape)
+                .onTapGesture(perform: onTapFocus)
+            content()
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, verticalPadding)
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+        .overlay {
+            shape
+                .stroke(focused ? Palette.accent : Palette.line,
+                        lineWidth: focused ? 1.5 : 1)
+                .allowsHitTesting(false)
+        }
     }
 }
 

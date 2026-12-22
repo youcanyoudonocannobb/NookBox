@@ -30,8 +30,9 @@ struct QRCodeResultView: View {
                         .foregroundStyle(Palette.muted)
                         .frame(width: 24, height: 24)
                         .background(Palette.ink.opacity(0.045), in: Circle())
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
                 .accessibilityLabel(L("关闭"))
             }
 
@@ -74,8 +75,9 @@ private struct QRCodePayloadRow: View {
                     }
                 } label: {
                     row(symbol: "safari", title: payload, isLink: true)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
                 .onHover { isHovering in
                     linkHovered = isHovering
                     if isHovering {
@@ -102,8 +104,9 @@ private struct QRCodePayloadRow: View {
                     .foregroundStyle(Palette.secondaryInk)
                     .frame(width: 26, height: 26)
                     .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6.5))
             .help(L("复制"))
             .accessibilityLabel(L("复制"))
         }

@@ -558,9 +558,10 @@ struct AnnotationToolbar: View {
                     Text("\(Int((model.zoomFactor * 100).rounded()))%")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Palette.secondaryInk)
-                        .frame(minWidth: 42)
+                        .frame(minWidth: 42, minHeight: 24)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .help("恢复适应窗口")
                 zoomControl("minus", help: "缩小图片") {
                     model.zoomFactor = max(0.25, model.zoomFactor / 1.25)
@@ -1007,6 +1008,7 @@ private struct CaptureOptionStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(hovered ? Palette.accent.opacity(0.32) : Palette.line, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .onHover { hovered = $0 }
     }
 }
@@ -1020,6 +1022,7 @@ private struct ToolbarActionStyle: ButtonStyle {
             .background(configuration.isPressed ? Palette.line :
                             (hovered ? Palette.controlHover : .clear),
                         in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
             .opacity(enabled ? 1 : 0.34)
             .animation(.easeOut(duration: 0.1), value: hovered)
             .onHover { hovered = $0 }

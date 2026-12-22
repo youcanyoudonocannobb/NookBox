@@ -153,10 +153,15 @@ struct RecordingStatusView: View {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if let onOpenMicrophoneSettings {
-                        Button(L("去开启")) { onOpenMicrophoneSettings() }
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Palette.accent)
-                            .buttonStyle(.plain)
+                        Button { onOpenMicrophoneSettings() } label: {
+                            Text(L("去开启"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Palette.accent)
+                                .padding(.horizontal, 6)
+                                .frame(height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                     }
                 }
                 .padding(.horizontal, 10).frame(height: 34).frame(maxWidth: .infinity)
@@ -209,8 +214,10 @@ struct RecordingStatusView: View {
                                 Circle().stroke(Palette.accent, lineWidth: 1.6)
                             }
                         }
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 11))
                 .help(L("切换画笔颜色"))
             }
 

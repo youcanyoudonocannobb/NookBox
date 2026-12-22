@@ -2,6 +2,48 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.2.12] - 2026-12-22
+
+### 中文
+
+#### 优化项
+- **全应用输入框可点击性与焦点体验优化**：
+  - 新增通用输入框容器 `InputBoxSurface`，将空白内边距与边框区域纳入点击聚焦范围，不再需要精确点中文字区域才能出现光标。
+  - 「新增/编辑变量」「新建/编辑快捷操作」弹窗补齐 `@FocusState`、打开自动聚焦与切换选项时的焦点迁移，并显示主题色焦点描边。
+  - 同步优化设置页、剪贴板、工具箱、快捷工具、桌面整理与快捷键输入框的点击面与焦点反馈。
+- **全应用按钮点击热区优化**：
+  - 新增 `FullHitPlainButtonStyle`，为 17 个视图文件中 78 处缺少 `.contentShape(...)` 或背景放在按钮外侧的控件补齐完整点击区域，并修复 3 个自定义 `ButtonStyle`。
+  - 小图标按钮统一扩大至 `22–24pt` 点击面。
+
+#### 修复的 Bug
+- **修复长截图慢速滚动仍提示「滚动过快」或丢失内容**：
+  - 修复手动滚动模式与远程桌面模式下丢弃 30 FPS 流中间桥接帧的问题，所有流式帧统一经 `acceptWithBridge` 尝试拼接。
+  - 长截图拼接新增固定页眉（`fixedHeader`）排除与 Pass 2.5 内部最长连续匹配搜索，修复选区包含固定工具栏、底部细边框或阴影时慢滚直接判定 `noOverlap` 的问题。
+  - 修复 `SCStream` 取整尺寸与裁剪矩形 `integral` 之间的 1px 舍入偏差导致流式帧被静默丢弃的问题（改为向上取整并钳制裁剪区域）。
+- **修复二维码识别复制后未关闭截图框选**：
+  - 点击二维码结果「复制」或打开链接后，自动收起二维码结果窗与截图框选状态；复制时同时恢复原应用焦点。
+
+---
+
+### English
+
+#### Improvements
+- **App-wide input focus and clickability improvements**:
+  - Added a shared `InputBoxSurface` container so padding and border areas focus the field instead of requiring a precise click on the text itself.
+  - Added `@FocusState`, auto-focus on open, focus handoff when switching modes, and accent focus rings to the Add/Edit Variable and New/Edit Quick Action sheets.
+  - Improved hit areas and focus feedback for fields in Settings, Clipboard, Toolbox, Quick Tools, Desktop Organizer, and shortcut inputs.
+- **App-wide button hit-area audit**:
+  - Added `FullHitPlainButtonStyle` and fixed 78 controls across 17 view files that lacked `.contentShape(...)` or placed backgrounds outside the button, plus 3 custom `ButtonStyle`s.
+  - Enlarged small icon buttons to at least `22–24pt` hit targets.
+
+#### Bug Fixes
+- **Fixed slow scrolling screenshots still reporting "scrolled too fast" or dropping content**:
+  - Stopped manual and remote-desktop mode from discarding intermediate 30 FPS bridge frames; every streamed frame now goes through `acceptWithBridge`.
+  - Added fixed-header (`fixedHeader`) exclusion and a Pass 2.5 longest contiguous inner match search, fixing `noOverlap` failures when the selection includes a fixed toolbar or a thin bottom border/shadow.
+  - Fixed 1px rounding mismatch between `SCStream` integer sizing and the `integral` crop rect that silently dropped stream frames (now rounds up and clamps the crop).
+- **Fixed capture overlay staying open after copying QR code results**:
+  - Copying a QR payload or opening a link now dismisses the QR result panel and the active capture overlay; copying also restores focus to the previous app.
+
 ## [v0.2.11] - 2026-12-22
 
 ### 中文

@@ -376,6 +376,8 @@ private struct DockPreviewCardView: View {
                     .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(.black.opacity(0.72))
             }
+            .frame(width: 18, height: 18)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -420,6 +422,7 @@ private struct DockPreviewPanelView: View {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(viewModel.isQuitHovered ? Color.red.opacity(0.88) : Color.primary.opacity(0.07))
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { viewModel.isQuitHovered = $0 }

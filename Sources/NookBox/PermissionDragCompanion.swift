@@ -396,8 +396,9 @@ private struct PermissionDragCompanionView: View {
                         .foregroundStyle(Palette.muted)
                         .frame(width: 22, height: 22)
                         .background(Palette.controlBg, in: Circle())
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 11))
                 .padding(10)
                 .help("关闭")
                 .accessibilityLabel("关闭")

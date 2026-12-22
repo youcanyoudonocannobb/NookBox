@@ -327,6 +327,8 @@ private struct SettingsDetailView: View {
     @Binding var toolsSubtab: ToolsSubtab
     @StoredState private var showAddShortcutPopover = false
     @StoredState private var shortcutSearchQuery = ""
+    @FocusState private var shortcutSearchFocused: Bool
+    @FocusState private var historySearchFocused: Bool
     @StoredState private var revealsAIKey = false
     @StoredState private var revealsYoudaoSecret = false
     @StoredState private var revealsBaiduSecret = false
@@ -866,12 +868,13 @@ private struct SettingsDetailView: View {
                 } label: {
                     Label("立即更新并重启", systemImage: "arrow.down.circle")
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .frame(height: 30)
+                        .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7.5))
             }
         case .downloading, .preparing:
             ProgressView().controlSize(.small)
@@ -882,12 +885,13 @@ private struct SettingsDetailView: View {
                 } label: {
                     Label("重试更新", systemImage: "arrow.clockwise")
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .frame(height: 30)
+                        .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7.5))
             } else {
                 Button("检查更新") {
                     updater.checkForUpdates(silent: false)
@@ -1161,8 +1165,9 @@ private struct SettingsDetailView: View {
                     .padding(.horizontal, 11)
                     .frame(height: 28)
                     .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7))
                 .disabled(model.unboundCustomHotkeyActions.isEmpty)
                 .popover(isPresented: $showAddShortcutPopover, arrowEdge: .bottom) {
                     addShortcutPopoverContent
@@ -1241,23 +1246,29 @@ private struct SettingsDetailView: View {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(shortcutSearchFocused ? Palette.accent : Palette.muted)
                 TextField(L("搜索功能或关键词…"), text: $shortcutSearchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
+                    .focused($shortcutSearchFocused)
                 if !shortcutSearchQuery.isEmpty {
                     Button {
                         shortcutSearchQuery = ""
+                        shortcutSearchFocused = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(Palette.muted)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
+            .contentShape(Rectangle())
+            .onTapGesture { shortcutSearchFocused = true }
             Divider()
             ScrollView {
                 if filtered.isEmpty {
@@ -1701,8 +1712,10 @@ private struct SettingsDetailView: View {
                 Button { reveals.wrappedValue.toggle() } label: {
                     Image(systemName: reveals.wrappedValue ? "eye.slash" : "eye")
                         .foregroundStyle(Palette.muted)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .help(reveals.wrappedValue ? "隐藏 API Key" : "显示 API Key")
                 .accessibilityLabel(reveals.wrappedValue ? "隐藏 API Key" : "显示 API Key")
             }
@@ -1871,8 +1884,10 @@ private struct SettingsDetailView: View {
                 Button { revealsAIKey.toggle() } label: {
                     Image(systemName: revealsAIKey ? "eye.slash" : "eye")
                         .foregroundStyle(Palette.muted)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .help(revealsAIKey ? "隐藏 API Key" : "显示 API Key")
                 .accessibilityLabel(revealsAIKey ? "隐藏 API Key" : "显示 API Key")
             }
@@ -2014,24 +2029,37 @@ private struct SettingsDetailView: View {
     private var historyContent: some View {
         SettingsSection("最近截图") {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
-                TextField("搜索标题或识别文字", text: $model.search).textFieldStyle(.plain)
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(historySearchFocused ? Palette.accent : Palette.muted)
+                TextField("搜索标题或识别文字", text: $model.search)
+                    .textFieldStyle(.plain)
+                    .focused($historySearchFocused)
                     .accessibilityLabel("搜索截图历史")
                 if !model.search.isEmpty {
-                    Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).accessibilityLabel("清除历史搜索")
+                    Button { model.search = ""; historySearchFocused = true } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
+                    .accessibilityLabel("清除历史搜索")
                 }
                 if !model.records.isEmpty {
                     Divider().frame(height: 14)
                     Button { confirmsClearHistory = true } label: {
                         Label("全部清除", systemImage: "trash")
+                            .padding(.horizontal, 6)
+                            .frame(height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                     .foregroundStyle(Palette.danger)
                     .accessibilityLabel("全部清除")
                 }
             }
             .font(.system(size: 12)).padding(14)
+            .contentShape(Rectangle())
+            .onTapGesture { historySearchFocused = true }
             SettingsSeparator()
             if model.filteredRecords.isEmpty {
                 VStack(spacing: 8) {
@@ -2335,8 +2363,10 @@ private struct SettingsDetailView: View {
                             } label: {
                                 Image(systemName: "minus.circle")
                                     .foregroundStyle(Palette.muted)
+                                    .frame(width: 24, height: 24)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                             .accessibilityLabel(Text("移除常用目录"))
                         }
                     }
@@ -2534,8 +2564,10 @@ private struct MenuBarIconPicker: View {
                     } label: {
                         Image(systemName: "trash")
                             .foregroundStyle(Palette.danger)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                     .help("移除自定义图标")
                     .accessibilityLabel("移除自定义菜单栏图标")
                 }
@@ -2797,6 +2829,7 @@ private struct SettingsToggle: View {
 private struct SettingsFieldRow<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
+    @FocusState private var isFocused: Bool
 
     init(_ title: String, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -2809,14 +2842,14 @@ private struct SettingsFieldRow<Content: View>: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Palette.ink)
                 .frame(width: 72, alignment: .leading)
-            content
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.line, lineWidth: 1))
+            InputBoxSurface(cornerRadius: 7, minHeight: 30, horizontalPadding: 10,
+                            focused: isFocused, onTapFocus: { isFocused = true }) {
+                content
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .multilineTextAlignment(.leading)
+                    .focused($isFocused)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
@@ -2887,8 +2920,10 @@ private struct FinderAppRow: View {
             Button(action: onRemove) {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(Palette.muted)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
             .accessibilityLabel(Text("移除应用"))
         }
         .font(.system(size: 12))
@@ -3134,8 +3169,10 @@ private struct QuickURLBookmarksSection: View {
                             Image(systemName: "trash")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Palette.muted)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                         .help(L("删除"))
                     }
                     .padding(.horizontal, 16)

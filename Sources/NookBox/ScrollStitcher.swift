@@ -248,7 +248,7 @@ struct ScrollFrameSample {
                                          maxRunnerUpRatio: 0.8, minimumTextured: 8) {
             return exact
         }
-        // Pass 2: during fast mouse/trackpad scrolling, macOS fades in an overlay
+        // Pass 2: during mouse/trackpad scrolling, macOS fades in an overlay
         // scrollbar along the right edge and browsers/Electron may shift glyphs
         // by subpixel offsets. Retry excluding the rightmost ~8% scrollbar strip
         // with slightly relaxed per-row tolerance and stricter uniqueness.
@@ -257,13 +257,24 @@ struct ScrollFrameSample {
                                            maxRunnerUpRatio: 0.72, minimumTextured: 10) {
             return relaxed
         }
+        // Pass 2.5: if a thin static bottom border/shadow (< 8px, too small for
+        // `fixedFooter`), a fixed top header, or a stationary cursor breaks the
+        // bottom-anchored trailing run, search for the longest contiguous run
+        // anywhere inside the non-fixed overlap. Row comparisons stay untrimmed
+        // so unique left-edge line numbers still reject periodic impostors.
+        if let interior = matchLongestRunDisplacement(to: next, maxColumn: width - 20,
+                                                      rowThreshold: 6.5,
+                                                      maxRunnerUpRatio: 0.72,
+                                                      minimumTextured: 10) {
+            return interior
+        }
         // Pass 3 (remote desktop only): Windows App / RDP / VNC / ToDesk stream
         // lossy H.264/AVC/ClearCodec frames with chroma ringing, baked-in remote
-        // cursors, blinking carets, and wider Windows scrollbars. Keep row
-        // comparisons untrimmed so unique left-edge line numbers still count,
-        // absorb codec ringing via a relaxed row threshold, and score by overall
-        // overlap match ratio with early exit so a single stationary remote
-        // cursor cannot break a long overlap run.
+        // cursors, blinking carets, wider Windows scrollbars, and often a fixed
+        // toolbar/tab header inside the capture box. Exclude fixed header and
+        // footer, keep row comparisons untrimmed so unique left-edge line
+        // numbers still count, and score by overall overlap match ratio with
+        // early exit.
         guard remoteDesktop else { return nil }
         let remoteMaxColumn = max(20, width - 26)
         return matchRemoteDisplacement(to: next, maxColumn: remoteMaxColumn,
@@ -271,11 +282,77 @@ struct ScrollFrameSample {
                                        minimumTextured: 12)
     }
 
+    private func matchLongestRunDisplacement(to next: Self, maxColumn: Int, rowThreshold: Double,
+                                             maxRunnerUpRatio: Double, minimumTextured: Int) -> Int? {
+        let maximum = height * 90 / 100
+        guard maximum >= 4 else { return nil }
+        let header = fixedHeader(comparedTo: next, maxColumn: maxColumn)
+        let footer = fixedFooter(comparedTo: next, maxColumn: maxColumn)
+        let minimumRun = max(44, min(height / 7, 120))
+
+        func rowError(oldRow: Int, newRow: Int) -> Double {
+            var error = 0, count = 0
+            for column in stride(from: 2, to: maxColumn, by: 2) {
+                let lhs = Int(pixels[oldRow * width + column])
+                let rhs = Int(next.pixels[newRow * width + column])
+                if abs(lhs - background[oldRow]) < 10 && abs(rhs - next.background[newRow]) < 10 { continue }
+                error += min(100, abs(lhs - rhs))
+                count += 1
+            }
+            return count > 0 ? Double(error) / Double(count) : 0
+        }
+
+        var best: (shift: Int, rows: Int, textured: Int)?
+        var runnerUp = 0
+        for shift in 2...maximum {
+            let startRow = header
+            let endRow = height - shift - footer
+            let overlap = endRow - startRow
+            guard overlap >= minimumRun else { continue }
+            var currentRun = 0, currentTextured = 0, gaps = 0
+            var bestRun = 0, bestTextured = 0
+            for row in startRow..<endRow {
+                let oldRow = shift + row
+                if oldRow < 0 || oldRow >= height { continue }
+                if rowError(oldRow: oldRow, newRow: row) < rowThreshold {
+                    currentRun += 1
+                    gaps = 0
+                    if contrast[oldRow] >= 10 || next.contrast[row] >= 10 { currentTextured += 1 }
+                    if currentRun > bestRun {
+                        bestRun = currentRun
+                        bestTextured = currentTextured
+                    }
+                } else {
+                    gaps += 1
+                    if gaps > 2 {
+                        currentRun = 0
+                        currentTextured = 0
+                    }
+                }
+            }
+            guard bestRun >= minimumRun, bestTextured >= minimumTextured else { continue }
+            if let current = best {
+                if bestRun > current.rows {
+                    if abs(shift - current.shift) > 8 { runnerUp = max(runnerUp, current.rows) }
+                    best = (shift, bestRun, bestTextured)
+                } else if abs(shift - current.shift) > 8 {
+                    runnerUp = max(runnerUp, bestRun)
+                }
+            } else {
+                best = (shift, bestRun, bestTextured)
+            }
+        }
+        guard let best else { return nil }
+        if runnerUp > 0 && Double(runnerUp) > Double(best.rows) * maxRunnerUpRatio { return nil }
+        return best.shift
+    }
+
     private func matchRemoteDisplacement(to next: Self, maxColumn: Int, rowThreshold: Double,
                                          minimumMatchRatio: Double, minimumTextured: Int) -> Int? {
         let maximum = height * 90 / 100
         guard maximum >= 4 else { return nil }
         let minimumRun = max(48, min(height / 7, 130))
+        let header = fixedHeader(comparedTo: next, maxColumn: maxColumn, remoteDesktop: true)
         let footer = fixedFooter(comparedTo: next, maxColumn: maxColumn, remoteDesktop: true)
 
         func rowError(oldRow: Int, newRow: Int) -> Double {
@@ -293,15 +370,23 @@ struct ScrollFrameSample {
         var best: (shift: Int, ratio: Double, matched: Int, textured: Int)?
         var runnerUp: (ratio: Double, matched: Int)?
         for shift in 2...maximum {
-            let overlap = height - shift - footer
+            let startRow = header
+            let endRow = height - shift - footer
+            let overlap = endRow - startRow
             guard overlap >= minimumRun else { continue }
             let maxBad = overlap - Int(ceil(Double(overlap) * minimumMatchRatio))
             var matched = 0, bad = 0, textured = 0
             var aborted = false
-            for row in 0..<overlap {
-                if rowError(oldRow: shift + row, newRow: row) < rowThreshold {
+            for row in startRow..<endRow {
+                let oldRow = shift + row
+                if oldRow < 0 || oldRow >= height {
+                    bad += 1
+                    if bad > maxBad { aborted = true; break }
+                    continue
+                }
+                if rowError(oldRow: oldRow, newRow: row) < rowThreshold {
                     matched += 1
-                    if contrast[shift + row] >= 10 || next.contrast[row] >= 10 { textured += 1 }
+                    if contrast[oldRow] >= 10 || next.contrast[row] >= 10 { textured += 1 }
                 } else {
                     bad += 1
                     if bad > maxBad {
@@ -352,7 +437,9 @@ struct ScrollFrameSample {
         let maximum = height * 90 / 100
         guard maximum >= 4 else { return nil }
         let minimumRun = max(40, min(height / 8, 120))
-        // A pinned footer retraces itself in every frame, so it must not be read as overlap.
+        // Pinned headers and footers retrace themselves in every frame, so they
+        // must not be read as scrolling overlap.
+        let header = fixedHeader(comparedTo: next, maxColumn: maxColumn)
         let footer = fixedFooter(comparedTo: next, maxColumn: maxColumn)
 
         func rowError(oldRow: Int, newRow: Int) -> Double {
@@ -373,11 +460,12 @@ struct ScrollFrameSample {
         // Walking back from the bottom keeps this linear for mismatching shifts and immune to
         // periodic page backgrounds that made the previous mean-error search jump a whole band.
         func trailingRun(_ shift: Int) -> (rows: Int, textured: Int) {
-            let overlap = height - shift - footer
+            let endRow = height - shift - footer
+            let overlap = endRow - header
             guard overlap >= minimumRun else { return (0, 0) }
             var rows = 0, textured = 0, gaps = 0
-            var row = overlap - 1
-            while row >= 0 {
+            var row = endRow - 1
+            while row >= header {
                 if rowError(oldRow: shift + row, newRow: row) < rowThreshold {
                     rows += 1
                     gaps = 0
@@ -443,6 +531,38 @@ struct ScrollFrameSample {
             if contrast[row] > 20 { textured += 1 }
         }
         return rows >= 8 && textured >= 4 && rows < height / 5 ? rows : 0
+    }
+
+    func fixedHeader(comparedTo next: Self, maxColumn: Int? = nil, remoteDesktop: Bool = false) -> Int {
+        let limit = maxColumn ?? (width - 2)
+        let sampledColumns = max(1, (limit - 2) / 2)
+        var rows = 0, textured = 0
+        let upperBound = min(height / 4, height - 1)
+        guard upperBound > 0 else { return 0 }
+        for row in 0..<upperBound {
+            if !remoteDesktop {
+                let error = stride(from: 2, to: limit, by: 2).reduce(0) {
+                    $0 + abs(Int(pixels[row * width + $1]) - Int(next.pixels[row * width + $1]))
+                }
+                if error > sampledColumns { break }
+            } else {
+                var matching = 0
+                var error = 0
+                var count = 0
+                for column in stride(from: 2, to: limit, by: 2) {
+                    let diff = min(100, abs(Int(pixels[row * width + column]) - Int(next.pixels[row * width + column])))
+                    if diff <= 14 { matching += 1 }
+                    error += diff
+                    count += 1
+                }
+                let matchRatio = Double(matching) / Double(max(1, count))
+                let meanError = Double(error) / Double(max(1, count))
+                if matchRatio < 0.90 && meanError > 6.0 { break }
+            }
+            rows += 1
+            if contrast[row] > 20 { textured += 1 }
+        }
+        return rows >= 8 && textured >= 4 && rows < height / 4 ? rows : 0
     }
 }
 

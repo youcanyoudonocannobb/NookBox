@@ -408,9 +408,10 @@ struct PDFToolboxView: View {
             } label: {
                 Image(systemName: "chevron.up")
                     .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 20, height: 20)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
             .disabled(index == 0)
             .foregroundStyle(index == 0 ? Palette.muted.opacity(0.4) : Palette.secondaryInk)
 
@@ -420,9 +421,10 @@ struct PDFToolboxView: View {
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 20, height: 20)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
             .disabled(index + 1 >= convertItems.count)
             .foregroundStyle(index + 1 >= convertItems.count ? Palette.muted.opacity(0.4) : Palette.secondaryInk)
 
@@ -431,9 +433,10 @@ struct PDFToolboxView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 20, height: 20)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
             .foregroundStyle(Palette.muted)
         }
         .padding(.horizontal, 8)
@@ -593,8 +596,9 @@ struct PDFToolboxView: View {
                 .foregroundStyle(disabled ? Palette.muted.opacity(0.4) : (destructive ? Palette.danger : Palette.ink))
                 .frame(maxWidth: .infinity, minHeight: 24)
                 .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
         .disabled(disabled)
         .help(help)
     }
@@ -636,8 +640,10 @@ struct PDFToolboxView: View {
                 } label: {
                     Image(systemName: "minus.magnifyingglass")
                         .font(.system(size: 11.5))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .foregroundStyle(Palette.secondaryInk)
 
                 Button {
@@ -647,8 +653,11 @@ struct PDFToolboxView: View {
                     Text("适应窗口")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Palette.secondaryInk)
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
 
                 Button {
                     zoomScale = min(3.0, zoomScale + 0.15)
@@ -656,8 +665,10 @@ struct PDFToolboxView: View {
                 } label: {
                     Image(systemName: "plus.magnifyingglass")
                         .font(.system(size: 11.5))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .foregroundStyle(Palette.secondaryInk)
             }
             .padding(.horizontal, 12)
@@ -794,8 +805,9 @@ struct PDFToolboxView: View {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .stroke(Palette.line, lineWidth: 1)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
                 .help("加粗")
 
                 Button {
@@ -812,8 +824,9 @@ struct PDFToolboxView: View {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .stroke(Palette.line, lineWidth: 1)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
                 .help("斜体")
 
                 Spacer(minLength: 4)
@@ -840,8 +853,10 @@ struct PDFToolboxView: View {
                                             : (hex == "FFFFFF" ? Palette.line : Color.clear),
                                             lineWidth: draftColorHex.uppercased() == hex ? 2.2 : 1)
                             )
+                            .frame(width: 22, height: 22)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 11))
                     .help("#\(hex)")
                 }
             }
@@ -1035,8 +1050,10 @@ struct PDFToolboxView: View {
                                         .stroke(annotationColorHex == hex ? Palette.accent : Palette.line,
                                                 lineWidth: annotationColorHex == hex ? 2.2 : 1)
                                 )
+                                .frame(width: 22, height: 22)
+                                .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 11))
                     }
                 }
             }

@@ -212,6 +212,7 @@ private final class DesktopOrganizerViewModel: ObservableObject {
 
 private struct DesktopOrganizerBoardView: View {
     @ObservedObject var viewModel: DesktopOrganizerViewModel
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -289,9 +290,10 @@ private struct DesktopOrganizerBoardView: View {
                 Text(L("一键整理"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
             .help(L("按分类整理桌面文件到「桌面整理」文件夹（可撤销）"))
@@ -300,6 +302,8 @@ private struct DesktopOrganizerBoardView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(L("关闭"))
@@ -328,9 +332,10 @@ private struct DesktopOrganizerBoardView: View {
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(Color.primary.opacity(0.06), in: Capsule())
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -357,6 +362,7 @@ private struct DesktopOrganizerBoardView: View {
                         .font(.system(size: 11, weight: active ? .semibold : .medium))
                         .lineLimit(1)
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if let removable, active {
@@ -364,6 +370,8 @@ private struct DesktopOrganizerBoardView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 10))
                         .opacity(0.75)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -382,6 +390,7 @@ private struct DesktopOrganizerBoardView: View {
             TextField(L("筛选桌面文件或分类…"), text: $viewModel.searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
+                .focused($searchFocused)
             if !viewModel.searchQuery.isEmpty {
                 Button {
                     viewModel.searchQuery = ""
@@ -389,6 +398,8 @@ private struct DesktopOrganizerBoardView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -396,12 +407,16 @@ private struct DesktopOrganizerBoardView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(L("刷新"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .onTapGesture { searchFocused = true }
     }
 
     @ViewBuilder
@@ -506,6 +521,8 @@ private struct DesktopOrganizerBoardView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(L("在访达中显示"))

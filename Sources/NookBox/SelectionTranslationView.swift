@@ -318,18 +318,19 @@ struct SelectionTranslationView: View {
                         Label(copiedFeedback ? "已复制" : "复制译文",
                               systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .frame(height: 27)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                            .background(
+                                LinearGradient(colors: [Palette.accentTop, Palette.accentDeep],
+                                               startPoint: .top, endPoint: .bottom),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(Color.white.opacity(0.16), lineWidth: 0.75))
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.white)
-                    .background(
-                        LinearGradient(colors: [Palette.accentTop, Palette.accentDeep],
-                                       startPoint: .top, endPoint: .bottom),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(Color.white.opacity(0.16), lineWidth: 0.75))
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7))
                 }
             }
         }
@@ -379,8 +380,9 @@ struct SelectionTranslationView: View {
                         .frame(width: 20, height: 20)
                         .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .help(L("交换语言"))
                 .accessibilityLabel(Text("交换语言"))
 
@@ -405,8 +407,9 @@ struct SelectionTranslationView: View {
                         .foregroundStyle(Palette.muted)
                         .frame(width: 24, height: 24)
                         .background(Palette.ink.opacity(0.045), in: Circle())
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
                 .accessibilityLabel(Text("关闭划词翻译"))
             }
         }
