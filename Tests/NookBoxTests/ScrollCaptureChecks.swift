@@ -546,7 +546,8 @@ struct ScrollCaptureChecks {
             return ctx.makeImage()!
         }
 
-        // Local mode
+        // Local mode: verify pixel-exact stitching AND that the flashing 5px border
+        // appears ONLY once at the final bottom (never stamped between frames).
         var local = ScrollStitcher()
         let offsets = [0, 48, 120, 210]
         for (index, offset) in offsets.enumerated() {
@@ -561,6 +562,10 @@ struct ScrollCaptureChecks {
                             "Slow local scroll with header+border must match \(expected), got \(result)")
             }
         }
+        let localOutput = try local.result()
+        let expectedLocal = decorate(frame(source, offset: 0, height: viewportHeight + 210), borderGray: 0.72)
+        try require(pixels(localOutput) == pixels(expectedLocal),
+                    "Flashing thin bottom border must appear only once at the bottom without eating scrolling rows")
 
         // Remote desktop mode with fixed header (> 10% of selection!) + thin border + codec noise
         var remote = ScrollStitcher()
@@ -592,6 +597,139 @@ struct ScrollCaptureChecks {
                             "Slow remote scroll with fixed header (>10%) must match \(expected), got \(result)")
             }
         }
+    }
+
+    /// Mirrors the real-world Chrome DevTools mobile capture reported by the user:
+    /// 393px wide white form page with flat left/right gray-blue gutters, a fixed
+    /// top header, a 1px gray bottom border + 6px flat gray-blue bottom gutter
+    /// (zero horizontal texture), and slow scrolling steps including shifts
+    /// smaller than the bottom gutter height.
+    static func chromeDevToolsFlatBottomGutterAppearsOnlyOnce() throws {
+        let width = 393, totalHeight = 2400, viewportHeight = 680
+        let sideGutter = 8, headerHeight = 48, topGutter = 4, bottomBorder = 1, bottomGutter = 6
+        let fullCtx = CGContext(data: nil, width: width, height: totalHeight, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        fullCtx.setFillColor(CGColor(red: 227/255, green: 228/255, blue: 237/255, alpha: 1))
+        fullCtx.fill(CGRect(x: 0, y: 0, width: width, height: totalHeight))
+        fullCtx.setFillColor(CGColor(gray: 1, alpha: 1))
+        fullCtx.fill(CGRect(x: sideGutter, y: 0, width: width - sideGutter * 2, height: totalHeight))
+        for row in 0..<(totalHeight / 42) {
+            let line = NSAttributedString(string: String(format: "Item %02d  电话: 1564215%04d  地址: 郑州市", row, row * 37),
+                                          attributes: [
+                                            .font: NSFont.systemFont(ofSize: 15, weight: .regular),
+                                            .foregroundColor: NSColor(white: 0.15, alpha: 1)
+                                          ])
+            fullCtx.textPosition = CGPoint(x: sideGutter + 16, y: totalHeight - 28 - row * 42)
+            CTLineDraw(CTLineCreateWithAttributedString(line), fullCtx)
+            fullCtx.setFillColor(CGColor(red: 215/255, green: 220/255, blue: 230/255, alpha: 1))
+            fullCtx.fill(CGRect(x: sideGutter + 16, y: totalHeight - 36 - row * 42, width: width - (sideGutter + 16) * 2, height: 1))
+        }
+        let source = fullCtx.makeImage()!
+
+        func decorateFrame(_ raw: CGImage) -> CGImage {
+            let h = raw.height
+            let ctx = CGContext(data: nil, width: width, height: h, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(raw, in: CGRect(x: 0, y: 0, width: width, height: h))
+            // Fixed top header + 4px top DevTools gutter (CG y is bottom-up).
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.fill(CGRect(x: sideGutter, y: h - topGutter - headerHeight, width: width - sideGutter * 2, height: headerHeight))
+            let title = NSAttributedString(string: "合同详情", attributes: [
+                .font: NSFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: NSColor.black
+            ])
+            ctx.textPosition = CGPoint(x: width / 2 - 34, y: h - topGutter - 30)
+            CTLineDraw(CTLineCreateWithAttributedString(title), ctx)
+            ctx.setFillColor(CGColor(red: 227/255, green: 228/255, blue: 237/255, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: h - topGutter, width: width, height: topGutter))
+            // 1px frame border + 6px flat gray-blue bottom gutter.
+            ctx.setFillColor(CGColor(red: 220/255, green: 220/255, blue: 225/255, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: bottomGutter, width: width, height: bottomBorder))
+            ctx.setFillColor(CGColor(red: 227/255, green: 228/255, blue: 237/255, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: bottomGutter))
+            return ctx.makeImage()!
+        }
+
+        // Includes tiny shifts (3, 4, 5, 6) smaller than the 7px bottom border+gutter!
+        let offsets = [0, 60, 120, 138, 142, 145, 150, 156, 200, 265, 269, 274, 340, 410]
+        var stitcher = ScrollStitcher()
+        for (index, offset) in offsets.enumerated() {
+            let result = try stitcher.append(decorateFrame(frame(source, offset: offset, height: viewportHeight)))
+            if index == 0 {
+                try require(result == .first, "First frame must start the stitch")
+            } else {
+                let expected = offset - offsets[index - 1]
+                try require(result == .appended(expected),
+                            "DevTools slow scroll at offset \(offset) must match \(expected), got \(result)")
+            }
+        }
+        let output = try stitcher.result()
+        let finalOffset = offsets.last!
+        let expectedOutput = decorateFrame(frame(source, offset: 0, height: viewportHeight + finalOffset))
+        try require(pixels(output) == pixels(expectedOutput),
+                    "Chrome DevTools flat bottom gutter must appear only once at the final bottom with zero seams or lost text")
+    }
+
+    static func singlePixelSlowScrollDoesNotReportNoOverlap() throws {
+        let source = retinaTextDocument()
+        var stitcher = ScrollStitcher()
+        _ = try stitcher.append(frame(source, offset: 0, height: 800))
+        let tiny = try stitcher.append(frame(source, offset: 1, height: 800))
+        try require(tiny == .unchanged,
+                    "A 1px slow scroll step must wait (.unchanged) instead of flashing .noOverlap, got \(tiny)")
+        let next = try stitcher.append(frame(source, offset: 6, height: 800))
+        try require(next == .appended(6), "Resuming past 1px must stitch the full displacement cleanly, got \(next)")
+        let output = try stitcher.result()
+        try require(pixels(output) == pixels(frame(source, offset: 0, height: 806)),
+                    "1px deceleration + resume must preserve every pixel")
+    }
+
+    static func flatSolidFooterAndWhiteGap() throws {
+        let width = 400, totalHeight = 1600, viewportHeight = 600
+        let fullCtx = CGContext(data: nil, width: width, height: totalHeight, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        fullCtx.setFillColor(CGColor(gray: 1, alpha: 1))
+        fullCtx.fill(CGRect(x: 0, y: 0, width: width, height: totalHeight))
+        for row in 0..<20 {
+            if row == 12 || row == 13 { continue } // leave a pure white scrolling gap
+            let line = NSAttributedString(string: String(format: "Row %02d  flat-footer regression check %04d", row, row * 19),
+                                          attributes: [
+                                            .font: NSFont.monospacedSystemFont(ofSize: 16, weight: .regular),
+                                            .foregroundColor: NSColor.black
+                                          ])
+            fullCtx.textPosition = CGPoint(x: 16, y: totalHeight - 36 - row * 50)
+            CTLineDraw(CTLineCreateWithAttributedString(line), fullCtx)
+        }
+        let source = fullCtx.makeImage()!
+        func withFlatFooter(_ raw: CGImage) -> CGImage {
+            let ctx = CGContext(data: nil, width: width, height: raw.height, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(raw, in: CGRect(x: 0, y: 0, width: width, height: raw.height))
+            // Completely flat 36px solid light-gray footer (zero texture).
+            ctx.setFillColor(CGColor(gray: 0.92, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: 36))
+            return ctx.makeImage()!
+        }
+
+        var stitcher = ScrollStitcher()
+        let offsets = [0, 80, 190, 310, 420]
+        for (index, offset) in offsets.enumerated() {
+            let result = try stitcher.append(withFlatFooter(frame(source, offset: offset, height: viewportHeight)))
+            if index == 0 { try require(result == .first, "First frame must start the stitch") }
+            else {
+                let expected = offset - offsets[index - 1]
+                try require(result == .appended(expected),
+                            "Flat solid footer must match \(expected), got \(result)")
+            }
+        }
+        let output = try stitcher.result()
+        let expected = withFlatFooter(frame(source, offset: 0, height: viewportHeight + offsets.last!))
+        try require(pixels(output) == pixels(expected),
+                    "Flat solid footer must appear once and scrolling white gaps must stay intact")
     }
 
     @MainActor static func holdToScroll() throws {
@@ -634,6 +772,9 @@ struct ScrollCaptureChecks {
             ("remote_desktop_policy_and_discrete_events", remoteDesktopPolicyAndEvents),
             ("remote_desktop_lossy_codec_and_cursor", remoteDesktopLossyCodecAndCursor),
             ("slow_scroll_with_fixed_header_and_thin_bottom_border", slowScrollWithFixedHeaderAndThinBottomBorder),
+            ("chrome_devtools_flat_bottom_gutter_appears_only_once", chromeDevToolsFlatBottomGutterAppearsOnlyOnce),
+            ("single_pixel_slow_scroll_does_not_report_no_overlap", singlePixelSlowScrollDoesNotReportNoOverlap),
+            ("flat_solid_footer_and_white_gap", flatSolidFooterAndWhiteGap),
             ("dock_stage_manager_and_invisible_windows_are_excluded", systemOverlaysCannotBeCaptureTargets)
         ]
         var failures = 0
