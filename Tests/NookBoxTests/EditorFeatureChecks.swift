@@ -4193,6 +4193,35 @@ struct EditorFeatureChecks {
             ).lastPathComponent == "notes (3).txt",
             "Desktop organizer classification, filtering, and collision-safe naming must be exact"
         )
+        let screenVisible = NSRect(x: 100, y: 40, width: 1200, height: 800)
+        let panelSize = NSSize(width: 390, height: 560)
+        let leftOrb = NSRect(x: 112, y: 420, width: 44, height: 44)
+        let rightOrb = NSRect(x: 1242, y: 420, width: 44, height: 44)
+        let topLeftOrb = NSRect(x: 112, y: 790, width: 44, height: 44)
+        let bottomRightOrb = NSRect(x: 1242, y: 50, width: 44, height: 44)
+        let boardForLeftOrb = DesktopOrganizerLogic.boardFrame(
+            relativeTo: leftOrb, panelSize: panelSize, within: screenVisible, gap: 10, edgePadding: 8
+        )
+        let boardForRightOrb = DesktopOrganizerLogic.boardFrame(
+            relativeTo: rightOrb, panelSize: panelSize, within: screenVisible, gap: 10, edgePadding: 8
+        )
+        let boardForTopLeft = DesktopOrganizerLogic.boardFrame(
+            relativeTo: topLeftOrb, panelSize: panelSize, within: screenVisible, gap: 10, edgePadding: 8
+        )
+        let boardForBottomRight = DesktopOrganizerLogic.boardFrame(
+            relativeTo: bottomRightOrb, panelSize: panelSize, within: screenVisible, gap: 10, edgePadding: 8
+        )
+        try require(
+            boardForLeftOrb.minX == leftOrb.maxX + 10 &&
+            abs(boardForLeftOrb.midY - leftOrb.midY) < 0.01 &&
+            boardForRightOrb.maxX == rightOrb.minX - 10 &&
+            abs(boardForRightOrb.midY - rightOrb.midY) < 0.01 &&
+            boardForTopLeft.maxY == screenVisible.maxY - 8 &&
+            boardForTopLeft.minX == topLeftOrb.maxX + 10 &&
+            boardForBottomRight.minY == screenVisible.minY + 8 &&
+            boardForBottomRight.maxX == bottomRightOrb.minX - 10,
+            "Desktop organizer board must follow the orb side (left->right, right->left) and clamp vertically inside visibleFrame"
+        )
         let hotkeyHits = CustomHotkeyAction.matching("桌面", in: CustomHotkeyAction.allCases)
         let dockHits = CustomHotkeyAction.matching("dock", in: CustomHotkeyAction.allCases)
         let menuHits = CustomHotkeyAction.matching("菜单栏", in: CustomHotkeyAction.allCases)

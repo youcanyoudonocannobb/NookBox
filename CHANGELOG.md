@@ -2,6 +2,56 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.0] - 2026-12-23
+
+### 中文
+
+#### 新功能
+- **新增菜单栏系统状态浮窗（参考 WonderBox & Better365 State）**：
+  - 点击菜单栏 NookBox 图标弹出毛玻璃实时状态面板（自定义 `SystemStatusFloatingPanel`，固定于菜单栏下方，适配 macOS 27 `MenuBarAgent`）；右键 / Ctrl+左键或点击底部「工具」保留完整原工具菜单（自动在面板底边下方 `6pt` 弹出，不遮挡底栏）。
+  - 实时读取硬件指标（免 root、支持 Apple Silicon 与 Intel）：CPU 占用与核心数、内存占用与已用/总量、磁盘占用与剩余空间、CPU / GPU / SSD 温度（`IOHIDEventSystemClient` / `AppleSMC`）、风扇转速（精确 80 字节 `AppleSMC` 读取，支持待机静音与无风扇机型）、上下行网速、开机时间、省电模式及局域网 IP 一键复制。
+  - 内置 **保持唤醒**（`30 分钟 / 1 小时 / 2 小时 / 一直保持` 与实时倒计时）、**优化内存**（可配置 `75% / 80% / 85% / 90%` 自动释放阈值与 60 秒冷却）、**一键安全清理**（扫描用户缓存/日志/临时文件并展示可回收空间与结果横幅）及独立可选的 **菜单栏实时状态显示格式**（`关闭 / CPU + 温度 / CPU + 内存 / 实时网速 / 精简全览`）。
+  - 快捷控制 4×2 网格：`Wi-Fi`（`CoreWLAN`）、`蓝牙`（`IOBluetooth` + 标准蓝牙符文图标）、`深色/浅色模式`、`显示/隐藏桌面图标`、`隐藏/显示 Dock`、`锁屏`、`屏保`、`清空废纸篓`。
+- **新增主窗口「系统」Tab（SYSTEM TOOLKIT）**：
+  - 独立左侧边栏包含 **10 个模块**：`概览`、`内存`（活跃/联动/压缩/缓存分段条、Swap、自动释放）、`CPU`（平均负载、实时曲线、传感器卡片）、`GPU`、`功耗`（电源与电池健康度/循环次数/温度）、`风扇`（转速仪表盘与核心温度传感器网格）、`保持唤醒`、`应用卸载`（关联残留扫描并安全移到废纸篓）、`空间清理`、`磁盘分析`（常用目录占用排行与访达定位）。
+  - 仅在「系统」Tab 可见或状态面板展开/开启菜单栏显示时采样，闲置零开销。
+- **补全 `Info.plist` 蓝牙隐私权限说明**：添加 `NSBluetoothAlwaysUsageDescription`。
+
+#### 优化与修复
+- **桌面整理面板跟随悬浮球与层级优化**：
+  - 面板打开及拖动悬浮球时实时跟随：悬浮球在左半屏则面板置于右侧，在右半屏则置于左侧，垂直居中并夹紧在屏幕可见区内；保留用户调整的宽高。
+  - 整理面板提升至 `.floating` 层级，悬浮球提升至 `.floating + 1`（始终可点击且不压住截图浮层与菜单）；「映射文件夹」`NSOpenPanel` 设为 `.modalPanel`。
+- **长截图拼接优化**（`e181cbf`）：
+  - 动态识别任意高度（≥ 1px）的纯色/低纹理固定底边、顶边与闪烁边框，避免在画面中反复贴入灰蓝边框并吞掉正文。
+  - 补全行间背景亮度差比较，防止纯色暗条误匹配纯白正文；将干净的 1px 慢滚步进判定为 `.unchanged`；优化预览条带边界消除发虚。
+- **修复剪贴板及全局输入框高度异常**：
+  - 修复 `InputBoxSurface` 将 `RoundedRectangle` 直接放入 `ZStack` 导致输入框随父容器垂直拉伸的问题，改为 `.background` 绘制（一并修复剪贴板弹窗、主窗口及全部 11 处调用）。
+
+---
+
+### English
+
+#### New Features
+- **Added menu bar System Status panel (inspired by WonderBox & Better365 State)**:
+  - Left-clicking the NookBox menu bar icon opens a frosted-glass `SystemStatusFloatingPanel` pinned beneath the menu bar (reliable under macOS 27 `MenuBarAgent`); right-click / Ctrl-click or the bottom **Tools** button opens the full classic menu cleanly `6pt` below the panel footer.
+  - Real-time, rootless hardware monitoring on Apple Silicon and Intel: CPU usage & core count, memory usage & used/total, disk usage & free space, CPU/GPU/SSD temperatures (`IOHIDEventSystemClient` / `AppleSMC`), fan RPM (exact 80-byte `AppleSMC` struct buffer), upload/download speeds, uptime, Low Power Mode badge, and click-to-copy local IP.
+  - Includes **Keep Awake** (`30m / 1h / 2h / indefinite` with live countdown), **Optimize Memory** (with optional auto-release at `75% / 80% / 85% / 90%` and 60s cooldown), **Quick Clean** (safe user cache/log/temp scan & cleanup with result banner), and an optional standalone menu bar stats item (`off / CPU+temp / CPU+RAM / network / compact`).
+  - 4×2 quick control grid: **Wi-Fi** (`CoreWLAN`), **Bluetooth** (`IOBluetooth` with a native Bluetooth rune icon), **Dark/Light Mode**, **Desktop Icons**, **Dock Auto-Hide**, **Lock Screen**, **Screen Saver**, and **Empty Trash**.
+- **Added dedicated `System` tab (SYSTEM TOOLKIT) in the main window**:
+  - Sidebar with **10 modules**: `Overview`, `Memory` (segmented breakdown, swap, auto-release), `CPU` (load averages, live sparkline, sensors), `GPU`, `Power` (battery health, cycle count, temp), `Fans` (RPM gauge + sensor grid), `Keep Awake`, `App Uninstaller` (discovers related leftovers and moves safely to Trash), `Space Cleanup`, and `Disk Analyzer` (home folder breakdown with Finder reveal).
+  - Polling runs only while the panel or `System` tab is visible (or menu bar stats are enabled), with zero idle overhead.
+- **Added `NSBluetoothAlwaysUsageDescription`** to `Info.plist`.
+
+#### Improvements & Bug Fixes
+- **Desktop Organizer panel now follows the floating orb with improved layering**:
+  - Opens and follows live as the orb drags: right of the orb on the left half of its display, left of the orb on the right half, vertically centered and clamped inside `visibleFrame` while preserving panel size.
+  - Raised the board panel to `.floating` and the orb to `.floating + 1`, and set the Add Mapped Folder `NSOpenPanel` to `.modalPanel`.
+- **Scroll capture stitching optimization** (`e181cbf`):
+  - Dynamically detects thin/flat static headers, footers, and flashing borders (>= 1px) so viewport gutters are no longer stamped mid-image or eating scrolling text.
+  - Added row background difference checks to prevent flat dark bars from matching flat white rows, treated clean 1px slow steps as `.unchanged`, and rendered preview strips with contiguous non-overlapping integer Y bounds.
+- **Fixed clipboard and app-wide input box height**:
+  - Moved `InputBoxSurface`'s `RoundedRectangle` fill from a greedy `ZStack` child into `.background`, fixing stretched search/input boxes in Clipboard and all 11 call sites.
+
 ## [v0.2.12] - 2026-12-22
 
 ### 中文
