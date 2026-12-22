@@ -521,6 +521,79 @@ struct ScrollCaptureChecks {
         }
     }
 
+    /// Simulates a slow manual scroll where the user accidentally included a
+    /// thin 5px static bottom border/shadow (too small for `fixedFooter`) and
+    /// a pinned 100px top header inside the selection. Previously the
+    /// bottom-anchored `trailingRun` aborted at row 3 and reported `.noOverlap`
+    /// even for tiny slow scrolls.
+    static func slowScrollWithFixedHeaderAndThinBottomBorder() throws {
+        let source = retinaTextDocument()
+        let viewportHeight = 1000
+        let headerHeight = 110
+        let header = frame(document(width: source.width, height: headerHeight), offset: 0, height: headerHeight)
+
+        func decorate(_ raw: CGImage, borderGray: CGFloat) -> CGImage {
+            let w = raw.width, h = raw.height
+            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(raw, in: CGRect(x: 0, y: 0, width: w, height: h))
+            // Fixed header at top (CG y is bottom-up).
+            ctx.draw(header, in: CGRect(x: 0, y: h - headerHeight, width: w, height: headerHeight))
+            // Thin 5px bottom border/shadow that fluctuates slightly across frames.
+            ctx.setFillColor(CGColor(gray: borderGray, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: 5))
+            return ctx.makeImage()!
+        }
+
+        // Local mode
+        var local = ScrollStitcher()
+        let offsets = [0, 48, 120, 210]
+        for (index, offset) in offsets.enumerated() {
+            let decorated = decorate(frame(source, offset: offset, height: viewportHeight),
+                                     borderGray: index % 2 == 0 ? 0.25 : 0.72)
+            let result = try local.append(decorated)
+            if index == 0 {
+                try require(result == .first, "First frame must start the stitch")
+            } else {
+                let expected = offset - offsets[index - 1]
+                try require(result == .appended(expected),
+                            "Slow local scroll with header+border must match \(expected), got \(result)")
+            }
+        }
+
+        // Remote desktop mode with fixed header (> 10% of selection!) + thin border + codec noise
+        var remote = ScrollStitcher()
+        remote.remoteDesktopMode = true
+        for (index, offset) in offsets.enumerated() {
+            let base = decorate(frame(source, offset: offset, height: viewportHeight),
+                                borderGray: index % 2 == 0 ? 0.2 : 0.8)
+            let w = base.width, h = base.height
+            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let buf = ctx.data!.bindMemory(to: UInt8.self, capacity: w * h * 4)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let i = (y * w + x) * 4
+                    let luma = Int(buf[i])
+                    let delta = luma < 220 ? (((x &* 13 &+ y &* 29 &+ index &* 17) % 17) - 8) : 0
+                    let v = UInt8(max(0, min(255, luma + delta)))
+                    buf[i] = v; buf[i + 1] = v; buf[i + 2] = v
+                }
+            }
+            let result = try remote.append(ctx.makeImage()!)
+            if index == 0 {
+                try require(result == .first, "First remote frame must start the stitch")
+            } else {
+                let expected = offset - offsets[index - 1]
+                try require(result == .appended(expected),
+                            "Slow remote scroll with fixed header (>10%) must match \(expected), got \(result)")
+            }
+        }
+    }
+
     @MainActor static func holdToScroll() throws {
         let key = ScrollCaptureHoldKey()
         let s = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_S), keyDown: true)!
@@ -560,6 +633,7 @@ struct ScrollCaptureChecks {
             ("frame_buffer_preserves_bridge_when_saturated", frameBufferPreservesBridgeWhenSaturated),
             ("remote_desktop_policy_and_discrete_events", remoteDesktopPolicyAndEvents),
             ("remote_desktop_lossy_codec_and_cursor", remoteDesktopLossyCodecAndCursor),
+            ("slow_scroll_with_fixed_header_and_thin_bottom_border", slowScrollWithFixedHeaderAndThinBottomBorder),
             ("dock_stage_manager_and_invisible_windows_are_excluded", systemOverlaysCannotBeCaptureTargets)
         ]
         var failures = 0

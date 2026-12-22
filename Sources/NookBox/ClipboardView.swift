@@ -99,8 +99,9 @@ struct ClipboardView: View {
                     .frame(width: 28, height: 28)
                     .background(Palette.panel, in: Circle())
                     .overlay(Circle().stroke(Palette.line))
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 14))
             .help("关闭 (Esc)")
             .accessibilityLabel("关闭剪贴板")
         }
@@ -133,35 +134,35 @@ struct ClipboardView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(searchFocused ? Palette.accent : Palette.muted)
-            TextField("搜索文字、内容类型或文件名", text: $history.search)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .focused($searchFocused)
-            if !history.search.isEmpty {
-                Button { history.search = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.muted)
+        InputBoxSurface(cornerRadius: 8, minHeight: 34, horizontalPadding: 10,
+                        focused: searchFocused, fillColor: Palette.panel,
+                        onTapFocus: { searchFocused = true }) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(searchFocused ? Palette.accent : Palette.muted)
+                TextField("搜索文字、内容类型或文件名", text: $history.search)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .focused($searchFocused)
+                if !history.search.isEmpty {
+                    Button { history.search = ""; searchFocused = true } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
+                    .accessibilityLabel("清除搜索")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
+                Text("⌘F")
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 4))
             }
-            Text("⌘F")
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundStyle(Palette.muted)
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(Palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 4))
         }
-        .padding(.horizontal, 10)
-        .frame(height: 34)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .stroke(searchFocused ? Palette.accent.opacity(0.6) : Palette.line,
-                    lineWidth: searchFocused ? 1.2 : 1))
     }
 
     private var filterBar: some View {
@@ -317,13 +318,14 @@ struct ClipboardView: View {
         } label: {
             Label(L("复制"), systemImage: "doc.on.doc")
                 .font(.system(size: 10, weight: .semibold))
-                .padding(.horizontal, 8)
-                .frame(height: 24)
+                .foregroundStyle(value.isEmpty ? Palette.muted : .white)
+                .padding(.horizontal, 10)
+                .frame(height: 25)
+                .background(value.isEmpty ? Palette.ink.opacity(0.06) : Palette.accent,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(value.isEmpty ? Palette.muted : .white)
-        .background(value.isEmpty ? Palette.ink.opacity(0.06) : Palette.accent,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
         .disabled(value.isEmpty)
         .help(L("复制当前值"))
         .accessibilityLabel(L("复制"))
@@ -463,8 +465,9 @@ struct ClipboardView: View {
                     .frame(width: 28, height: 28)
                     .background(Palette.panel, in: Circle())
                     .overlay(Circle().stroke(selected ? Palette.accent.opacity(0.4) : Palette.line))
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 14))
             .help("复制此内容")
             .accessibilityLabel("复制\(entry.kind.title)")
         }

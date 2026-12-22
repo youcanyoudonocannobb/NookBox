@@ -954,14 +954,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     NSPasteboard.general.setString(payload, forType: .string)
                 }
                 self.closeQRCodeResult()
+                self.closeActiveCaptureAfterQRCodeAction(restoreFocus: true)
                 self.showCopyConfirmationToast(title: L("复制成功"), detail: String(payload.prefix(48)))
             },
             onOpenLink: { [weak self] link in
                 guard let self else { return }
                 self.closeQRCodeResult()
-                if self.overlayWindow?.isVisible == true {
-                    self.model.discardDraft(restoreFocus: false)
-                }
+                self.closeActiveCaptureAfterQRCodeAction(restoreFocus: false)
                 NSWorkspace.shared.open(link)
             }
         ).environment(\.locale, model.appLanguage.locale))
@@ -1003,6 +1002,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         qrCodePanel?.orderOut(nil)
         qrCodePanel?.contentView = nil
         qrCodePanel = nil
+    }
+
+    private func closeActiveCaptureAfterQRCodeAction(restoreFocus: Bool) {
+        if screenRegionEditor?.window.isVisible == true || overlayWindow?.isVisible == true || model.draftImage != nil {
+            model.discardDraft(restoreFocus: restoreFocus)
+        }
     }
 
     @objc private func showQuickToolWindow() {

@@ -1084,8 +1084,9 @@ struct QuickToolView: View {
                     .frame(height: 24)
                     .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Palette.line))
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
                 .help(L("重新生成随机数据 (⌘R)"))
             }
 
@@ -1097,14 +1098,20 @@ struct QuickToolView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.muted)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
                 .accessibilityLabel("清除输入")
             }
         }
         .padding(.horizontal, 10)
         .frame(height: 54)
-        .background { PorcelainBarBackground(cornerRadius: 12, shadowRadius: 14, shadowY: 5) }
+        .background {
+            PorcelainBarBackground(cornerRadius: 12, shadowRadius: 14, shadowY: 5)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .onTapGesture { inputFocused = true }
+        }
     }
 
     private func activeModePill(_ mode: LauncherActiveMode) -> some View {
@@ -1526,8 +1533,9 @@ struct QuickToolView: View {
                             .frame(width: 22, height: 22)
                             .background(Palette.background.opacity(0.85),
                                         in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                     .help(L("在访达中显示 (⌘↩)"))
                     .accessibilityLabel(L("在访达中显示 (⌘↩)"))
                 }
@@ -1667,8 +1675,9 @@ struct QuickToolView: View {
                             .foregroundStyle(Palette.muted)
                             .frame(width: 20, height: 20)
                             .background(Palette.background.opacity(0.8), in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(RoundedRectangle(cornerRadius: 5))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                     .help(L("换一个"))
                 }
 

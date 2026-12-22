@@ -13,6 +13,7 @@ struct QuickActionsView: View {
     @StoredState private var isCreating = false
     @StoredState private var editingVariable: CustomQuickActionVariable?
     @StoredState private var isCreatingVariable = false
+    @FocusState private var dataSearchFocused: Bool
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -27,12 +28,13 @@ struct QuickActionsView: View {
                         } label: {
                             Label(L("新建"), systemImage: "plus")
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .padding(.horizontal, 9)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
                                 .frame(height: 28)
+                                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .background(Palette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7))
                     }
                 }
                 customActionsSection
@@ -115,27 +117,29 @@ struct QuickActionsView: View {
     }
 
     private var dataSearchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Palette.muted)
-            TextField("搜索数据类型，例如：姓名、邮箱、IP", text: $dataSearch)
-                .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
-            if !dataSearch.isEmpty {
-                Button { dataSearch = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Palette.muted)
+        InputBoxSurface(cornerRadius: 8, minHeight: 34, horizontalPadding: 10,
+                        focused: dataSearchFocused, onTapFocus: { dataSearchFocused = true }) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(dataSearchFocused ? Palette.accent : Palette.muted)
+                TextField("搜索数据类型，例如：姓名、邮箱、IP", text: $dataSearch)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .focused($dataSearchFocused)
+                if !dataSearch.isEmpty {
+                    Button { dataSearch = ""; dataSearchFocused = true } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+                    .accessibilityLabel("清除数据搜索")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除数据搜索")
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 34)
-        .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line))
     }
 
     @ViewBuilder
@@ -175,13 +179,14 @@ struct QuickActionsView: View {
                 } label: {
                     Label("新增变量", systemImage: "plus")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .padding(.horizontal, 9)
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 10)
                         .frame(height: 28)
+                        .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.line))
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Palette.ink)
-                .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.line))
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7))
             }
             if model.customQuickActionVariables.isEmpty {
                 Text("还没有自定义变量。例如：变量名「科室」，候选值「内科、外科、急诊科」，模板里写 ${科室}。")
@@ -338,13 +343,14 @@ struct QuickActionsView: View {
         } label: {
             Label(L("复制"), systemImage: "doc.on.doc")
                 .font(.system(size: 10, weight: .semibold))
-                .padding(.horizontal, 8)
-                .frame(height: 24)
+                .foregroundStyle(value.isEmpty ? Palette.muted : .white)
+                .padding(.horizontal, 10)
+                .frame(height: 25)
+                .background(value.isEmpty ? Palette.ink.opacity(0.06) : Palette.accent,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(value.isEmpty ? Palette.muted : .white)
-        .background(value.isEmpty ? Palette.ink.opacity(0.06) : Palette.accent,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
         .disabled(value.isEmpty)
         .help("复制当前值")
         .accessibilityLabel("复制")
@@ -353,12 +359,12 @@ struct QuickActionsView: View {
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Palette.muted)
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
         .help(help)
         .accessibilityLabel(help)
     }
@@ -421,6 +427,8 @@ struct QuickActionsView: View {
 /// Create or edit one custom quick action. Tapping a variable appends its
 /// `${名称}` placeholder to the template.
 struct CustomQuickActionEditor: View {
+    private enum Field: Hashable { case title, keyword, template }
+
     @ObservedObject var model: AppModel
     let action: CustomQuickAction?
     let onSave: (CustomQuickAction) -> Void
@@ -428,6 +436,7 @@ struct CustomQuickActionEditor: View {
     @StoredState private var title: String
     @StoredState private var keyword: String
     @StoredState private var template: String
+    @FocusState private var focusedField: Field?
 
     init(model: AppModel, action: CustomQuickAction?,
          onSave: @escaping (CustomQuickAction) -> Void) {
@@ -458,36 +467,37 @@ struct CustomQuickActionEditor: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("名称").font(.system(size: 10.5, weight: .semibold))
-                TextField("例如：测试账号", text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line))
+                InputBoxSurface(cornerRadius: 8, minHeight: 34, horizontalPadding: 10,
+                                focused: focusedField == .title, onTapFocus: { focusedField = .title }) {
+                    TextField("例如：测试账号", text: $title)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($focusedField, equals: .title)
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("快捷语（可选，启动台输入它即可触发）")
                     .font(.system(size: 10.5, weight: .semibold))
-                TextField("例如：testuser", text: $keyword)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line))
+                InputBoxSurface(cornerRadius: 8, minHeight: 34, horizontalPadding: 10,
+                                focused: focusedField == .keyword, onTapFocus: { focusedField = .keyword }) {
+                    TextField("例如：testuser", text: $keyword)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($focusedField, equals: .keyword)
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("内容模板").font(.system(size: 10.5, weight: .semibold))
-                TextField("例如：${姓名} ${手机号} ${邮箱}", text: $template, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, design: .monospaced))
-                    .lineLimit(3...6)
-                    .padding(10)
-                    .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line))
+                InputBoxSurface(cornerRadius: 8, minHeight: 74, horizontalPadding: 10, verticalPadding: 9,
+                                focused: focusedField == .template, onTapFocus: { focusedField = .template }) {
+                    TextField("例如：${姓名} ${手机号} ${邮箱}", text: $template, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(3...6)
+                        .focused($focusedField, equals: .template)
+                }
                 if !unknownVariables.isEmpty {
                     Text("未识别的变量：\(unknownVariables.joined(separator: "、"))")
                         .font(.system(size: 10))
@@ -531,22 +541,12 @@ struct CustomQuickActionEditor: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消") { dismiss() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .buttonStyle(QuietButton())
                 Button("保存") {
                     onSave(draft)
                     dismiss()
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(draft.isValid ? Palette.accent : Palette.ink.opacity(0.12),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .buttonStyle(AccentButton())
                 .disabled(!draft.isValid)
             }
         }
@@ -555,12 +555,16 @@ struct CustomQuickActionEditor: View {
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
+        .onAppear {
+            DispatchQueue.main.async { focusedField = .title }
+        }
     }
 
     private func insertVariableButton(name: String, symbol: String,
                                       detail: String, accented: Bool) -> some View {
         Button {
             template += "${\(name)}"
+            focusedField = .template
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
@@ -576,8 +580,9 @@ struct CustomQuickActionEditor: View {
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(accented ? Palette.accent.opacity(0.35) : Palette.line))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
         .help(detail)
     }
 }
@@ -585,6 +590,8 @@ struct CustomQuickActionEditor: View {
 /// Create or edit one user-defined variable: either a candidate list or a
 /// regular expression the generator samples.
 struct CustomVariableEditor: View {
+    private enum Field: Hashable { case name, values, pattern }
+
     let variable: CustomQuickActionVariable?
     let onSave: (CustomQuickActionVariable) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -592,6 +599,7 @@ struct CustomVariableEditor: View {
     @StoredState private var kind: CustomQuickActionVariable.Kind
     @StoredState private var values: String
     @StoredState private var pattern: String
+    @FocusState private var focusedField: Field?
 
     init(variable: CustomQuickActionVariable?,
          onSave: @escaping (CustomQuickActionVariable) -> Void) {
@@ -617,13 +625,13 @@ struct CustomVariableEditor: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("变量名").font(.system(size: 10.5, weight: .semibold))
-                TextField("例如：科室", text: $name)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line))
+                InputBoxSurface(cornerRadius: 8, minHeight: 34, horizontalPadding: 10,
+                                focused: focusedField == .name, onTapFocus: { focusedField = .name }) {
+                    TextField("例如：科室", text: $name)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($focusedField, equals: .name)
+                }
                 if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !draft.hasUsableName {
                     Text("变量名不能包含空格、{}、/ 或 $，最长 24 个字符")
                         .font(.system(size: 10))
@@ -636,7 +644,14 @@ struct CustomVariableEditor: View {
                 HStack(spacing: 4) {
                     ForEach(CustomQuickActionVariable.Kind.allCases, id: \.self) { item in
                         let selected = item == kind
-                        Button { kind = item } label: {
+                        Button {
+                            kind = item
+                            if focusedField == .values || focusedField == .pattern {
+                                DispatchQueue.main.async {
+                                    focusedField = item == .list ? .values : .pattern
+                                }
+                            }
+                        } label: {
                             Text(item.title)
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(selected ? .white : Palette.ink)
@@ -644,9 +659,9 @@ struct CustomVariableEditor: View {
                                 .frame(height: 28)
                                 .background(selected ? Palette.ink : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .contentShape(Rectangle())
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7))
                     }
                 }
                 .padding(3)
@@ -658,13 +673,14 @@ struct CustomVariableEditor: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("候选值（每行一个，或用逗号分隔）")
                         .font(.system(size: 10.5, weight: .semibold))
-                    TextField("内科\n外科\n急诊科", text: $values, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
-                        .lineLimit(3...8)
-                        .padding(10)
-                        .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line))
+                    InputBoxSurface(cornerRadius: 8, minHeight: 74, horizontalPadding: 10, verticalPadding: 9,
+                                    focused: focusedField == .values, onTapFocus: { focusedField = .values }) {
+                        TextField("内科\n外科\n急诊科", text: $values, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .lineLimit(3...8)
+                            .focused($focusedField, equals: .values)
+                    }
                     Text("共 \(draft.candidates.count) 个候选值")
                         .font(.system(size: 10))
                         .foregroundStyle(Palette.muted)
@@ -672,13 +688,13 @@ struct CustomVariableEditor: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("正则表达式").font(.system(size: 10.5, weight: .semibold))
-                    TextField(#"例如：ZY-[0-9]{4}"#, text: $pattern)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.line))
+                    InputBoxSurface(cornerRadius: 8, minHeight: 34, horizontalPadding: 10,
+                                    focused: focusedField == .pattern, onTapFocus: { focusedField = .pattern }) {
+                        TextField(#"例如：ZY-[0-9]{4}"#, text: $pattern)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .focused($focusedField, equals: .pattern)
+                    }
                     if !draft.normalizedPattern.isEmpty, RegexSampleGenerator.generate(draft.normalizedPattern) == nil {
                         Text("这个正则暂不支持：仅支持字面量、字符类、分组、| 与 {n,m}、?、+、*")
                             .font(.system(size: 10))
@@ -704,22 +720,12 @@ struct CustomVariableEditor: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消") { dismiss() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .buttonStyle(QuietButton())
                 Button("保存") {
                     onSave(draft)
                     dismiss()
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(draft.isValid ? Palette.accent : Palette.ink.opacity(0.12),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .buttonStyle(AccentButton())
                 .disabled(!draft.isValid)
             }
         }
@@ -728,5 +734,8 @@ struct CustomVariableEditor: View {
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
+        .onAppear {
+            DispatchQueue.main.async { focusedField = .name }
+        }
     }
 }

@@ -169,9 +169,14 @@ private final class ScrollFrameStream: NSObject, SCStreamOutput, SCStreamDelegat
         let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
         let pbWidth = CVPixelBufferGetWidth(pixelBuffer)
         let pbHeight = CVPixelBufferGetHeight(pixelBuffer)
-        let x = Int(rect.minX), y = Int(rect.minY)
-        let w = Int(rect.width), h = Int(rect.height)
-        guard x >= 0, y >= 0, w > 0, h > 0, x + w <= pbWidth, y + h <= pbHeight else { return nil }
+        // Clamp against 1px rounding differences between SCStream integer sizing
+        // and the CGRect.integral crop rect so the 30 FPS stream never drops
+        // every frame silently.
+        let x = max(0, min(pbWidth - 1, Int(rect.minX)))
+        let y = max(0, min(pbHeight - 1, Int(rect.minY)))
+        let w = min(Int(rect.width), pbWidth - x)
+        let h = min(Int(rect.height), pbHeight - y)
+        guard pbWidth > 0, pbHeight > 0, w > 0, h > 0 else { return nil }
 
         let dstBytesPerRow = w * 4
         var data = Data(count: dstBytesPerRow * h)
@@ -311,16 +316,18 @@ final class ScrollCaptureController: ObservableObject {
                 guard crop.minX >= -1, crop.minY >= -1, crop.maxX <= size.width + 1,
                       crop.maxY <= size.height + 1 else { throw CaptureFailure.selectionSpansWindows }
                 let config = SCStreamConfiguration()
-                config.width = Int(size.width * scale)
-                config.height = Int(size.height * scale)
+                config.width = max(1, Int(ceil(size.width * scale)))
+                config.height = max(1, Int(ceil(size.height * scale)))
                 config.ignoreShadowsSingleWindow = true
                 config.showsCursor = false
                 config.capturesAudio = false
                 clampedToWindow = visibleBounds != captureBounds
                 outputSize = visibleBounds.size
                 scrollPoint = CGPoint(x: visibleBounds.midX, y: visibleBounds.midY)
-                windowCrop = CGRect(x: crop.minX * scale, y: crop.minY * scale,
-                                    width: crop.width * scale, height: crop.height * scale).integral
+                let rawCrop = CGRect(x: crop.minX * scale, y: crop.minY * scale,
+                                     width: crop.width * scale, height: crop.height * scale).integral
+                let fullBounds = CGRect(x: 0, y: 0, width: config.width, height: config.height)
+                windowCrop = rawCrop.intersection(fullBounds)
                 self.filter = filter
                 self.configuration = config
                 NSRunningApplication(processIdentifier: target.processID)?.activate(options: [])
@@ -511,36 +518,17 @@ final class ScrollCaptureController: ObservableObject {
                         }
                     } else {
                         // Manual mouse/trackpad scroll: consume 30 FPS SCStream
-                        // frames as soon as they arrive (zero artificial 160ms lag),
-                        // falling back to fast 45ms polling if streaming stopped.
+                        // frames immediately and NEVER discard intermediate
+                        // bridge frames before attempting to stitch. If a
+                        // single frame reports `.noOverlap` (e.g. a mid-render
+                        // remote tile or a fast jump), drain buffered frames
+                        // via `acceptWithBridge` first.
                         if let activeStream = self.frameStream, activeStream.isActive {
-                            guard var streamed = await activeStream.nextFrame(timeoutMilliseconds: 100) else {
+                            guard let streamed = await activeStream.nextFrame(timeoutMilliseconds: 100) else {
                                 continue
                             }
-                            if timing.isRemoteDesktop,
-                               let base = self.lastCandidate,
-                               let firstSample = try? ScrollFrameSample(streamed),
-                               firstSample.distance(to: base) > timing.settleDistance {
-                                // Remote desktop tiles may arrive blurry/torn first and sharpen
-                                // 100–250ms later; wait briefly for consecutive frames to settle.
-                                var prevSample = firstSample
-                                for _ in 0..<4 {
-                                    guard let next = await activeStream.nextFrame(timeoutMilliseconds: 110) else {
-                                        break
-                                    }
-                                    streamed = next
-                                    if let nextSample = try? ScrollFrameSample(next) {
-                                        if prevSample.distance(to: nextSample) < timing.settleDistance {
-                                            break
-                                        }
-                                        prevSample = nextSample
-                                    }
-                                }
-                            }
                             consecutiveCaptureErrors = 0
-                            let result = timing.isRemoteDesktop
-                                ? try await acceptWithBridge(streamed)
-                                : try await accept(streamed)
+                            let result = try await acceptWithBridge(streamed)
                             if let acceptedSample = try? ScrollFrameSample(streamed) {
                                 self.lastCandidate = acceptedSample
                             }
@@ -821,8 +809,9 @@ struct ScrollCaptureStatusView: View {
                         .frame(width: 24, height: 24)
                         .background(Palette.controlBg, in: Circle())
                         .overlay(Circle().stroke(Palette.line, lineWidth: 1))
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
                 .help("取消长截图 (Esc)")
                 .accessibilityLabel("取消长截图")
             }

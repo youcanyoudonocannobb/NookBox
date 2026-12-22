@@ -193,6 +193,7 @@ struct ToolboxView: View {
     @StoredState private var qrLogoImage: NSImage?
     @StoredState private var qrLogoPNGData: Data?
     @StoredState private var qrCaption = ""
+    @FocusState private var qrCaptionFocused: Bool
     @StoredState private var qrPreviewImage: NSImage?
     @StoredState private var qrScanVerified: Bool?
     @StoredState private var qrStatus: String?
@@ -598,8 +599,9 @@ struct ToolboxView: View {
                                     .frame(height: 22)
                                     .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line))
+                                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                                 .foregroundStyle(Palette.ink)
                                 .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
 
@@ -621,8 +623,9 @@ struct ToolboxView: View {
                                     .frame(height: 22)
                                     .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line))
+                                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                                 .foregroundStyle(Palette.ink)
                                 .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
                             }
@@ -859,8 +862,11 @@ struct ToolboxView: View {
                 } label: {
                     Label(L("粘贴"), systemImage: "doc.on.clipboard")
                         .font(.system(size: 10.5))
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .foregroundStyle(Palette.accent)
                 .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }
             }
@@ -1297,8 +1303,10 @@ struct ToolboxView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.muted)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
                 .onHover { hovering in
                     (hovering ? NSCursor.pointingHand : NSCursor.arrow).set()
                 }
@@ -1320,8 +1328,9 @@ struct ToolboxView: View {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .stroke(searchMatchCase ? Palette.accent.opacity(0.45) : Palette.line)
                     }
+                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
             .onHover { hovering in
                 (hovering ? NSCursor.pointingHand : NSCursor.arrow).set()
             }
@@ -1676,8 +1685,9 @@ struct ToolboxView: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Palette.accentSoft, in: Capsule())
+                            .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 10))
                 }
                 Spacer(minLength: 6)
                 Button {
@@ -1753,8 +1763,10 @@ struct ToolboxView: View {
                                             .stroke(active ? Palette.accent : Palette.line, lineWidth: active ? 2 : 1)
                                             .padding(-2.5)
                                     )
+                                    .frame(width: 24, height: 24)
+                                    .contentShape(Circle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
                             .help(L(preset.title))
                         }
                         Spacer(minLength: 4)
@@ -1821,16 +1833,14 @@ struct ToolboxView: View {
                     }
                 }
                 qrSettingRow("底部文字") {
-                    TextField(L("可选，如：扫码查看详情"), text: $qrCaption)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(Palette.line, lineWidth: 1)
-                        )
+                    InputBoxSurface(cornerRadius: 6, minHeight: 28, horizontalPadding: 8,
+                                    focused: qrCaptionFocused, fillColor: Palette.controlBg,
+                                    onTapFocus: { qrCaptionFocused = true }) {
+                        TextField(L("可选，如：扫码查看详情"), text: $qrCaption)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .focused($qrCaptionFocused)
+                    }
                 }
             }
             .padding(12)

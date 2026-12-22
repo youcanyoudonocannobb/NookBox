@@ -111,8 +111,9 @@ struct TextWorkspaceView: View {
                         .frame(width: 30, height: 30)
                         .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7.5))
                 .help(L("翻译设置…"))
                 .accessibilityLabel("翻译设置…")
             }
@@ -180,8 +181,9 @@ struct TextWorkspaceView: View {
                     .frame(width: 28, height: 26)
                     .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6.5))
             .disabled(model.isBusy)
             .help(L("交换语言"))
             .accessibilityLabel("交换语言")
@@ -350,10 +352,11 @@ struct TextWorkspaceView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .bold))
-                    .frame(width: 18, height: 18)
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Palette.muted)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
             .help("关闭提示")
             .accessibilityLabel("关闭提示")
         }
@@ -375,6 +378,7 @@ private struct TextPanelButtonStyle: ButtonStyle {
             .padding(.horizontal, 8).padding(.vertical, 5)
             .background(configuration.isPressed ? Palette.line : hovered ? Palette.controlHover : Color.clear,
                         in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
             .opacity(isEnabled ? 1 : 0.4).onHover { hovered = $0 }
     }
 }

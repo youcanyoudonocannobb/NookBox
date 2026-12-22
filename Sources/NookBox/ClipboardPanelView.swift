@@ -48,30 +48,29 @@ struct ClipboardPanelView: View {
 
     private var searchBar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(searchFocused ? Palette.accent : Palette.muted)
-                TextField("搜索文字、内容类型或文件名", text: $history.search)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .focused($searchFocused)
-                if !history.search.isEmpty {
-                    Button { history.search = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Palette.muted)
+            InputBoxSurface(cornerRadius: 8.5, minHeight: 36, horizontalPadding: 11,
+                            focused: searchFocused, onTapFocus: { searchFocused = true }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(searchFocused ? Palette.accent : Palette.muted)
+                    TextField("搜索文字、内容类型或文件名", text: $history.search)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .focused($searchFocused)
+                    if !history.search.isEmpty {
+                        Button { history.search = ""; searchFocused = true } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Palette.muted)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
+                        .accessibilityLabel("清除搜索")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("清除搜索")
                 }
             }
-            .padding(.horizontal, 11)
-            .frame(height: 36)
-            .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(searchFocused ? Palette.accent.opacity(0.75) : Palette.line,
-                        lineWidth: searchFocused ? 1.25 : 1))
 
             Menu {
                 Toggle("记录系统剪贴板", isOn: $history.monitorsSystem)
@@ -211,8 +210,9 @@ struct ClipboardPanelView: View {
                     .frame(width: 28, height: 28)
                     .background(pinBackground, in: Circle())
                     .overlay(Circle().stroke(pinBorder))
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 14))
             .help(entry.isPinned ? L("取消置顶") : L("置顶"))
             .accessibilityLabel(Text(entry.isPinned ? L("取消置顶") : L("置顶")))
             Button { onCopy(entry) } label: {
@@ -222,8 +222,9 @@ struct ClipboardPanelView: View {
                     .frame(width: 28, height: 28)
                     .background(Palette.controlBg, in: Circle())
                     .overlay(Circle().stroke(selected ? Palette.accent.opacity(0.4) : Palette.line))
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 14))
             .help(history.isImagePickerMode ? "选择此图片" : "复制此内容")
             .accessibilityLabel(history.isImagePickerMode ? "选择此图片" : "复制此内容")
         }
