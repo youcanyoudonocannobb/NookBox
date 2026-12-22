@@ -163,6 +163,40 @@ enum DesktopOrganizerLogic {
                 || L($0.category.titleKey).lowercased().contains(trimmed)
         }
     }
+
+    /// Computes the Desktop Organizer panel frame beside the floating orb:
+    /// if the orb is on the left half of its display, place the panel to the
+    /// orb's right; if on the right half, place it to the orb's left.
+    static func boardFrame(
+        relativeTo orbFrame: NSRect,
+        panelSize: NSSize,
+        within visibleFrame: NSRect,
+        gap: CGFloat = 10,
+        edgePadding: CGFloat = 8
+    ) -> NSRect {
+        let maxWidth = max(320, visibleFrame.width - edgePadding * 2)
+        let maxHeight = max(320, visibleFrame.height - edgePadding * 2)
+        let width = min(max(320, panelSize.width), maxWidth)
+        let height = min(max(320, panelSize.height), maxHeight)
+
+        let minX = visibleFrame.minX + edgePadding
+        let maxX = max(minX, visibleFrame.maxX - edgePadding - width)
+        let minY = visibleFrame.minY + edgePadding
+        let maxY = max(minY, visibleFrame.maxY - edgePadding - height)
+
+        let orbOnLeft = orbFrame.midX < visibleFrame.midX
+        let desiredX = orbOnLeft
+            ? orbFrame.maxX + gap
+            : orbFrame.minX - gap - width
+        let desiredY = orbFrame.midY - height / 2
+
+        return NSRect(
+            x: min(max(desiredX, minX), maxX),
+            y: min(max(desiredY, minY), maxY),
+            width: width,
+            height: height
+        )
+    }
 }
 
 struct DesktopOrganizerFileItem: Identifiable, Equatable {
@@ -563,6 +597,7 @@ private struct DesktopOrganizerBoardView: View {
 /// reliability on every macOS version.
 private final class DesktopOrbNativeView: NSVisualEffectView {
     var onClick: (() -> Void)?
+    var onDragChanged: ((NSRect) -> Void)?
     var onDragEnded: ((NSPoint) -> Void)?
 
     private let iconView = NSImageView()
@@ -635,6 +670,7 @@ private final class DesktopOrbNativeView: NSVisualEffectView {
                         target.y = min(max(target.y, visible.minY), max(visible.minY, visible.maxY - window.frame.height))
                     }
                     window.setFrameOrigin(target)
+                    onDragChanged?(window.frame)
                 }
             } else if next.type == .leftMouseUp {
                 if didDrag {
@@ -659,10 +695,10 @@ private final class DesktopOrganizerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    init(contentRect: NSRect, contentView: NSView, floating: Bool) {
+    init(contentRect: NSRect, contentView: NSView, level: NSWindow.Level, resizable: Bool) {
         super.init(
             contentRect: contentRect,
-            styleMask: floating ? [.borderless, .nonactivatingPanel] : [.borderless, .resizable, .nonactivatingPanel],
+            styleMask: resizable ? [.borderless, .resizable, .nonactivatingPanel] : [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -671,7 +707,7 @@ private final class DesktopOrganizerPanel: NSPanel {
         hasShadow = true
         isMovable = true
         isMovableByWindowBackground = false
-        level = floating ? .floating : .normal
+        self.level = level
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hidesOnDeactivate = false
         self.contentView = contentView
@@ -720,6 +756,8 @@ final class DesktopOrganizerController: NSObject {
     private static let lastMovesKey = "desktopOrganizer.lastMoves.v1"
     private static let boardFrameKey = "desktopOrganizer.boardFrame.v1"
     private static let orbOriginKey = "desktopOrganizer.orbOrigin.v1"
+    private static let boardWindowLevel = NSWindow.Level.floating
+    private static let orbWindowLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
 
     private(set) var state = DesktopOrganizerState()
     private let viewModel = DesktopOrganizerViewModel()
@@ -782,6 +820,11 @@ final class DesktopOrganizerController: NSObject {
 
     func showBoard() {
         ensureBoardPanel()
+        if state.showFloatingOrb {
+            ensureOrbPanel()
+            orbPanel?.orderFrontRegardless()
+            positionBoardRelativeToOrb(saveFrame: true)
+        }
         refreshAll()
         boardPanel?.makeKeyAndOrderFront(nil)
     }
@@ -892,6 +935,9 @@ final class DesktopOrganizerController: NSObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = L("映射")
+        // Stay above the floating organizer board and orb.
+        panel.level = .modalPanel
+        NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
             addMappedFolder(url: url)
         }
@@ -934,6 +980,9 @@ final class DesktopOrganizerController: NSObject {
             if state.showFloatingOrb {
                 ensureOrbPanel()
                 orbPanel?.orderFrontRegardless()
+                if boardPanel?.isVisible == true {
+                    positionBoardRelativeToOrb(saveFrame: true)
+                }
             } else {
                 orbPanel?.orderOut(nil)
             }
@@ -942,6 +991,31 @@ final class DesktopOrganizerController: NSObject {
             desktopWatcher = nil
             orbPanel?.orderOut(nil)
             boardPanel?.orderOut(nil)
+        }
+    }
+
+    private func orbScreen(for orbFrame: NSRect) -> NSScreen? {
+        let center = NSPoint(x: orbFrame.midX, y: orbFrame.midY)
+        return NSScreen.screens.first(where: { $0.frame.contains(center) })
+            ?? orbPanel?.screen
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
+    private func positionBoardRelativeToOrb(saveFrame: Bool) {
+        guard state.showFloatingOrb, let orbPanel, let boardPanel else { return }
+        let visible = orbScreen(for: orbPanel.frame)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let target = DesktopOrganizerLogic.boardFrame(
+            relativeTo: orbPanel.frame,
+            panelSize: boardPanel.frame.size,
+            within: visible
+        )
+        if boardPanel.frame != target {
+            boardPanel.setFrame(target, display: true)
+        }
+        if saveFrame {
+            Self.saveBoardFrame(target)
         }
     }
 
@@ -955,9 +1029,25 @@ final class DesktopOrganizerController: NSObject {
             width: 390,
             height: min(560, visible.height - 80)
         )
-        let rect = Self.loadBoardFrame(within: NSScreen.screens.map(\.visibleFrame)) ?? defaultRect
+        let savedRect = Self.loadBoardFrame(within: NSScreen.screens.map(\.visibleFrame)) ?? defaultRect
+        let rect: NSRect
+        if state.showFloatingOrb, let orbPanel {
+            let orbVisible = orbScreen(for: orbPanel.frame)?.visibleFrame ?? visible
+            rect = DesktopOrganizerLogic.boardFrame(
+                relativeTo: orbPanel.frame,
+                panelSize: savedRect.size,
+                within: orbVisible
+            )
+        } else {
+            rect = savedRect
+        }
         let hosting = NSHostingView(rootView: DesktopOrganizerBoardView(viewModel: viewModel))
-        let panel = DesktopOrganizerPanel(contentRect: rect, contentView: hosting, floating: false)
+        let panel = DesktopOrganizerPanel(
+            contentRect: rect,
+            contentView: hosting,
+            level: Self.boardWindowLevel,
+            resizable: true
+        )
         panel.minSize = NSSize(width: 320, height: 320)
         panel.headerDragHeight = 44
         panel.headerTrailingButtonsWidth = 175
@@ -987,10 +1077,21 @@ final class DesktopOrganizerController: NSObject {
         orbView.onClick = { [weak self] in
             self?.toggleBoard()
         }
-        orbView.onDragEnded = { newOrigin in
-            Self.saveOrbOrigin(newOrigin)
+        orbView.onDragChanged = { [weak self] _ in
+            guard let self, self.boardPanel?.isVisible == true else { return }
+            self.positionBoardRelativeToOrb(saveFrame: false)
         }
-        let panel = DesktopOrganizerPanel(contentRect: rect, contentView: orbView, floating: true)
+        orbView.onDragEnded = { [weak self] newOrigin in
+            Self.saveOrbOrigin(newOrigin)
+            guard let self, self.boardPanel?.isVisible == true else { return }
+            self.positionBoardRelativeToOrb(saveFrame: true)
+        }
+        let panel = DesktopOrganizerPanel(
+            contentRect: rect,
+            contentView: orbView,
+            level: Self.orbWindowLevel,
+            resizable: false
+        )
         panel.alphaValue = CGFloat(state.orbOpacity)
         orbPanel = panel
     }

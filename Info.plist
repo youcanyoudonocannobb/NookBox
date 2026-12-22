@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.12</string>
+	<string>0.3.0</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>24</string>
+	<string>25</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -37,6 +37,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>在启动台执行关机、重启、退出登录或清空废纸篓时，需要向系统发送对应指令。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>在系统状态面板中显示和切换 Mac 蓝牙开关状态。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>

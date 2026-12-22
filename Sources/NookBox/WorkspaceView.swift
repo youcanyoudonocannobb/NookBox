@@ -615,22 +615,22 @@ struct InputBoxSurface<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        ZStack(alignment: .leading) {
-            shape
-                .fill(fillColor)
-                .contentShape(shape)
-                .onTapGesture(perform: onTapFocus)
-            content()
-                .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, verticalPadding)
-        }
-        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
-        .overlay {
-            shape
-                .stroke(focused ? Palette.accent : Palette.line,
-                        lineWidth: focused ? 1.5 : 1)
-                .allowsHitTesting(false)
-        }
+        content()
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+            .background {
+                shape
+                    .fill(fillColor)
+                    .contentShape(shape)
+                    .onTapGesture(perform: onTapFocus)
+            }
+            .overlay {
+                shape
+                    .stroke(focused ? Palette.accent : Palette.line,
+                            lineWidth: focused ? 1.5 : 1)
+                    .allowsHitTesting(false)
+            }
     }
 }
 

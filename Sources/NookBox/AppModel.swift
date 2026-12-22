@@ -345,6 +345,52 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { statusItemPreferencesChanged?() }
         }
     }
+    static let showMenuBarSystemStatsKey = "menuBar.showSystemStats.v1"
+    static let menuBarStatsFormatKey = "menuBar.statsFormat.v1"
+    static let autoReleaseMemoryEnabledKey = "systemStatus.autoReleaseMemory.v1"
+    static let autoReleaseMemoryThresholdKey = "systemStatus.autoReleaseThreshold.v1"
+    @Published var showMenuBarSystemStats: Bool {
+        didSet {
+            preferences.set(showMenuBarSystemStats, forKey: Self.showMenuBarSystemStatsKey)
+            if showMenuBarSystemStats && menuBarStatsFormat == .off && !isApplyingConfiguration {
+                menuBarStatsFormat = .cpuAndTemp
+                return
+            }
+            if !showMenuBarSystemStats && menuBarStatsFormat != .off && !isApplyingConfiguration {
+                menuBarStatsFormat = .off
+                return
+            }
+            if !isApplyingConfiguration { statusItemPreferencesChanged?() }
+        }
+    }
+    @Published var menuBarStatsFormat: MenuBarStatsFormat {
+        didSet {
+            preferences.set(menuBarStatsFormat.rawValue, forKey: Self.menuBarStatsFormatKey)
+            let shouldShow = menuBarStatsFormat != .off
+            if showMenuBarSystemStats != shouldShow {
+                showMenuBarSystemStats = shouldShow
+            } else if !isApplyingConfiguration {
+                statusItemPreferencesChanged?()
+            }
+        }
+    }
+    @Published var autoReleaseMemoryEnabled: Bool {
+        didSet {
+            preferences.set(autoReleaseMemoryEnabled, forKey: Self.autoReleaseMemoryEnabledKey)
+            if !isApplyingConfiguration { statusItemPreferencesChanged?() }
+        }
+    }
+    @Published var autoReleaseMemoryThreshold: Int {
+        didSet {
+            let clamped = min(95, max(60, autoReleaseMemoryThreshold))
+            if autoReleaseMemoryThreshold != clamped {
+                autoReleaseMemoryThreshold = clamped
+                return
+            }
+            preferences.set(autoReleaseMemoryThreshold, forKey: Self.autoReleaseMemoryThresholdKey)
+            if !isApplyingConfiguration { statusItemPreferencesChanged?() }
+        }
+    }
     static let menuBarCollapseEnabledKey = "menuBarCollapse.enabled.v1"
     static let menuBarAutoCollapseKey = "menuBarCollapse.autoCollapse.v1"
     static let menuBarAutoCollapseSecondsKey = "menuBarCollapse.autoCollapseSeconds.v1"
@@ -1020,6 +1066,13 @@ final class AppModel: ObservableObject {
         if let source = preferences.string(forKey: "translation.sourceLanguage"), !source.isEmpty { sourceLanguage = source }
         if let target = preferences.string(forKey: "translation.targetLanguage"), !target.isEmpty { targetLanguage = target }
         showsMenuBarIcon = preferences.object(forKey: "showsMenuBarIcon") as? Bool ?? true
+        let savedStatsFormat = preferences.string(forKey: Self.menuBarStatsFormatKey)
+            .flatMap(MenuBarStatsFormat.init(rawValue:))
+        let legacyShowStats = preferences.object(forKey: Self.showMenuBarSystemStatsKey) as? Bool ?? false
+        menuBarStatsFormat = savedStatsFormat ?? (legacyShowStats ? .cpuAndTemp : .off)
+        showMenuBarSystemStats = (savedStatsFormat.map { $0 != .off }) ?? legacyShowStats
+        autoReleaseMemoryEnabled = preferences.object(forKey: Self.autoReleaseMemoryEnabledKey) as? Bool ?? false
+        autoReleaseMemoryThreshold = min(95, max(60, preferences.object(forKey: Self.autoReleaseMemoryThresholdKey) as? Int ?? 85))
         menuBarCollapseEnabled = preferences.object(forKey: Self.menuBarCollapseEnabledKey) as? Bool ?? false
         menuBarAutoCollapse = preferences.object(forKey: Self.menuBarAutoCollapseKey) as? Bool ?? false
         menuBarAutoCollapseSeconds = MenuBarCollapseState.clampedAutoCollapseSeconds(

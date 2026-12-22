@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Carbon
+import Combine
 import Darwin
 import OSLog
 import Security
@@ -19,6 +20,12 @@ struct NookBoxApp {
         app.run()
         withExtendedLifetime(delegate) {}
     }
+}
+
+@MainActor
+final class SystemStatusFloatingPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
 }
 
 @MainActor
@@ -45,6 +52,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var window: NSWindow!
     private var editorWindow: NSWindow!
     private var statusItem: NSStatusItem!
+    private var statsStatusItem: NSStatusItem?
+    private var statusPanel: NSPanel?
+    private var statusPanelHosting: NSHostingView<SystemStatusPopoverView>?
+    private var statusPanelGlobalMonitor: Any?
+    private var statusPanelLocalMonitor: Any?
+    private var statusPanelTopY: CGFloat?
+    private var statusPanelBannerObserver: AnyCancellable?
+    private var statusPanelDismissedAt: Date = .distantPast
+    private let systemStatus = SystemStatusController()
+    private var systemStatsCancellable: AnyCancellable?
     private var statusUpdateBadge: StatusUpdateBadgeView?
     private var statusUpdateBadgeCenterX: NSLayoutConstraint?
     private var collapseUnreadBadge: StatusUpdateBadgeView?
@@ -162,7 +179,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentViewController = settingsContentController(
-            rootView: SettingsView(model: model, clipboard: clipboard, finderActions: finderActions, updater: updater)
+            rootView: SettingsView(
+                model: model,
+                clipboard: clipboard,
+                finderActions: finderActions,
+                updater: updater,
+                systemStatus: systemStatus,
+                onToggleDesktopIcons: { [weak self] in
+                    guard let self else { return }
+                    self.desktopOrganizer.toggleDesktopIconsVisibility()
+                    self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
+                }
+            )
         )
         window.center()
         window.setFrameAutosaveName("NookBoxSettingsV4")
@@ -429,6 +457,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        systemStatus.shutdown()
+        closeStatusPanel()
         menuBarCollapse.stop()
         dockPreview.stop()
         desktopOrganizer.stop()
@@ -1655,6 +1685,282 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setupMenuBarCollapse()
         setupDockPreview()
         setupDesktopOrganizer()
+        setupSystemStatus()
+    }
+
+    private func setupSystemStatus() {
+        systemStatus.autoReleaseMemoryEnabled = model.autoReleaseMemoryEnabled
+        systemStatus.autoReleaseMemoryThreshold = model.autoReleaseMemoryThreshold
+        systemStatsCancellable = systemStatus.$snapshot
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshStatsStatusItemTitle()
+            }
+        statusPanelBannerObserver = systemStatus.$statusBanner
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.statusPanel?.isVisible == true else { return }
+                DispatchQueue.main.async {
+                    self.resizeStatusPanelKeepingTopPinned()
+                }
+            }
+        applyStatsStatusItemPreferences()
+    }
+
+    private func applyStatsStatusItemPreferences() {
+        systemStatus.autoReleaseMemoryEnabled = model.autoReleaseMemoryEnabled
+        systemStatus.autoReleaseMemoryThreshold = model.autoReleaseMemoryThreshold
+        let shouldShow = model.showMenuBarSystemStats && model.menuBarStatsFormat != .off
+        if shouldShow {
+            if statsStatusItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                item.autosaveName = "dev.nookbox.statusItem.stats"
+                item.button?.target = self
+                item.button?.action = #selector(toggleStatusPopoverFromStatsItem)
+                item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+                item.button?.toolTip = "NookBox · \(L("实时系统状态"))"
+                statsStatusItem = item
+            }
+            statsStatusItem?.isVisible = true
+            systemStatus.startMonitoring(reason: "menubar")
+            refreshStatsStatusItemTitle()
+        } else {
+            systemStatus.stopMonitoring(reason: "menubar")
+            if let statsStatusItem {
+                NSStatusBar.system.removeStatusItem(statsStatusItem)
+                self.statsStatusItem = nil
+            }
+        }
+    }
+
+    private func refreshStatsStatusItemTitle() {
+        guard let button = statsStatusItem?.button else { return }
+        let format: MenuBarStatsFormat = model.menuBarStatsFormat == .off ? .cpuAndTemp : model.menuBarStatsFormat
+        let text = systemStatus.snapshot.menuBarText(format: format)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        ]
+        button.attributedTitle = NSAttributedString(string: text, attributes: attrs)
+    }
+
+    private func ensureStatusPanel() -> NSPanel {
+        if let statusPanel { return statusPanel }
+        let content = SystemStatusPopoverView(
+            status: systemStatus,
+            model: model,
+            onOpenApp: { [weak self] in
+                self?.closeStatusPanel()
+                UserDefaults.standard.set(NookBoxSettingsTab.system.rawValue, forKey: "settings.selectedPage")
+                self?.showWorkspace()
+            },
+            onOpenToolsMenu: { [weak self] anchor in
+                guard let self, let menu = self.statusMenu else { return }
+                self.refreshMenuBarCollapseMenuItem()
+                if let panel = self.statusPanel, let contentView = panel.contentView {
+                    // Drop the menu cleanly 6pt BELOW the panel's bottom edge
+                    // (right-aligned to the panel) so it never covers the footer.
+                    let screenBottom = panel.frame.minY - 6
+                    let menuWidth = max(180, menu.size.width)
+                    let targetScreenX = panel.frame.maxX - menuWidth
+                    let inContent = contentView.convert(
+                        panel.convertPoint(fromScreen: NSPoint(x: targetScreenX, y: screenBottom)),
+                        from: nil
+                    )
+                    menu.popUp(positioning: nil, at: inContent, in: contentView)
+                } else if let anchor, anchor.window != nil {
+                    let y = anchor.isFlipped ? anchor.bounds.maxY + 6 : -6
+                    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
+                } else if let button = self.statusItem?.button {
+                    self.closeStatusPanel()
+                    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+                }
+            },
+            onToggleDesktopIcons: { [weak self] in
+                guard let self else { return }
+                self.desktopOrganizer.toggleDesktopIconsVisibility()
+                self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
+            },
+            onLockScreen: { [weak self] in
+                self?.closeStatusPanel()
+                SystemPowerExecutor.perform(.lockScreen)
+            },
+            onScreenSaver: { [weak self] in
+                self?.closeStatusPanel()
+                SystemPowerExecutor.perform(.screenSaver)
+            },
+            onEmptyTrash: { [weak self] in
+                self?.closeStatusPanel()
+                SystemPowerExecutor.perform(.emptyTrash)
+            },
+            onQuit: { [weak self] in
+                self?.closeStatusPanel()
+                self?.quit()
+            }
+        )
+
+        let hosting = NSHostingView(rootView: content)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        let effect = NSVisualEffectView()
+        effect.material = .popover
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 16
+        effect.layer?.masksToBounds = true
+        effect.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: effect.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: effect.bottomAnchor)
+        ])
+
+        let panel = SystemStatusFloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 326, height: 480),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.hidesOnDeactivate = false
+        panel.contentView = effect
+
+        statusPanelHosting = hosting
+        statusPanel = panel
+        return panel
+    }
+
+    private func toggleSystemStatusPopover(relativeTo button: NSStatusBarButton) {
+        if let statusPanel, statusPanel.isVisible {
+            closeStatusPanel()
+            return
+        }
+        // Ignore the mouseUp immediately following an outside-click dismiss on the icon itself.
+        if Date().timeIntervalSince(statusPanelDismissedAt) < 0.25 {
+            return
+        }
+        if model.autoCheckForUpdates {
+            updater.checkForUpdatesIfStale(maxAge: 15 * 60, silent: true)
+        }
+        let panel = ensureStatusPanel()
+        systemStatus.startMonitoring(reason: "popover")
+        positionStatusPanel(panel, relativeTo: button)
+        panel.makeKeyAndOrderFront(nil)
+        // Re-clamp once SwiftUI completes its first layout pass.
+        DispatchQueue.main.async { [weak self] in
+            self?.resizeStatusPanelKeepingTopPinned()
+        }
+        installStatusPanelDismissMonitors()
+    }
+
+    private func positionStatusPanel(_ panel: NSPanel, relativeTo button: NSStatusBarButton) {
+        let fitting = statusPanelHosting?.fittingSize ?? NSSize(width: 326, height: 480)
+        let panelSize = NSSize(width: 326, height: max(320, ceil(fitting.height)))
+
+        let pointer = NSEvent.mouseLocation
+        let buttonScreenRect: NSRect? = button.window.map { win in
+            win.convertToScreen(button.convert(button.bounds, to: nil))
+        }
+        let targetScreen = NSScreen.screens.first(where: { screen in
+            if let rect = buttonScreenRect, rect.width > 0, screen.frame.intersects(rect) {
+                return true
+            }
+            return screen.frame.contains(pointer)
+        }) ?? button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
+
+        let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let screenFrame = targetScreen?.frame ?? visible
+        let edgePadding: CGFloat = 8
+        let topGap: CGFloat = 6
+
+        // On macOS 27 MenuBarAgent, status item windows may report stale Y coordinates;
+        // always pin the panel top just beneath the real menu bar (`visibleFrame.maxY`).
+        let topY = visible.maxY - topGap
+        let anchorX: CGFloat
+        if let rect = buttonScreenRect, rect.width > 0, screenFrame.contains(NSPoint(x: rect.midX, y: screenFrame.midY)) {
+            anchorX = rect.midX
+        } else {
+            anchorX = pointer.x
+        }
+        let minX = visible.minX + edgePadding
+        let maxX = max(minX, visible.maxX - edgePadding - panelSize.width)
+        let originX = min(max(anchorX - panelSize.width / 2, minX), maxX)
+        let originY = max(visible.minY + edgePadding, topY - panelSize.height)
+
+        statusPanelTopY = topY
+        panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: panelSize), display: true)
+    }
+
+    private func resizeStatusPanelKeepingTopPinned() {
+        guard let panel = statusPanel, let hosting = statusPanelHosting, panel.isVisible else { return }
+        hosting.layoutSubtreeIfNeeded()
+        let fitting = hosting.fittingSize
+        let newHeight = max(320, ceil(fitting.height))
+        var frame = panel.frame
+        let topY = statusPanelTopY ?? frame.maxY
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: frame.midX, y: topY)) })
+            ?? panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let clampedHeight = min(newHeight, max(320, topY - visible.minY - 8))
+        guard abs(frame.height - clampedHeight) > 0.5 || abs(frame.maxY - topY) > 0.5 else { return }
+        frame.size.width = 326
+        frame.size.height = clampedHeight
+        frame.origin.y = max(visible.minY + 8, topY - clampedHeight)
+        panel.setFrame(frame, display: true)
+    }
+
+    private func closeStatusPanel() {
+        removeStatusPanelDismissMonitors()
+        if let panel = statusPanel, panel.isVisible {
+            panel.orderOut(nil)
+            statusPanelDismissedAt = Date()
+        }
+        systemStatus.stopMonitoring(reason: "popover")
+    }
+
+    private func installStatusPanelDismissMonitors() {
+        removeStatusPanelDismissMonitors()
+        statusPanelGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let panel = self.statusPanel, panel.isVisible else { return }
+                if !panel.frame.contains(NSEvent.mouseLocation) {
+                    self.closeStatusPanel()
+                }
+            }
+        }
+        statusPanelLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            if event.keyCode == 53, let self, self.statusPanel?.isVisible == true {
+                self.closeStatusPanel()
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeStatusPanelDismissMonitors() {
+        if let monitor = statusPanelGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            statusPanelGlobalMonitor = nil
+        }
+        if let monitor = statusPanelLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            statusPanelLocalMonitor = nil
+        }
+    }
+
+    @objc private func toggleStatusPopoverFromStatsItem() {
+        guard let button = statsStatusItem?.button else { return }
+        if isContextMenuClick(NSApp.currentEvent), let menu = statusMenu {
+            closeStatusPanel()
+            refreshMenuBarCollapseMenuItem()
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+            return
+        }
+        toggleSystemStatusPopover(relativeTo: button)
     }
 
     private func setupDesktopOrganizer() {
@@ -2021,19 +2327,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
-        refreshMenuBarCollapseMenuItem()
-        if model.autoCheckForUpdates {
-            updater.checkForUpdatesIfStale(maxAge: 15 * 60, silent: true)
+        if isContextMenuClick(event) {
+            closeStatusPanel()
+            refreshMenuBarCollapseMenuItem()
+            if model.autoCheckForUpdates {
+                updater.checkForUpdatesIfStale(maxAge: 15 * 60, silent: true)
+            }
+            let point = NSPoint(x: 0, y: button.bounds.height + 4)
+            button.highlight(true)
+            menu.popUp(positioning: nil, at: point, in: button)
+            button.highlight(false)
+            return
         }
-        let point = NSPoint(x: 0, y: button.bounds.height + 4)
-        button.highlight(true)
-        menu.popUp(positioning: nil, at: point, in: button)
-        button.highlight(false)
+        toggleSystemStatusPopover(relativeTo: button)
     }
 
     private func applyStatusItemPreferences() {
         guard let statusItem else { return }
         statusItem.isVisible = model.showsMenuBarIcon
+        applyStatsStatusItemPreferences()
         let baseImage = BrandArtwork.menuBarImage(
             tintHex: model.menuBarIconStyle.colorHex,
             customImageData: model.menuBarIconStyle == .custom ? model.customMenuBarIconData : nil
@@ -2067,6 +2379,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             statusMenu = makeStatusMenu()
             applyStatusItemPreferences()
         }
+        closeStatusPanel()
+        statusPanelHosting = nil
+        statusPanel = nil
         menuBarCollapse.refreshLocalization()
         refreshMenuBarCollapseMenuItem()
         refreshUpdateMenuItems()

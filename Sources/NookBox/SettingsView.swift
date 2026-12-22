@@ -7,6 +7,7 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
     case translation
     case capture
     case tools
+    case system
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
         case .translation: return "识字与翻译"
         case .capture: return "截图与历史"
         case .tools: return "效率工具"
+        case .system: return "系统"
         }
     }
 
@@ -27,6 +29,7 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
         case .translation: return "text.viewfinder"
         case .capture: return "rectangle.dashed"
         case .tools: return "square.grid.2x2"
+        case .system: return "cpu"
         }
     }
 
@@ -46,6 +49,8 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
             return (.tools, nil, .launcher)
         case "finderMarkdown", "tools":
             return (.tools, nil, storedPage == "finderMarkdown" ? .finderActions : nil)
+        case "system":
+            return (.system, nil, nil)
         default:
             return (.general, nil, nil)
         }
@@ -102,6 +107,9 @@ struct SettingsView: View {
     @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var finderActions: FinderActionsCoordinator
     @ObservedObject var updater: AppUpdater
+    @ObservedObject var systemStatus: SystemStatusController
+    var onToggleDesktopIcons: (() -> Void)?
+    private let systemToolkitVM = SystemToolkitViewModel()
     @AppStorage("settings.selectedPage") private var storedPageRaw = NookBoxSettingsTab.general.rawValue
     @StoredState private var selectedTab: NookBoxSettingsTab
     @StoredState private var captureSubtab: CaptureSubtab
@@ -109,11 +117,14 @@ struct SettingsView: View {
     @StoredState private var githubHovered = false
 
     init(model: AppModel, clipboard: ClipboardHistory, finderActions: FinderActionsCoordinator,
-         updater: AppUpdater) {
+         updater: AppUpdater, systemStatus: SystemStatusController,
+         onToggleDesktopIcons: (() -> Void)? = nil) {
         self.model = model
         self.clipboard = clipboard
         self.finderActions = finderActions
         self.updater = updater
+        self.systemStatus = systemStatus
+        self.onToggleDesktopIcons = onToggleDesktopIcons
         let initialRaw = UserDefaults.standard.string(forKey: "settings.selectedPage") ?? ""
         let resolved = NookBoxSettingsTab.resolve(storedPage: initialRaw)
         _selectedTab = StoredState(initialValue: resolved.tab)
@@ -131,15 +142,33 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             topHeaderBar
             Rectangle().fill(Palette.line).frame(height: 1)
-            SettingsDetailView(
-                model: model,
-                clipboard: clipboard,
-                finderActions: finderActions,
-                updater: updater,
-                tab: selectedTab,
-                captureSubtab: $captureSubtab,
-                toolsSubtab: $toolsSubtab
-            )
+            if selectedTab == .system {
+                SystemToolkitView(
+                    status: systemStatus,
+                    model: model,
+                    viewModel: systemToolkitVM,
+                    onToggleDesktopIcons: {
+                        if let onToggleDesktopIcons {
+                            onToggleDesktopIcons()
+                        } else {
+                            model.toggleDesktopIconsAction?()
+                        }
+                    },
+                    onLockScreen: { SystemPowerExecutor.perform(.lockScreen) },
+                    onScreenSaver: { SystemPowerExecutor.perform(.screenSaver) },
+                    onEmptyTrash: { SystemPowerExecutor.perform(.emptyTrash) }
+                )
+            } else {
+                SettingsDetailView(
+                    model: model,
+                    clipboard: clipboard,
+                    finderActions: finderActions,
+                    updater: updater,
+                    tab: selectedTab,
+                    captureSubtab: $captureSubtab,
+                    toolsSubtab: $toolsSubtab
+                )
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .id(model.appLanguage)
@@ -406,6 +435,7 @@ private struct SettingsDetailView: View {
         case .translation: translationContent
         case .capture: captureAndHistoryContent
         case .tools: toolsContent
+        case .system: EmptyView()
         }
     }
 
@@ -485,6 +515,8 @@ private struct SettingsDetailView: View {
                 }
                 SettingsSeparator()
                 SettingsToggle("显示菜单栏图标", isOn: $model.showsMenuBarIcon)
+                SettingsSeparator()
+                SettingsToggle("在菜单栏显示实时系统状态", isOn: $model.showMenuBarSystemStats)
                 SettingsSeparator()
                 SettingsRow("菜单栏图标") {
                     MenuBarIconPicker(selection: $model.menuBarIconStyle,
