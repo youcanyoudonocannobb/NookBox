@@ -494,9 +494,9 @@ struct CaptureEditorView: View {
                                     spotlightStrength: model.spotlightStrength,
                                     onEscape: model.closeEditor)
                             .frame(minHeight: 130, maxHeight: .infinity).layoutPriority(1)
-                        AnnotationToolbar(model: model)
+                        AnnotationToolbar(model: model, showsSelectionTools: false, showsChevrons: false)
                             .padding(.horizontal, 4)
-                            .padding(.bottom, floating ? 0 : 8)
+                            .padding(.bottom, floating ? 0 : 12)
                     }
                 }
                 .padding(.top, floating ? 0 : 28)

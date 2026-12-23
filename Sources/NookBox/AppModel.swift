@@ -1517,7 +1517,9 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .bmp]
         panel.allowsMultipleSelection = false
+        panel.level = .floating
         panel.message = "选择一张图片，识别其中的文字"
+        NSApp.activate(ignoringOtherApps: true)
         panel.begin { [weak self] result in
             guard result == .OK, let url = panel.url else { return }
             Task { @MainActor in self?.openImage(url) }
@@ -1531,13 +1533,15 @@ final class AppModel: ObservableObject {
         acceptImage(image, title: url.deletingPathExtension().lastPathComponent)
     }
 
-    func pasteImage() {
-        guard !isBusy else { return }
+    @discardableResult
+    func pasteImage() -> Bool {
+        guard !isBusy else { return false }
         guard let image = NSImage(pasteboard: .general) else {
             errorMessage = "剪贴板中没有图片。文字可以直接粘贴到原文输入框。"
-            return
+            return false
         }
         acceptImage(image, title: "剪贴板图片")
+        return true
     }
 
     func useDemo() {
