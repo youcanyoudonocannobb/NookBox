@@ -1338,8 +1338,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         _ = SelectedTextReader.requestAccess()
     }
 
-    @objc func importImage() { showWorkspace(); model.importImage() }
-    @objc func pasteImage() { showWorkspace(); model.pasteImage() }
+    @objc func importImage() {
+        closeStatusPanel()
+        model.importImage()
+    }
+    @objc func pasteImage() {
+        closeStatusPanel()
+        if !model.pasteImage() && !model.isBusy {
+            showCopyConfirmationToast(title: L("剪贴板中没有图片"), detail: L("请先复制一张图片后重试"))
+        }
+    }
     @objc func preferences() { showWorkspace(); model.showsSettings = true }
     @objc func newText() { model.newText() }
     @objc func showTextTranslation() { model.startTextTranslation() }
