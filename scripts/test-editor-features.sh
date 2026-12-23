@@ -23,6 +23,7 @@ swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0"
     "$PROJECT_DIR/Sources/NookBox/MenuBarCollapseController.swift" \
     "$PROJECT_DIR/Sources/NookBox/DockPreviewController.swift" \
     "$PROJECT_DIR/Sources/NookBox/DesktopOrganizerController.swift" \
+    "$PROJECT_DIR/Sources/NookBox/FanControlService.swift" \
     "$PROJECT_DIR/Sources/NookBox/SystemToolkitServices.swift" \
     "$PROJECT_DIR/Sources/NookBox/SystemStatusMonitor.swift" \
     "$PROJECT_DIR/Sources/NookBox/SelectedTextReader.swift" \

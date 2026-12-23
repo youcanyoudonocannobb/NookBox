@@ -176,19 +176,6 @@ struct SystemToolkitView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("系统工具箱"))
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Palette.ink)
-                Text("SYSTEM TOOLKIT")
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Palette.muted)
-                    .tracking(0.8)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 2) {
                     ForEach(SystemToolkitSection.allCases) { section in
@@ -196,6 +183,7 @@ struct SystemToolkitView: View {
                     }
                 }
                 .padding(.horizontal, 10)
+                .padding(.top, 12)
             }
 
             Spacer(minLength: 8)
@@ -367,11 +355,11 @@ struct SystemToolkitView: View {
                     Text(L("快捷系统控制"))
                         .font(.system(size: 13, weight: .semibold))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                        quickTile(symbol: "wifi", title: "Wi-Fi", active: status.isWiFiOn, enabled: status.hasWiFi) {
-                            status.toggleWiFi()
+                        quickTile(symbol: status.isLidSleepDisabled ? "laptopcomputer.slash" : "laptopcomputer", title: "合盖不休眠", active: status.isLidSleepDisabled, enabled: !status.isUpdatingLidSleep) {
+                            status.toggleLidSleepDisabled()
                         }
-                        quickTile(symbol: "bluetooth", title: "蓝牙", active: status.isBluetoothOn, enabled: status.hasBluetooth) {
-                            status.toggleBluetooth()
+                        quickTile(symbol: "menubar.arrow.up.rectangle", title: "自动隐藏菜单栏", active: status.isMenuBarAutoHidden) {
+                            status.toggleMenuBarAutoHide()
                         }
                         quickTile(symbol: status.isDarkMode ? "moon.fill" : "sun.max.fill", title: status.isDarkMode ? "深色模式" : "浅色模式", active: status.isDarkMode) {
                             status.toggleDarkMode()
@@ -430,6 +418,9 @@ struct SystemToolkitView: View {
                             }
                         }
                         .labelsHidden()
+                        .pickerStyle(.menu)
+                        .foregroundStyle(Palette.ink)
+                        .tint(Palette.ink)
                         .frame(width: 125)
                     }
                 }
@@ -440,17 +431,10 @@ struct SystemToolkitView: View {
     private func quickTile(symbol: String, title: String, active: Bool, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Group {
-                    if symbol == "bluetooth" {
-                        BluetoothRuneIcon()
-                            .frame(width: 11.5, height: 12.5)
-                    } else {
-                        Image(systemName: symbol)
-                            .font(.system(size: 12.5, weight: .semibold))
-                    }
-                }
-                .frame(width: 15, height: 14)
-                .foregroundStyle(active ? Color.white : Palette.accent)
+                Image(systemName: symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .frame(width: 15, height: 14)
+                    .foregroundStyle(active ? Color.white : Palette.accent)
                 Text(L(title))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(active ? Color.white : Palette.ink)
@@ -527,6 +511,9 @@ struct SystemToolkitView: View {
                         ForEach([75, 80, 85, 90], id: \.self) { t in Text("\(t)%").tag(t) }
                     }
                     .labelsHidden()
+                    .pickerStyle(.menu)
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.ink)
                     .frame(width: 68)
                     Button {
                         status.optimizeMemory()
@@ -692,10 +679,133 @@ struct SystemToolkitView: View {
                         }
                     }
                 }
+
+                fanControlCard(fans: snap.fans)
             }
 
             if !snap.sensors.isEmpty {
                 sensorGridCard(title: "核心温度", subtitle: "逐项展示可读取的 CPU/GPU/SoC/SSD 传感器，不会估算缺失核心温度。", sensors: Array(snap.sensors.prefix(24)))
+            }
+        }
+    }
+
+    private func fanControlCard(fans: [SystemFanReading]) -> some View {
+        let minRPM = fans.compactMap(\.minRPM).filter { $0 > 0 }.max() ?? 1_200
+        let maxRPM = fans.compactMap(\.maxRPM).filter { $0 > minRPM }.min() ?? 6_000
+        let clampedCustom = min(maxRPM, max(minRPM, status.customFanRPM))
+        return card {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(L("控制模式"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                    Spacer()
+                    Text(L("应用模式时需管理员授权"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                }
+
+                HStack(spacing: 12) {
+                    Text(L("风扇模式"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Palette.secondaryInk)
+
+                    HStack(spacing: 2) {
+                        ForEach(FanControlMode.allCases) { mode in
+                            let active = status.selectedFanMode == mode
+                            Button {
+                                status.selectedFanMode = mode
+                                if mode == .custom && (status.customFanRPM < minRPM || status.customFanRPM > maxRPM) {
+                                    status.customFanRPM = (minRPM + maxRPM) / 2
+                                }
+                            } label: {
+                                Text(L(mode.titleKey))
+                                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(active ? Color.white : Palette.ink)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        active ? Palette.accent : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.75))
+
+                    Spacer()
+                }
+
+                if status.selectedFanMode == .custom {
+                    HStack(spacing: 12) {
+                        Text(L("目标转速"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.secondaryInk)
+                        Slider(
+                            value: Binding(
+                                get: { clampedCustom },
+                                set: { status.customFanRPM = $0 }
+                            ),
+                            in: minRPM...maxRPM,
+                            step: 50
+                        )
+                        .tint(Palette.accent)
+                        Text(SystemStatusSnapshot.formattedRPM(clampedCustom))
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .frame(width: 82, alignment: .trailing)
+                    }
+                }
+
+                if let banner = status.fanControlBanner {
+                    let tint: Color = banner.tone == .success ? Color(red: 0.08, green: 0.68, blue: 0.48) : Color.orange
+                    HStack(spacing: 7) {
+                        Image(systemName: banner.tone == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(tint)
+                        Text(banner.message)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                        Spacer()
+                        Button { status.dismissFanControlBanner() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Palette.muted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
+                HStack {
+                    Text(status.appliedFanMode == .automatic
+                         ? L("当前由系统自动管理风扇转速")
+                         : String(format: L("当前模式：%@ · 退出前建议切回「自动」"), L(status.appliedFanMode.titleKey)))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                    Spacer()
+                    Button {
+                        status.applyFanMode()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if status.isApplyingFanMode {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            Text(L("应用模式"))
+                        }
+                    }
+                    .buttonStyle(AccentButton())
+                    .disabled(status.isApplyingFanMode)
+                }
             }
         }
     }

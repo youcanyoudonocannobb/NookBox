@@ -18,7 +18,7 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
         case .translation: return "识字与翻译"
         case .capture: return "截图与历史"
         case .tools: return "效率工具"
-        case .system: return "系统"
+        case .system: return "系统监测"
         }
     }
 
@@ -171,7 +171,7 @@ struct SettingsView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .id(model.appLanguage)
+        .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)")
         .tint(Palette.accent)
         .foregroundStyle(Palette.ink)
         .background(Palette.background)
@@ -486,6 +486,8 @@ private struct SettingsDetailView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.ink)
                 }
                 SettingsSeparator()
                 SettingsRow("界面语言") {
@@ -496,6 +498,35 @@ private struct SettingsDetailView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.ink)
+                }
+                SettingsSeparator()
+                SettingsRow("强调色") {
+                    HStack(spacing: 10) {
+                        ForEach(AppAccentColor.allCases) { choice in
+                            let selected = model.accentColor == choice
+                            Button {
+                                model.accentColor = choice
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color(nsColor: model.appearanceMode == .dark ? choice.darkNSColor : choice.lightNSColor))
+                                        .frame(width: 24, height: 24)
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .frame(width: 28, height: 28)
+                                .contentShape(Circle())
+                            }
+                            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 14))
+                            .help(L(choice.titleKey))
+                            .accessibilityLabel(L(choice.titleKey))
+                        }
+                    }
                 }
                 SettingsSeparator()
                 SettingsToggle(
@@ -515,8 +546,6 @@ private struct SettingsDetailView: View {
                 }
                 SettingsSeparator()
                 SettingsToggle("显示菜单栏图标", isOn: $model.showsMenuBarIcon)
-                SettingsSeparator()
-                SettingsToggle("在菜单栏显示实时系统状态", isOn: $model.showMenuBarSystemStats)
                 SettingsSeparator()
                 SettingsRow("菜单栏图标") {
                     MenuBarIconPicker(selection: $model.menuBarIconStyle,
@@ -602,6 +631,8 @@ private struct SettingsDetailView: View {
                             }
                             .labelsHidden()
                             .pickerStyle(.menu)
+                            .foregroundStyle(Palette.ink)
+                            .tint(Palette.ink)
                             .frame(width: 96, alignment: .trailing)
                         }
                     }
@@ -659,6 +690,8 @@ private struct SettingsDetailView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.ink)
                     .frame(width: 112, alignment: .trailing)
                 }
                 SettingsSeparator()
@@ -1438,12 +1471,14 @@ private struct SettingsDetailView: View {
 
             SettingsSection("语言与识别") {
                 SettingsRow("默认目标语言") {
-                    Picker("目标语言", selection: Binding(get: { model.defaultTargetLanguage },
+                    Picker("目标语言", selection: Binding(get: { model.defaultTargetLanguagePreference },
                                                         set: { model.setDefaultTargetLanguage($0) })) {
-                        ForEach(LanguageChoice.targets) { Text($0.displayName).tag($0.id) }
+                        ForEach(LanguageChoice.defaultTargets) { Text($0.displayName).tag($0.id) }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.ink)
                     .frame(width: 150, alignment: .trailing)
                 }
                 SettingsSeparator()
@@ -1721,6 +1756,8 @@ private struct SettingsDetailView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
+                .foregroundStyle(Palette.ink)
+                .tint(Palette.ink)
                 .frame(width: 210, alignment: .trailing)
             }
             SettingsSeparator()
@@ -1829,6 +1866,8 @@ private struct SettingsDetailView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
+                .foregroundStyle(Palette.ink)
+                .tint(Palette.ink)
                 .frame(width: 210, alignment: .trailing)
             }
             SettingsSeparator()
@@ -2146,6 +2185,8 @@ private struct SettingsDetailView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
+                .foregroundStyle(Palette.ink)
+                .tint(Palette.ink)
                 .frame(width: 96, alignment: .trailing)
             }
             SettingsSeparator()
@@ -2305,6 +2346,8 @@ private struct SettingsDetailView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.ink)
                 }
                 SettingsSeparator()
                 SettingsRow("操作范围") {
@@ -2318,6 +2361,8 @@ private struct SettingsDetailView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.ink)
                 }
                 if finderActions.coverage != .allFolders {
                     SettingsSeparator()

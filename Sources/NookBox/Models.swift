@@ -54,6 +54,82 @@ enum AppAppearanceMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum AppAccentColor: String, Codable, CaseIterable, Identifiable {
+    case blue
+    case teal
+    case coral
+    case purple
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .blue: return "海蓝"
+        case .teal: return "青绿"
+        case .coral: return "珊瑚"
+        case .purple: return "靛紫"
+        }
+    }
+
+    var lightNSColor: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1.0)
+        case .teal: return NSColor(srgbRed: 0.047, green: 0.580, blue: 0.533, alpha: 1.0)
+        case .coral: return NSColor(srgbRed: 0.878, green: 0.353, blue: 0.278, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.427, green: 0.357, blue: 0.816, alpha: 1.0)
+        }
+    }
+
+    var darkNSColor: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.310, green: 0.565, blue: 1.000, alpha: 1.0)
+        case .teal: return NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1.0)
+        case .coral: return NSColor(srgbRed: 0.941, green: 0.443, blue: 0.376, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.557, green: 0.498, blue: 0.961, alpha: 1.0)
+        }
+    }
+
+    var lightDeepNSColor: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.094, green: 0.353, blue: 0.843, alpha: 1.0)
+        case .teal: return NSColor(srgbRed: 0.039, green: 0.463, blue: 0.431, alpha: 1.0)
+        case .coral: return NSColor(srgbRed: 0.761, green: 0.275, blue: 0.208, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.345, green: 0.271, blue: 0.718, alpha: 1.0)
+        }
+    }
+
+    var darkDeepNSColor: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.149, green: 0.392, blue: 0.855, alpha: 1.0)
+        case .teal: return NSColor(srgbRed: 0.078, green: 0.620, blue: 0.557, alpha: 1.0)
+        case .coral: return NSColor(srgbRed: 0.820, green: 0.322, blue: 0.255, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.431, green: 0.365, blue: 0.847, alpha: 1.0)
+        }
+    }
+
+    var lightTopNSColor: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.145, green: 0.435, blue: 0.935, alpha: 1.0)
+        case .teal: return NSColor(srgbRed: 0.086, green: 0.659, blue: 0.604, alpha: 1.0)
+        case .coral: return NSColor(srgbRed: 0.933, green: 0.427, blue: 0.353, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.502, green: 0.435, blue: 0.878, alpha: 1.0)
+        }
+    }
+
+    var darkTopNSColor: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.212, green: 0.478, blue: 0.945, alpha: 1.0)
+        case .teal: return NSColor(srgbRed: 0.157, green: 0.769, blue: 0.698, alpha: 1.0)
+        case .coral: return NSColor(srgbRed: 0.957, green: 0.494, blue: 0.427, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.604, green: 0.545, blue: 0.973, alpha: 1.0)
+        }
+    }
+
+    static var stored: AppAccentColor {
+        AppAccentColor(rawValue: UserDefaults.standard.string(forKey: "appAccentColor") ?? "") ?? .blue
+    }
+}
+
 enum MenuBarIconStyle: String, Codable, CaseIterable, Identifiable {
     case system
     case lake
@@ -321,9 +397,9 @@ struct CaptureRecord: Codable, Identifiable {
 struct LanguageChoice: Identifiable {
     let id: String
     let name: String
-    /// Language names stay in their own script; only "auto detect" follows
-    /// the interface language.
-    var displayName: String { id == "auto" ? L(name) : name }
+    /// Language names stay in their own script; "auto detect" and "follow system"
+    /// follow the interface language.
+    var displayName: String { (id == "auto" || id == "system") ? L(name) : name }
     static let targets = [
         LanguageChoice(id: "zh-Hans", name: "简体中文"),
         LanguageChoice(id: "zh-Hant", name: "繁體中文"),
@@ -334,7 +410,15 @@ struct LanguageChoice: Identifiable {
         LanguageChoice(id: "de", name: "Deutsch"),
         LanguageChoice(id: "es", name: "Español")
     ]
+    static let defaultTargets = [LanguageChoice(id: "system", name: "跟随系统")] + targets
     static let sources = [LanguageChoice(id: "auto", name: "自动检测")] + targets
+
+    static func resolveTarget(_ raw: String) -> String {
+        if raw.isEmpty || raw == "system" {
+            return AppLanguage.systemResolved.rawValue
+        }
+        return raw
+    }
 }
 
 enum LocalError: LocalizedError {

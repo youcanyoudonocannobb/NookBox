@@ -38,6 +38,8 @@ struct CodeConverterView: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
+            .foregroundStyle(Palette.ink)
+            .tint(Palette.ink)
             .frame(width: 118)
 
             Button {
@@ -55,6 +57,8 @@ struct CodeConverterView: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
+            .foregroundStyle(Palette.ink)
+            .tint(Palette.ink)
             .frame(width: 118)
 
             Spacer(minLength: 8)

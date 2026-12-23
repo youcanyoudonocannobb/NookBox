@@ -102,25 +102,28 @@ enum Palette {
         dark: NSColor(srgbRed: 0.455, green: 0.502, blue: 0.580, alpha: 1.0)
     )
 
-    static let accent = dynamicColor(
-        light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.310, green: 0.565, blue: 1.000, alpha: 1.0)
-    )
+    static var accent: Color {
+        let choice = AppAccentColor.stored
+        return dynamicColor(light: choice.lightNSColor, dark: choice.darkNSColor)
+    }
 
-    static let accentDeep = dynamicColor(
-        light: NSColor(srgbRed: 0.094, green: 0.353, blue: 0.843, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.149, green: 0.392, blue: 0.855, alpha: 1.0)
-    )
+    static var accentDeep: Color {
+        let choice = AppAccentColor.stored
+        return dynamicColor(light: choice.lightDeepNSColor, dark: choice.darkDeepNSColor)
+    }
 
-    static let accentTop = dynamicColor(
-        light: NSColor(srgbRed: 0.145, green: 0.435, blue: 0.935, alpha: 1.0),
-        dark: NSColor(srgbRed: 0.212, green: 0.478, blue: 0.945, alpha: 1.0)
-    )
+    static var accentTop: Color {
+        let choice = AppAccentColor.stored
+        return dynamicColor(light: choice.lightTopNSColor, dark: choice.darkTopNSColor)
+    }
 
-    static let accentSoft = dynamicColor(
-        light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 0.13),
-        dark: NSColor(srgbRed: 0.310, green: 0.565, blue: 1.000, alpha: 0.18)
-    )
+    static var accentSoft: Color {
+        let choice = AppAccentColor.stored
+        return dynamicColor(
+            light: choice.lightNSColor.withAlphaComponent(0.13),
+            dark: choice.darkNSColor.withAlphaComponent(0.18)
+        )
+    }
 
     static let line = dynamicColor(
         light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.095),

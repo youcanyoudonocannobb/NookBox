@@ -53,6 +53,7 @@ struct ConfigurationImport {
         }
         for (language, allowsAuto) in [(settings.translation.sourceLanguage, true), (settings.translation.targetLanguage, false)] {
             guard (allowsAuto && language == "auto") ||
+                    (!allowsAuto && language == "system") ||
                     language.range(of: #"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"#, options: .regularExpression) != nil else {
                 throw ConfigurationFileError.invalidValue("翻译语言")
             }
