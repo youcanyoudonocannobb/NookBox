@@ -1,8 +1,6 @@
 import AppKit
-import CoreWLAN
 import Darwin
 import Foundation
-import IOBluetooth
 import IOKit
 import IOKit.ps
 
@@ -101,61 +99,69 @@ struct SystemBatteryInfo: Equatable, Sendable {
     }
 }
 
-/// Real Wi-Fi (`CoreWLAN`) and Bluetooth (`IOBluetooth`) status & toggle control.
-enum SystemWirelessControl {
-    private typealias BTGetPowerFn = @convention(c) () -> Int32
-    private typealias BTSetPowerFn = @convention(c) (Int32) -> Void
-
-    private static let btHandle: UnsafeMutableRawPointer? = dlopen(
-        "/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth",
-        RTLD_LAZY
-    )
-
-    private static let btGetPower: BTGetPowerFn? = {
-        guard let btHandle, let sym = dlsym(btHandle, "IOBluetoothPreferenceGetControllerPowerState") else {
-            return nil
+/// Controls macOS menu bar auto-hide and clamshell lid-close sleep prevention.
+enum SystemDisplayControls {
+    static func isMenuBarAutoHidden() -> Bool {
+        if let dict = CFPreferencesCopyAppValue("_HIHideMenuBar" as CFString, kCFPreferencesAnyApplication) {
+            if let num = dict as? NSNumber {
+                return num.boolValue
+            }
         }
-        return unsafeBitCast(sym, to: BTGetPowerFn.self)
-    }()
-
-    private static let btSetPower: BTSetPowerFn? = {
-        guard let btHandle, let sym = dlsym(btHandle, "IOBluetoothPreferenceSetControllerPowerState") else {
-            return nil
-        }
-        return unsafeBitCast(sym, to: BTSetPowerFn.self)
-    }()
-
-    static func wifiState() -> (available: Bool, isOn: Bool) {
-        guard let iface = CWWiFiClient.shared().interface() else { return (false, false) }
-        return (true, iface.powerOn())
+        return false
     }
 
-    @discardableResult
-    static func setWiFi(enabled: Bool) -> Bool {
-        guard let iface = CWWiFiClient.shared().interface() else { return false }
+    static func toggleMenuBarAutoHide() -> Bool {
+        let script = """
+        tell application "System Events"
+            tell dock preferences
+                set autohide menu bar to not autohide menu bar
+            end tell
+        end tell
+        """
+        var errorInfo: NSDictionary?
+        NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
+        return errorInfo == nil
+    }
+
+    static func isLidSleepDisabled() -> Bool {
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        proc.arguments = ["-g"]
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
         do {
-            try iface.setPower(enabled)
-            return true
+            try proc.run()
+            proc.waitUntilExit()
         } catch {
             return false
         }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        guard let output = String(data: data, encoding: .utf8) else { return false }
+        for line in output.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("SleepDisabled") {
+                return trimmed.hasSuffix("1")
+            }
+        }
+        return false
     }
 
-    static func bluetoothState() -> (available: Bool, isOn: Bool) {
-        if let get = btGetPower {
-            return (true, get() != 0)
+    static func setLidSleepDisabled(_ disable: Bool) -> (Bool, String?) {
+        let value = disable ? "1" : "0"
+        let cmd = "/usr/bin/pmset -a disablesleep \(value)"
+        let script = "do shell script \"\(cmd)\" with administrator privileges"
+        var errorInfo: NSDictionary?
+        NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
+        if let errorInfo {
+            let code = (errorInfo[NSAppleScript.errorNumber] as? Int) ?? 0
+            if code == -128 {
+                return (false, L("已取消管理员授权"))
+            }
+            let msg = (errorInfo[NSAppleScript.errorMessage] as? String) ?? L("无法修改合盖休眠设置")
+            return (false, msg)
         }
-        if let host = IOBluetoothHostController.default() {
-            return (true, host.powerState == kBluetoothHCIPowerStateON)
-        }
-        return (false, false)
-    }
-
-    @discardableResult
-    static func setBluetooth(enabled: Bool) -> Bool {
-        guard let set = btSetPower else { return false }
-        set(enabled ? 1 : 0)
-        return true
+        return (true, nil)
     }
 }
 

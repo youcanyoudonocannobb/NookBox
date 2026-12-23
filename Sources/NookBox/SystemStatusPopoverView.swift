@@ -44,13 +44,14 @@ struct SystemStatusPopoverView: View {
         }
         .padding(14)
         .frame(width: 326)
+        .tint(Palette.ink)
         .foregroundStyle(Palette.ink)
-        .tint(Palette.accent)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
         )
-        .preferredColorScheme(AppAppearanceMode.stored.preferredColorScheme)
+        .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)")
+        .preferredColorScheme(model.appearanceMode.preferredColorScheme)
     }
 
     private var headerRow: some View {
@@ -320,11 +321,11 @@ struct SystemStatusPopoverView: View {
                             .font(.system(size: 10, weight: .medium))
                             .monospacedDigit()
                     }
-                    .foregroundStyle(model.autoReleaseMemoryEnabled ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(model.autoReleaseMemoryEnabled ? Palette.accent : Palette.ink.opacity(0.85))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2.5)
                     .background(
-                        model.autoReleaseMemoryEnabled ? Color.accentColor.opacity(0.14) : cardSurface,
+                        model.autoReleaseMemoryEnabled ? Palette.accent.opacity(0.14) : cardSurface,
                         in: Capsule()
                     )
                     .contentShape(Capsule())
@@ -354,11 +355,11 @@ struct SystemStatusPopoverView: View {
                         Text(L("状态栏"))
                             .font(.system(size: 10, weight: .medium))
                     }
-                    .foregroundStyle(model.menuBarStatsFormat == .off ? Color.secondary : Color.accentColor)
+                    .foregroundStyle(model.menuBarStatsFormat == .off ? Palette.ink.opacity(0.85) : Palette.accent)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2.5)
                     .background(
-                        model.menuBarStatsFormat == .off ? cardSurface : Color.accentColor.opacity(0.14),
+                        model.menuBarStatsFormat == .off ? cardSurface : Palette.accent.opacity(0.14),
                         in: Capsule()
                     )
                     .contentShape(Capsule())
@@ -416,26 +417,26 @@ struct SystemStatusPopoverView: View {
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(.white)
                     .frame(width: 32, height: 38)
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .tint(.white)
+            .foregroundStyle(.white)
             .fixedSize()
             .help(L("选择保持唤醒时长"))
         }
         .background(
             LinearGradient(
-                colors: status.isKeepAwakeActive
-                    ? [Color(red: 0.08, green: 0.56, blue: 0.96), Color(red: 0.03, green: 0.41, blue: 0.88)]
-                    : [Color(red: 0.05, green: 0.49, blue: 0.99), Color(red: 0.03, green: 0.42, blue: 0.93)],
+                colors: [Palette.accentTop, Palette.accentDeep],
                 startPoint: .top,
                 endPoint: .bottom
             ),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
-        .shadow(color: Color.accentColor.opacity(0.24), radius: 5, y: 2)
+        .shadow(color: Palette.accent.opacity(0.24), radius: 5, y: 2)
     }
 
     private var keepAwakeTitle: String {
@@ -576,20 +577,19 @@ struct SystemStatusPopoverView: View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 quickChip(
-                    symbol: "wifi",
-                    title: "Wi-Fi",
-                    active: status.isWiFiOn,
-                    enabled: status.hasWiFi,
-                    tooltip: L(status.isWiFiOn ? "关闭 Wi-Fi" : "开启 Wi-Fi"),
-                    action: { status.toggleWiFi() }
+                    symbol: status.isLidSleepDisabled ? "laptopcomputer.slash" : "laptopcomputer",
+                    title: L("合盖不休眠"),
+                    active: status.isLidSleepDisabled,
+                    enabled: !status.isUpdatingLidSleep,
+                    tooltip: L(status.isLidSleepDisabled ? "关闭合盖不休眠（恢复自动休眠）" : "开启合盖不休眠（需管理员授权）"),
+                    action: { status.toggleLidSleepDisabled() }
                 )
                 quickChip(
-                    symbol: "bluetooth",
-                    title: L("蓝牙"),
-                    active: status.isBluetoothOn,
-                    enabled: status.hasBluetooth,
-                    tooltip: L(status.isBluetoothOn ? "关闭蓝牙" : "开启蓝牙"),
-                    action: { status.toggleBluetooth() }
+                    symbol: "menubar.arrow.up.rectangle",
+                    title: L("隐藏菜单栏"),
+                    active: status.isMenuBarAutoHidden,
+                    tooltip: L(status.isMenuBarAutoHidden ? "关闭自动隐藏菜单栏" : "开启自动隐藏菜单栏"),
+                    action: { status.toggleMenuBarAutoHide() }
                 )
                 quickChip(
                     symbol: status.isDarkMode ? "sun.max.fill" : "moon.fill",
@@ -633,17 +633,10 @@ struct SystemStatusPopoverView: View {
     private func quickChip(symbol: String, title: String, active: Bool = false, enabled: Bool = true, tooltip: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Group {
-                    if symbol == "bluetooth" {
-                        BluetoothRuneIcon()
-                            .frame(width: 11, height: 12)
-                    } else {
-                        Image(systemName: symbol)
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                }
-                .frame(height: 13)
-                .foregroundStyle(active ? Color.white : .primary.opacity(0.88))
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .frame(height: 13)
+                    .foregroundStyle(active ? Color.white : .primary.opacity(0.88))
                 Text(title)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(active ? Color.white.opacity(0.95) : .secondary)
@@ -651,7 +644,7 @@ struct SystemStatusPopoverView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
-            .background(active ? Color.accentColor : cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(active ? Palette.accent : cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(active ? Color.clear : Color.primary.opacity(0.07), lineWidth: 0.75)
@@ -692,11 +685,11 @@ struct SystemStatusPopoverView: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(L("工具"))
                         .font(.system(size: 11.5, weight: .medium))
+                    Text(L("工具"))
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -720,25 +713,6 @@ struct SystemStatusPopoverView: View {
 
     private var cardSurface: Color {
         Color.primary.opacity(0.055)
-    }
-}
-
-struct BluetoothRuneIcon: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            Path { path in
-                // Classic Bluetooth rune silhouette.
-                path.move(to: CGPoint(x: w * 0.22, y: h * 0.30))
-                path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.70))
-                path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.94))
-                path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.06))
-                path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.30))
-                path.addLine(to: CGPoint(x: w * 0.22, y: h * 0.70))
-            }
-            .stroke(style: StrokeStyle(lineWidth: max(1.3, min(w, h) * 0.13), lineCap: .round, lineJoin: .round))
-        }
     }
 }
 

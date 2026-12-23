@@ -2,6 +2,53 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.1] - 2026-12-23
+
+### 中文
+
+#### 新功能
+- **参考 WonderBox 源码实现 AppleSMC 风扇控制**：
+  - 新增 `FanControlService.swift`（参考 `jasonwong1991/WonderBox` 的 `WonderSMC.c` / `FanController.swift`），在主程序入口接入 `FanControlHelper.runIfNeeded()`。
+  - 「系统监测 → 风扇」新增「控制模式」卡片，支持 `自动 / 静音 (18%) / 均衡 (48%) / 强劲 (82%) / 自定`（按硬件 `minRPM…maxRPM` 滑块调节）。
+  - 使用精确 80 字节原始 SMC 缓冲写入（Apple Silicon 支持 `F{i}md` / `F{i}Md` + `Ftst` 解锁 + `F{i}Tg`，Intel 支持 `FS!` 位掩码 + `F{i}Md` + `F{i}Tg`），仅在用户点击「应用模式」时触发原生管理员授权对话框。
+- **新增「强调色」与「跟随系统」默认选项**：
+  - 设置页「基础」分区新增 **强调色** 4 圆点实时切换（`海蓝 / 青绿 / 珊瑚 / 靛紫`），`Palette.accent` / `accentDeep` / `accentTop` / `accentSoft` 动态生效于主窗口与菜单栏状态面板。
+  - **界面语言**、**外观模式**、**翻译默认目标语言** 未配置时均默认「跟随系统」（`AppLanguage.system` 与 `LanguageChoice.defaultTargets`）。
+- **快捷系统控制更新**：
+  - 移除 `Wi-Fi` 与 `蓝牙` 开关（同步清理 `CoreWLAN` / `IOBluetooth` 与 `NSBluetoothAlwaysUsageDescription`）。
+  - 新增 **合盖不休眠**（读取 `pmset -g` `SleepDisabled`，点击经管理员授权切换 `pmset -a disablesleep 1/0`）与 **自动隐藏菜单栏**（`System Events` 平滑切换 `_HIHideMenuBar`）。
+
+#### 优化与修复
+- **暗黑模式下拉菜单文字颜色修复**：全应用 17 处 `.pickerStyle(.menu)` 下拉框补齐 `.foregroundStyle(Palette.ink).tint(Palette.ink)`，暗黑模式下显示白色而非蓝色；状态面板顶层 `.tint` 设为 `Palette.ink`。
+- **对比度与细节优化**：
+  - 「保持唤醒」右侧下拉箭头显式设为白色，修复浅色/彩色强调色背景下的低对比度问题。
+  - 状态面板底部「工具」按钮文字与字重调整为与右侧「退出」一致（`.primary`、`12pt semibold`）。
+  - 顶部 Tab 标题改为 **`系统监测`**，移除左侧边栏顶部「系统工具箱 / SYSTEM TOOLKIT」标题块。
+  - 移除通用设置中重复的「在菜单栏显示实时系统状态」开关（保留面板与「系统监测 → 概览」中的格式选择器）。
+
+---
+
+### English
+
+#### New Features
+- **Added AppleSMC fan control modeled after WonderBox**:
+  - Added `FanControlService.swift` (inspired by `jasonwong1991/WonderBox`'s `WonderSMC.c` and `FanController.swift`) and wired `FanControlHelper.runIfNeeded()` in the app entry point.
+  - Added a **Control Mode** card under **System Monitor → Fans** supporting `Auto / Quiet (18%) / Balanced (48%) / Performance (82%) / Custom` (per-hardware `minRPM…maxRPM` slider).
+  - Writes SMC keys using an exact 80-byte raw buffer (`F{i}md`/`F{i}Md` + `Ftst` unlock + `F{i}Tg` on Apple Silicon; `FS!` bitmask + `F{i}Md` + `F{i}Tg` on Intel), prompting via standard macOS admin authorization only when clicking **Apply Mode**.
+- **Added Accent Color picker and Follow System defaults**:
+  - Added a 4-swatch **Accent Color** picker (`Blue / Teal / Coral / Purple`) under Settings → General that dynamically updates `Palette.accent` across the main window and status panel.
+  - **Language**, **Appearance**, and **Default Translation Target Language** now all default to **Follow System** when unset.
+- **Updated quick system controls**:
+  - Removed Wi-Fi and Bluetooth toggles (and cleaned up `CoreWLAN`, `IOBluetooth`, and `NSBluetoothAlwaysUsageDescription`).
+  - Added **Prevent Lid-Close Sleep** (`pmset -g` / `pmset -a disablesleep 1/0` with admin prompt) and **Auto-Hide Menu Bar** (`System Events` dock preferences).
+
+#### Improvements & Bug Fixes
+- **Fixed dark-mode dropdown text color**: Applied `.foregroundStyle(Palette.ink).tint(Palette.ink)` across all 17 `.pickerStyle(.menu)` pickers and switched the status panel root tint to `Palette.ink` so dropdown labels render white in dark mode.
+- **Contrast and UI polish**:
+  - Explicitly tinted the **Keep Awake** menu chevron white so it stays crisp over every accent color.
+  - Matched the status panel footer **Tools** button color and weight with **Quit**.
+  - Renamed the tab to **System Monitor** (`系统监测`), removed the sidebar title block, and removed the duplicate **Show live system status in menu bar** toggle from General Settings.
+
 ## [v0.3.0] - 2026-12-23
 
 ### 中文

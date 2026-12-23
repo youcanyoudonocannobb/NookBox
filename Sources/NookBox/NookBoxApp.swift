@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 struct NookBoxApp {
     @MainActor static func main() {
         if AppRelauncher.runHelperIfNeeded() { return }
+        if FanControlHelper.runIfNeeded() { return }
         AppIdentity.migrateLegacyDataIfNeeded()
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -703,6 +704,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         selectionTranslationPanel?.appearance = appearance
         qrCodePanel?.appearance = appearance
         overlayWindow?.appearance = appearance
+        statusPanel?.appearance = appearance
+        if let hosting = statusPanelHosting {
+            hosting.rootView = makeSystemStatusPopoverView()
+        }
     }
 
     private func applyPanelPinState(_ panel: NSPanel?, pinned: Bool) {
@@ -1743,9 +1748,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         button.attributedTitle = NSAttributedString(string: text, attributes: attrs)
     }
 
-    private func ensureStatusPanel() -> NSPanel {
-        if let statusPanel { return statusPanel }
-        let content = SystemStatusPopoverView(
+    private func makeSystemStatusPopoverView() -> SystemStatusPopoverView {
+        SystemStatusPopoverView(
             status: systemStatus,
             model: model,
             onOpenApp: { [weak self] in
@@ -1797,6 +1801,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.quit()
             }
         )
+    }
+
+    private func ensureStatusPanel() -> NSPanel {
+        if let statusPanel { return statusPanel }
+        let content = makeSystemStatusPopoverView()
 
         let hosting = NSHostingView(rootView: content)
         hosting.translatesAutoresizingMaskIntoConstraints = false

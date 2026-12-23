@@ -333,6 +333,13 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { appearanceChanged?() }
         }
     }
+    @Published var accentColor: AppAccentColor {
+        didSet {
+            preferences.set(accentColor.rawValue, forKey: "appAccentColor")
+            UserDefaults.standard.set(accentColor.rawValue, forKey: "appAccentColor")
+            if !isApplyingConfiguration { appearanceChanged?() }
+        }
+    }
     @Published var selectionTranslationPinned: Bool {
         didSet {
             preferences.set(selectionTranslationPinned, forKey: "panel.selectionTranslation.pinned")
@@ -1064,7 +1071,11 @@ final class AppModel: ObservableObject {
         }
         translationProvider = initialTranslationProvider
         if let source = preferences.string(forKey: "translation.sourceLanguage"), !source.isEmpty { sourceLanguage = source }
-        if let target = preferences.string(forKey: "translation.targetLanguage"), !target.isEmpty { targetLanguage = target }
+        if let target = preferences.string(forKey: "translation.targetLanguage"), !target.isEmpty {
+            targetLanguage = LanguageChoice.resolveTarget(target)
+        } else {
+            targetLanguage = LanguageChoice.resolveTarget("system")
+        }
         showsMenuBarIcon = preferences.object(forKey: "showsMenuBarIcon") as? Bool ?? true
         let savedStatsFormat = preferences.string(forKey: Self.menuBarStatsFormatKey)
             .flatMap(MenuBarStatsFormat.init(rawValue:))
@@ -1101,11 +1112,15 @@ final class AppModel: ObservableObject {
         autoCheckForUpdates = preferences.object(forKey: "updates.autoCheckOnLaunch.v1") as? Bool ?? true
         appLanguage = AppLanguage(
             rawValue: preferences.string(forKey: "appLanguage") ?? ""
-        ) ?? .simplifiedChinese
+        ) ?? .system
         appearanceMode = AppAppearanceMode(
             rawValue: preferences.string(forKey: "appearanceMode")
                 ?? UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
         ) ?? .system
+        accentColor = AppAccentColor(
+            rawValue: preferences.string(forKey: "appAccentColor")
+                ?? UserDefaults.standard.string(forKey: "appAccentColor") ?? ""
+        ) ?? .blue
         selectionTranslationPinned = preferences.bool(forKey: "panel.selectionTranslation.pinned")
         let storedMenuBarStyle = MenuBarIconStyle(
             savedValue: preferences.string(forKey: Self.menuBarIconStyleKey) ?? ""
@@ -1453,8 +1468,13 @@ final class AppModel: ObservableObject {
         preferences.string(forKey: "translation.sourceLanguage") ?? "auto"
     }
 
+    var defaultTargetLanguagePreference: String {
+        let raw = preferences.string(forKey: "translation.targetLanguage") ?? ""
+        return raw.isEmpty ? "system" : raw
+    }
+
     var defaultTargetLanguage: String {
-        preferences.string(forKey: "translation.targetLanguage") ?? "zh-Hans"
+        LanguageChoice.resolveTarget(defaultTargetLanguagePreference)
     }
 
     func restoreTranslationLanguageDefaults(source: String, target: String) {
@@ -1465,7 +1485,7 @@ final class AppModel: ObservableObject {
 
     func setDefaultTargetLanguage(_ target: String) {
         preferences.set(target, forKey: "translation.targetLanguage")
-        languageEdited(target: target)
+        languageEdited(target: LanguageChoice.resolveTarget(target))
     }
 
     private func resetLanguagesToDefaults() {
@@ -2368,8 +2388,9 @@ final class AppModel: ObservableObject {
             recognizer.processString(text)
             source = recognizer.dominantLanguage?.rawValue ?? "auto"
             sourceLanguage = source
-            if preferences.object(forKey: "translation.targetLanguage") == nil {
-                targetLanguage = source.hasPrefix("zh") ? "en" : "zh-Hans"
+            if preferences.object(forKey: "translation.targetLanguage") == nil
+                || preferences.string(forKey: "translation.targetLanguage") == "system" {
+                targetLanguage = source.hasPrefix("zh") ? "en" : LanguageChoice.resolveTarget("system")
             }
         }
         let target = targetLanguage

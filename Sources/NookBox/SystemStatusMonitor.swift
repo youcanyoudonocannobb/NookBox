@@ -801,14 +801,18 @@ final class SystemStatusController: ObservableObject {
     @Published private(set) var isDarkMode: Bool = false
     @Published private(set) var desktopIconsHidden: Bool = false
     @Published private(set) var isDockAutoHidden: Bool = false
-    @Published private(set) var hasWiFi: Bool = false
-    @Published private(set) var isWiFiOn: Bool = false
-    @Published private(set) var hasBluetooth: Bool = false
-    @Published private(set) var isBluetoothOn: Bool = false
+    @Published private(set) var isMenuBarAutoHidden: Bool = false
+    @Published private(set) var isLidSleepDisabled: Bool = false
+    @Published private(set) var isUpdatingLidSleep: Bool = false
     @Published private(set) var cpuHistory: [Double] = []
     @Published private(set) var copiedLocalIP: Bool = false
     @Published var autoReleaseMemoryEnabled: Bool = false
     @Published var autoReleaseMemoryThreshold: Int = 85
+    @Published var selectedFanMode: FanControlMode = .automatic
+    @Published var appliedFanMode: FanControlMode = .automatic
+    @Published var customFanRPM: Double = 2_400
+    @Published private(set) var isApplyingFanMode: Bool = false
+    @Published private(set) var fanControlBanner: SystemStatusBanner?
 
     private let sensors = SystemHardwareSensors()
     private var monitorReasons = Set<String>()
@@ -868,12 +872,6 @@ final class SystemStatusController: ObservableObject {
                 if self.cpuHistory.count > 30 {
                     self.cpuHistory.removeFirst(self.cpuHistory.count - 30)
                 }
-                let wifi = SystemWirelessControl.wifiState()
-                let bt = SystemWirelessControl.bluetoothState()
-                self.hasWiFi = wifi.available
-                self.isWiFiOn = wifi.isOn
-                self.hasBluetooth = bt.available
-                self.isBluetoothOn = bt.isOn
                 self.checkAutoReleaseMemoryIfNeeded(next)
             }
         }
@@ -1081,40 +1079,67 @@ final class SystemStatusController: ObservableObject {
         }
     }
 
-    func toggleWiFi() {
-        let target = !isWiFiOn
-        isWiFiOn = target
+    func toggleMenuBarAutoHide() {
         Task.detached(priority: .userInitiated) {
-            let ok = SystemWirelessControl.setWiFi(enabled: target)
-            try? await Task.sleep(for: .milliseconds(250))
-            let actual = SystemWirelessControl.wifiState()
+            let ok = SystemDisplayControls.toggleMenuBarAutoHide()
+            try? await Task.sleep(for: .milliseconds(200))
+            let actual = SystemDisplayControls.isMenuBarAutoHidden()
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.hasWiFi = actual.available
-                self.isWiFiOn = actual.isOn
+                self.isMenuBarAutoHidden = actual
                 if !ok {
-                    self.showBanner(L("无法切换 Wi-Fi 状态"), tone: .warning)
+                    self.showBanner(L("无法切换菜单栏自动隐藏"), tone: .warning)
                 }
             }
         }
     }
 
-    func toggleBluetooth() {
-        let target = !isBluetoothOn
-        isBluetoothOn = target
+    func toggleLidSleepDisabled() {
+        guard !isUpdatingLidSleep else { return }
+        let target = !isLidSleepDisabled
+        isUpdatingLidSleep = true
         Task.detached(priority: .userInitiated) {
-            let ok = SystemWirelessControl.setBluetooth(enabled: target)
-            try? await Task.sleep(for: .milliseconds(350))
-            let actual = SystemWirelessControl.bluetoothState()
+            let res = SystemDisplayControls.setLidSleepDisabled(target)
+            let actual = SystemDisplayControls.isLidSleepDisabled()
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.hasBluetooth = actual.available
-                self.isBluetoothOn = actual.isOn
-                if !ok {
-                    self.showBanner(L("无法切换蓝牙状态"), tone: .warning)
+                self.isUpdatingLidSleep = false
+                self.isLidSleepDisabled = actual
+                if res.0 {
+                    self.showBanner(
+                        L(actual ? "已开启合盖不休眠（注意散热与电量）" : "已恢复合盖自动休眠"),
+                        tone: .success
+                    )
+                } else if let msg = res.1 {
+                    self.showBanner(msg, tone: .warning)
                 }
             }
         }
+    }
+
+    func applyFanMode() {
+        guard !isApplyingFanMode else { return }
+        let mode = selectedFanMode
+        let customRPM = customFanRPM
+        let fans = snapshot.fans
+        isApplyingFanMode = true
+        fanControlBanner = nil
+        Task { @MainActor [weak self] in
+            let result = await FanControlClient.apply(mode: mode, customRPM: customRPM, fans: fans)
+            guard let self else { return }
+            self.isApplyingFanMode = false
+            if result.succeeded {
+                self.appliedFanMode = mode
+                self.fanControlBanner = SystemStatusBanner(message: result.message, tone: .success)
+                self.sampleOnce()
+            } else {
+                self.fanControlBanner = SystemStatusBanner(message: result.message, tone: .warning)
+            }
+        }
+    }
+
+    func dismissFanControlBanner() {
+        fanControlBanner = nil
     }
 
     func syncAppearanceAndDesktopState() {
@@ -1125,12 +1150,8 @@ final class SystemStatusController: ObservableObject {
             desktopIconsHidden = false
         }
         isDockAutoHidden = UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") ?? false
-        let wifi = SystemWirelessControl.wifiState()
-        hasWiFi = wifi.available
-        isWiFiOn = wifi.isOn
-        let bt = SystemWirelessControl.bluetoothState()
-        hasBluetooth = bt.available
-        isBluetoothOn = bt.isOn
+        isMenuBarAutoHidden = SystemDisplayControls.isMenuBarAutoHidden()
+        isLidSleepDisabled = SystemDisplayControls.isLidSleepDisabled()
     }
 
     func shutdown() {
