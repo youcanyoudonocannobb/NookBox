@@ -321,7 +321,7 @@ struct SystemToolkitView: View {
         return Group {
             sectionHeader(
                 title: "概览",
-                subtitle: "\(snap.hostName) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString) · \(L("运行")) \(SystemStatusSnapshot.formattedUptime(snap.uptime))",
+                subtitle: "\(snap.hostName) · macOS \(SystemStatusSnapshot.formattedOSVersion()) · \(L("运行")) \(SystemStatusSnapshot.formattedUptime(snap.uptime))",
                 badge: L(snap.thermalStatus.titleKey),
                 onRefresh: { status.refreshNow() }
             )

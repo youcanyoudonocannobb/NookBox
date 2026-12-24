@@ -457,7 +457,7 @@ struct ClipboardView: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Palette.accent)
                     Spacer()
-                    Text(entry.createdAt.formatted(.dateTime.month().day().hour().minute()))
+                    Text(entry.createdAt.formatted(.dateTime.month().day().hour().minute().locale(AppLanguage.stored.locale)))
                         .font(.system(size: 9.5))
                         .foregroundStyle(Palette.muted)
                 }
