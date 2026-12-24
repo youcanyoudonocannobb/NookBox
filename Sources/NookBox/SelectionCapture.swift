@@ -1,8 +1,11 @@
 import AppKit
 import Carbon
+import os
 import QuartzCore
 import SwiftUI
 import Translation
+
+private let captureLogger = Logger(subsystem: "dev.nookbox.screenshot", category: "capture")
 
 @MainActor
 final class SelectionCaptureController: NSObject {
@@ -50,6 +53,7 @@ final class SelectionCaptureController: NSObject {
     private var captureTask: Task<Void, Never>?
     private var captureWatchdog: Task<Void, Never>?
     private var preparationTask: Task<Void, Never>?
+    private var preparationWatchdog: Task<Void, Never>?
     private var prefetchTask: Task<(CGRect, NSImage?), Never>?
     private var escapeHotKey: EventHotKeyRef?
     var isActive: Bool { !windows.isEmpty || captureTask != nil || preparationTask != nil }
@@ -115,11 +119,29 @@ final class SelectionCaptureController: NSObject {
                     }
                 }
                 guard !Task.isCancelled else { return }
+                preparationWatchdog?.cancel()
+                preparationWatchdog = nil
                 preparationTask = nil
                 presentSelection(
                     frozenSnapshots: snapshots,
                     hasExternalPopupMenu: externalPopupOpen,
                     windowCandidatesPreloaded: true
+                )
+            }
+            // ScreenCaptureKit can stall indefinitely while freezing the display.
+            // Never let that keep the overlay from appearing (and leave the
+            // screenshot action stuck): fall back to a live selection instead.
+            preparationWatchdog = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+                guard let self, self.preparationTask != nil else { return }
+                captureLogger.error("Selection freeze timed out; falling back to live overlay")
+                self.preparationTask?.cancel()
+                self.preparationTask = nil
+                self.preparationWatchdog = nil
+                self.presentSelection(
+                    frozenSnapshots: [:],
+                    hasExternalPopupMenu: self.hasExternalPopupMenu(),
+                    windowCandidatesPreloaded: false
                 )
             }
         } else {
@@ -257,6 +279,8 @@ final class SelectionCaptureController: NSObject {
     private func detachWindowsForHandoff() -> [NSWindow] {
         preparationTask?.cancel()
         preparationTask = nil
+        preparationWatchdog?.cancel()
+        preparationWatchdog = nil
         captureTask?.cancel()
         captureTask = nil
         captureWatchdog?.cancel()
@@ -536,9 +560,11 @@ final class SelectionCaptureController: NSObject {
         cancel()
         let captureRequest = CaptureRequest(screen: screen, local: local, global: global, excluded: excluded)
         captureWatchdog = Task { @MainActor in
-            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
             guard captureTask != nil else { return }
+            captureLogger.error("Selection capture timed out after 10s")
             captureTask?.cancel()
+            prefetched?.cancel()
             captureTask = nil
             onError(CaptureFailure.timedOut)
         }
@@ -546,6 +572,7 @@ final class SelectionCaptureController: NSObject {
             defer {
                 captureWatchdog?.cancel()
                 captureWatchdog = nil
+                prefetched?.cancel()
             }
             do {
                 // Returning focus after dismissing the panel also restores Stage Manager's target window.
@@ -555,6 +582,7 @@ final class SelectionCaptureController: NSObject {
                 try Task.checkCancellation()
                 if let prefetched {
                     let (prefetchedFrame, snapshot) = await prefetched.value
+                    try Task.checkCancellation()
                     if prefetchedFrame == screen.frame, let snapshot {
                         if let onScreenSelected {
                             captureTask = nil
@@ -579,12 +607,14 @@ final class SelectionCaptureController: NSObject {
                     let snapshot = try await ScreenCaptureService.capture(screen: captureRequest.screen,
                         selection: CGRect(origin: .zero, size: captureRequest.screen.frame.size),
                         excludingWindowIDs: captureRequest.excluded)
+                    try Task.checkCancellation()
                     captureTask = nil
                     onScreenSelected(snapshot, captureRequest.screen, captureRequest.global)
                     return
                 }
                 let image = try await ScreenCaptureService.capture(screen: captureRequest.screen,
                     selection: captureRequest.local, excludingWindowIDs: captureRequest.excluded)
+                try Task.checkCancellation()
                 captureTask = nil
                 onComplete(image, captureRequest.global)
             } catch is CancellationError {
