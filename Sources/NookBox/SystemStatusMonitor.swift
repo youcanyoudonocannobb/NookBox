@@ -230,13 +230,33 @@ struct SystemStatusSnapshot: Equatable, Sendable {
         let days = total / 86_400
         let hours = (total % 86_400) / 3_600
         let minutes = (total % 3_600) / 60
+        let chinese = AppLanguage.stored.resolved == .simplifiedChinese
         if days > 0 {
-            return "\(days)天 \(hours)小时"
+            return chinese ? "\(days)天 \(hours)小时" : "\(days)d \(hours)h"
         }
         if hours > 0 {
-            return "\(hours)小时 \(minutes)分"
+            return chinese ? "\(hours)小时 \(minutes)分" : "\(hours)h \(minutes)m"
         }
-        return "\(max(1, minutes))分钟"
+        return chinese ? "\(max(1, minutes))分钟" : "\(max(1, minutes))m"
+    }
+
+    /// Locale-independent OS version (e.g. "27.2.1 (26B131)") so English UI
+    /// never mixes in a system-language "Version/Build" label.
+    static func formattedOSVersion() -> String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let number = version.patchVersion > 0
+            ? "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+            : "\(version.majorVersion).\(version.minorVersion)"
+        guard let build = osBuildNumber() else { return number }
+        return "\(number) (\(build))"
+    }
+
+    private static func osBuildNumber() -> String? {
+        var size = 0
+        guard sysctlbyname("kern.osversion", nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.osversion", &buffer, &size, nil, 0) == 0 else { return nil }
+        return String(cString: buffer)
     }
 
     static func formattedCountdown(_ seconds: TimeInterval) -> String {

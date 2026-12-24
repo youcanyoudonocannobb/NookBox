@@ -280,6 +280,8 @@ struct SystemStatusPopoverView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                             Text(status.copiedLocalIP ? L("已复制 IP") : ip)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .foregroundStyle(status.copiedLocalIP ? SystemThermalStatus.normal.badgeColor : Color.secondary)
                         .padding(.horizontal, 6)

@@ -351,7 +351,7 @@ struct ClipboardEntry: Codable, Identifiable {
         else { kind = .other }
         if !urls.isEmpty { summary = urls.map(\.lastPathComponent).joined(separator: "\n") }
         else if let text = snapshot.text { summary = String(text.prefix(1000)) }
-        else { summary = kind == .image ? "截图与图片" : kind.title }
+        else { summary = kind == .image ? L("截图与图片") : kind.title }
     }
 }
 
