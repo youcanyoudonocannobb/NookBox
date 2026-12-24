@@ -57,8 +57,15 @@ enum AppAppearanceMode: String, Codable, CaseIterable, Identifiable {
 enum AppAccentColor: String, Codable, CaseIterable, Identifiable {
     case blue
     case teal
+    case emerald
+    case amber
     case coral
+    case rose
     case purple
+    case custom
+
+    static let presets: [AppAccentColor] = [.blue, .teal, .emerald, .amber, .coral, .rose, .purple]
+    static let customHexKey = "customAccentHex"
 
     var id: String { rawValue }
 
@@ -66,8 +73,12 @@ enum AppAccentColor: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .blue: return "海蓝"
         case .teal: return "青绿"
+        case .emerald: return "翠绿"
+        case .amber: return "琥珀"
         case .coral: return "珊瑚"
+        case .rose: return "莓粉"
         case .purple: return "靛紫"
+        case .custom: return "自定义"
         }
     }
 
@@ -75,8 +86,12 @@ enum AppAccentColor: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .blue: return NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1.0)
         case .teal: return NSColor(srgbRed: 0.047, green: 0.580, blue: 0.533, alpha: 1.0)
+        case .emerald: return NSColor(srgbRed: 0.086, green: 0.639, blue: 0.290, alpha: 1.0)
+        case .amber: return NSColor(srgbRed: 0.851, green: 0.467, blue: 0.024, alpha: 1.0)
         case .coral: return NSColor(srgbRed: 0.878, green: 0.353, blue: 0.278, alpha: 1.0)
+        case .rose: return NSColor(srgbRed: 0.859, green: 0.153, blue: 0.467, alpha: 1.0)
         case .purple: return NSColor(srgbRed: 0.427, green: 0.357, blue: 0.816, alpha: 1.0)
+        case .custom: return Self.nsColor(fromHex: Self.storedCustomHex) ?? Self.blue.lightNSColor
         }
     }
 
@@ -84,49 +99,69 @@ enum AppAccentColor: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .blue: return NSColor(srgbRed: 0.310, green: 0.565, blue: 1.000, alpha: 1.0)
         case .teal: return NSColor(srgbRed: 0.176, green: 0.831, blue: 0.749, alpha: 1.0)
+        case .emerald: return NSColor(srgbRed: 0.290, green: 0.871, blue: 0.502, alpha: 1.0)
+        case .amber: return NSColor(srgbRed: 0.980, green: 0.749, blue: 0.141, alpha: 1.0)
         case .coral: return NSColor(srgbRed: 0.941, green: 0.443, blue: 0.376, alpha: 1.0)
+        case .rose: return NSColor(srgbRed: 0.957, green: 0.447, blue: 0.714, alpha: 1.0)
         case .purple: return NSColor(srgbRed: 0.557, green: 0.498, blue: 0.961, alpha: 1.0)
+        case .custom: return Self.adjusted(lightNSColor, brightnessDelta: 0.12)
         }
     }
 
-    var lightDeepNSColor: NSColor {
-        switch self {
-        case .blue: return NSColor(srgbRed: 0.094, green: 0.353, blue: 0.843, alpha: 1.0)
-        case .teal: return NSColor(srgbRed: 0.039, green: 0.463, blue: 0.431, alpha: 1.0)
-        case .coral: return NSColor(srgbRed: 0.761, green: 0.275, blue: 0.208, alpha: 1.0)
-        case .purple: return NSColor(srgbRed: 0.345, green: 0.271, blue: 0.718, alpha: 1.0)
-        }
-    }
-
-    var darkDeepNSColor: NSColor {
-        switch self {
-        case .blue: return NSColor(srgbRed: 0.149, green: 0.392, blue: 0.855, alpha: 1.0)
-        case .teal: return NSColor(srgbRed: 0.078, green: 0.620, blue: 0.557, alpha: 1.0)
-        case .coral: return NSColor(srgbRed: 0.820, green: 0.322, blue: 0.255, alpha: 1.0)
-        case .purple: return NSColor(srgbRed: 0.431, green: 0.365, blue: 0.847, alpha: 1.0)
-        }
-    }
-
-    var lightTopNSColor: NSColor {
-        switch self {
-        case .blue: return NSColor(srgbRed: 0.145, green: 0.435, blue: 0.935, alpha: 1.0)
-        case .teal: return NSColor(srgbRed: 0.086, green: 0.659, blue: 0.604, alpha: 1.0)
-        case .coral: return NSColor(srgbRed: 0.933, green: 0.427, blue: 0.353, alpha: 1.0)
-        case .purple: return NSColor(srgbRed: 0.502, green: 0.435, blue: 0.878, alpha: 1.0)
-        }
-    }
-
-    var darkTopNSColor: NSColor {
-        switch self {
-        case .blue: return NSColor(srgbRed: 0.212, green: 0.478, blue: 0.945, alpha: 1.0)
-        case .teal: return NSColor(srgbRed: 0.157, green: 0.769, blue: 0.698, alpha: 1.0)
-        case .coral: return NSColor(srgbRed: 0.957, green: 0.494, blue: 0.427, alpha: 1.0)
-        case .purple: return NSColor(srgbRed: 0.604, green: 0.545, blue: 0.973, alpha: 1.0)
-        }
-    }
+    var lightDeepNSColor: NSColor { Self.adjusted(lightNSColor, brightnessDelta: -0.10) }
+    var darkDeepNSColor: NSColor { Self.adjusted(darkNSColor, brightnessDelta: -0.10) }
+    var lightTopNSColor: NSColor { Self.adjusted(lightNSColor, brightnessDelta: 0.06) }
+    var darkTopNSColor: NSColor { Self.adjusted(darkNSColor, brightnessDelta: 0.06) }
 
     static var stored: AppAccentColor {
         AppAccentColor(rawValue: UserDefaults.standard.string(forKey: "appAccentColor") ?? "") ?? .blue
+    }
+
+    static var storedCustomHex: String {
+        normalizedHex(UserDefaults.standard.string(forKey: customHexKey) ?? "") ?? "#0C6EF3"
+    }
+
+    static func normalizedHex(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+            .uppercased()
+        let hexChars = CharacterSet(charactersIn: "0123456789ABCDEF")
+        guard trimmed.unicodeScalars.allSatisfy({ hexChars.contains($0) }) else { return nil }
+        if trimmed.count == 3 {
+            let expanded = trimmed.map { "\($0)\($0)" }.joined()
+            return "#\(expanded)"
+        }
+        guard trimmed.count == 6 else { return nil }
+        return "#\(trimmed)"
+    }
+
+    static func nsColor(fromHex raw: String) -> NSColor? {
+        guard let normalized = normalizedHex(raw) else { return nil }
+        let hex = String(normalized.dropFirst())
+        guard let value = UInt32(hex, radix: 16) else { return nil }
+        let r = CGFloat((value >> 16) & 0xFF) / 255.0
+        let g = CGFloat((value >> 8) & 0xFF) / 255.0
+        let b = CGFloat(value & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+    }
+
+    static func hexString(from color: NSColor) -> String {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return "#0C6EF3" }
+        let r = Int((min(1, max(0, rgb.redComponent)) * 255).rounded())
+        let g = Int((min(1, max(0, rgb.greenComponent)) * 255).rounded())
+        let b = Int((min(1, max(0, rgb.blueComponent)) * 255).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    private static func adjusted(_ color: NSColor, brightnessDelta: CGFloat) -> NSColor {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return color }
+        let clamp: (CGFloat) -> CGFloat = { min(1, max(0, $0)) }
+        return NSColor(
+            srgbRed: clamp(rgb.redComponent + brightnessDelta),
+            green: clamp(rgb.greenComponent + brightnessDelta),
+            blue: clamp(rgb.blueComponent + brightnessDelta),
+            alpha: 1.0
+        )
     }
 }
 

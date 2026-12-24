@@ -119,11 +119,7 @@ struct SystemToolkitView: View {
     var onEmptyTrash: () -> Void
 
     private var thermalTint: Color {
-        switch status.snapshot.thermalStatus {
-        case .normal: return Color(red: 0.08, green: 0.72, blue: 0.52)
-        case .warm: return Color(red: 0.94, green: 0.59, blue: 0.12)
-        case .hot: return Color(red: 0.91, green: 0.28, blue: 0.28)
-        }
+        status.snapshot.thermalStatus.badgeColor
     }
 
     var body: some View {
@@ -268,7 +264,8 @@ struct SystemToolkitView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(thermalTint.opacity(0.12), in: Capsule())
+                .background(thermalTint.opacity(0.18), in: Capsule())
+                .overlay(Capsule().strokeBorder(thermalTint.opacity(0.32), lineWidth: 0.75))
             }
             if let onRefresh {
                 Button(action: onRefresh) {
@@ -420,7 +417,7 @@ struct SystemToolkitView: View {
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .foregroundStyle(Palette.ink)
-                        .tint(Palette.ink)
+                        .tint(Palette.accent)
                         .frame(width: 125)
                     }
                 }
@@ -513,7 +510,7 @@ struct SystemToolkitView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .foregroundStyle(Palette.ink)
-                    .tint(Palette.ink)
+                    .tint(Palette.accent)
                     .frame(width: 68)
                     Button {
                         status.optimizeMemory()

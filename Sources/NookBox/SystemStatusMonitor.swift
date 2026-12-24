@@ -26,6 +26,29 @@ enum SystemThermalStatus: Equatable, Sendable {
         case .hot: return "温度较高"
         }
     }
+
+    var badgeNSColor: NSColor {
+        switch self {
+        case .normal:
+            return NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(srgbRed: 0.29, green: 0.89, blue: 0.66, alpha: 1) // #4BE3A8
+                    : NSColor(srgbRed: 0.04, green: 0.42, blue: 0.29, alpha: 1) // #0A6B4A
+            }
+        case .warm:
+            return NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(srgbRed: 0.98, green: 0.75, blue: 0.14, alpha: 1) // #FBBF24
+                    : NSColor(srgbRed: 0.60, green: 0.30, blue: 0.00, alpha: 1) // #9A4D00
+            }
+        case .hot:
+            return NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(srgbRed: 1.00, green: 0.42, blue: 0.42, alpha: 1) // #FF6B6B
+                    : NSColor(srgbRed: 0.71, green: 0.14, blue: 0.09, alpha: 1) // #B42318
+            }
+        }
+    }
 }
 
 enum KeepAwakeDuration: String, CaseIterable, Identifiable, Sendable {

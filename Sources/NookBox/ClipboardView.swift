@@ -40,6 +40,7 @@ struct ClipboardView: View {
         }
         .onChange(of: history.search) { _, _ in history.selectedID = history.filteredEntries.first?.id }
         .onChange(of: history.filter) { _, _ in history.selectedID = history.filteredEntries.first?.id }
+        .onChange(of: history.filterPinnedOnly) { _, _ in history.selectedID = history.filteredEntries.first?.id }
         .confirmationDialog("清空剪贴板历史？", isPresented: $confirmsClear) {
             Button("清空历史", role: .destructive) { history.clear() }
         } message: {
@@ -166,12 +167,14 @@ struct ClipboardView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 5) {
-            filterButton("全部", kind: nil, symbol: "square.grid.2x2")
-            ForEach([ClipboardEntry.Kind.text, .image, .gif, .video, .files], id: \.self) { kind in
-                filterButton(kind.title, kind: kind, symbol: kind.symbol)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                filterButton("全部", kind: nil, pinnedOnly: false, symbol: "square.grid.2x2")
+                filterButton("置顶", kind: nil, pinnedOnly: true, symbol: "pin.fill")
+                ForEach([ClipboardEntry.Kind.text, .image, .gif, .video, .files], id: \.self) { kind in
+                    filterButton(kind.title, kind: kind, pinnedOnly: false, symbol: kind.symbol)
+                }
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -397,17 +400,24 @@ struct ClipboardView: View {
         .padding(.horizontal, 2)
     }
 
-    private func filterButton(_ title: String, kind: ClipboardEntry.Kind?, symbol: String) -> some View {
-        let selected = history.filter == kind
+    private func filterButton(_ title: String, kind: ClipboardEntry.Kind?, pinnedOnly: Bool, symbol: String) -> some View {
+        let selected = pinnedOnly ? history.filterPinnedOnly : (!history.filterPinnedOnly && history.filter == kind)
+        let count = pinnedOnly ? history.entries.filter(\.isPinned).count : entryCount(for: kind)
         return Button {
-            history.filter = kind
+            if pinnedOnly {
+                history.filterPinnedOnly = true
+                history.filter = nil
+            } else {
+                history.filterPinnedOnly = false
+                history.filter = kind
+            }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 9, weight: .semibold))
-                Text(title)
+                Text(L(title))
                     .font(.system(size: 10, weight: .medium))
-                Text("\(entryCount(for: kind))")
+                Text("\(count)")
                     .font(.system(size: 9, weight: .medium, design: .rounded))
                     .foregroundStyle(selected ? .white.opacity(0.6) : Palette.muted)
             }
@@ -419,7 +429,7 @@ struct ClipboardView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("筛选\(title)，\(entryCount(for: kind)) 项")
+        .accessibilityLabel("筛选\(title)，\(count) 项")
     }
 
     private func row(_ entry: ClipboardEntry) -> some View {
@@ -458,16 +468,28 @@ struct ClipboardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            Button { history.togglePin(entry) } label: {
+                Image(systemName: entry.isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(entry.isPinned ? Palette.accent : Palette.muted)
+                    .frame(width: 30, height: 30)
+                    .background(entry.isPinned ? Palette.accentSoft : Palette.panel, in: Circle())
+                    .overlay(Circle().stroke(entry.isPinned ? Palette.accent.opacity(0.45) : Palette.line))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 15))
+            .help(entry.isPinned ? L("取消置顶") : L("置顶"))
+            .accessibilityLabel(Text(entry.isPinned ? L("取消置顶") : L("置顶")))
             Button { onCopy(entry) } label: {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(selected ? Palette.accent : Palette.muted)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
                     .background(Palette.panel, in: Circle())
                     .overlay(Circle().stroke(selected ? Palette.accent.opacity(0.4) : Palette.line))
                     .contentShape(Circle())
             }
-            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 14))
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 15))
             .help("复制此内容")
             .accessibilityLabel("复制\(entry.kind.title)")
         }
@@ -480,6 +502,12 @@ struct ClipboardView: View {
                     lineWidth: selected ? 1.2 : 1))
         .onTapGesture(count: 2) { onCopy(entry) }
         .onTapGesture { history.selectedID = entry.id }
+        .contextMenu {
+            Button(L("复制")) { onCopy(entry) }
+            Button(entry.isPinned ? L("取消置顶") : L("置顶")) { history.togglePin(entry) }
+            Divider()
+            Button(L("删除"), role: .destructive) { history.remove(entry) }
+        }
     }
 
     private func keyHint(_ key: String, label: String) -> some View {

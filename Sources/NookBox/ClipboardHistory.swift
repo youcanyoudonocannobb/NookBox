@@ -372,6 +372,7 @@ final class ClipboardHistory: ObservableObject {
     @Published private(set) var message = "复制的内容会显示在这里。"
     @Published var search = ""
     @Published var filter: ClipboardEntry.Kind?
+    @Published var filterPinnedOnly = false
     @Published var selectedID: UUID?
     @Published var section: ClipboardSection = .history
     @Published var isImagePickerMode = false
@@ -417,7 +418,8 @@ final class ClipboardHistory: ObservableObject {
     }
     var filteredEntries: [ClipboardEntry] {
         entries.filter { entry in
-            (filter == nil || entry.kind == filter) &&
+            (!filterPinnedOnly || entry.isPinned) &&
+                (filter == nil || entry.kind == filter) &&
                 (search.isEmpty || entry.summary.localizedCaseInsensitiveContains(search) || entry.kind.title.localizedCaseInsensitiveContains(search))
         }
     }
@@ -427,6 +429,7 @@ final class ClipboardHistory: ObservableObject {
         section = .history
         search = ""
         filter = initialFilter
+        filterPinnedOnly = false
         isImagePickerMode = imagePickerMode
         selectedID = filteredEntries.first?.id
     }
@@ -436,6 +439,7 @@ final class ClipboardHistory: ObservableObject {
         section = .tools
         search = ""
         filter = nil
+        filterPinnedOnly = false
         isImagePickerMode = false
     }
 

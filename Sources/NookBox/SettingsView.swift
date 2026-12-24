@@ -171,7 +171,7 @@ struct SettingsView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)")
+        .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)-\(model.customAccentHex)")
         .tint(Palette.accent)
         .foregroundStyle(Palette.ink)
         .background(Palette.background)
@@ -487,7 +487,7 @@ private struct SettingsDetailView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .foregroundStyle(Palette.ink)
-                    .tint(Palette.ink)
+                    .tint(Palette.accent)
                 }
                 SettingsSeparator()
                 SettingsRow("界面语言") {
@@ -499,34 +499,11 @@ private struct SettingsDetailView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .foregroundStyle(Palette.ink)
-                    .tint(Palette.ink)
+                    .tint(Palette.accent)
                 }
                 SettingsSeparator()
                 SettingsRow("强调色") {
-                    HStack(spacing: 10) {
-                        ForEach(AppAccentColor.allCases) { choice in
-                            let selected = model.accentColor == choice
-                            Button {
-                                model.accentColor = choice
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(Color(nsColor: model.appearanceMode == .dark ? choice.darkNSColor : choice.lightNSColor))
-                                        .frame(width: 24, height: 24)
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(.white)
-                                    }
-                                }
-                                .frame(width: 28, height: 28)
-                                .contentShape(Circle())
-                            }
-                            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 14))
-                            .help(L(choice.titleKey))
-                            .accessibilityLabel(L(choice.titleKey))
-                        }
-                    }
+                    AccentColorPickerRow(model: model)
                 }
                 SettingsSeparator()
                 SettingsToggle(
@@ -552,92 +529,9 @@ private struct SettingsDetailView: View {
                                       customImageData: $model.customMenuBarIconData,
                                       language: model.appLanguage)
                 }
-                SettingsSeparator()
-                SettingsToggle(
-                    "启用菜单栏图标收缩",
-                    detail: "在 NookBox 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示",
-                    isOn: $model.menuBarCollapseEnabled
-                )
-                if model.menuBarCollapseEnabled {
-                    switch model.menuBarCollapseIssue {
-                    case .none:
-                        EmptyView()
-                    case .needsRearrangement:
-                        SettingsSeparator()
-                        SettingsRow(
-                            "需要先调整图标顺序",
-                            detail: "分隔线和箭头目前不在 NookBox 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧，再把想收起的图标拖到分隔线左侧。"
-                        ) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Palette.warning)
-                                .accessibilityHidden(true)
-                        }
-                    case .needsAccessibility:
-                        SettingsSeparator()
-                        SettingsRow(
-                            "需要辅助功能权限",
-                            detail: "macOS 27 起需要辅助功能权限来识别 NookBox 左侧的菜单栏图标（无需屏幕录制权限）。"
-                        ) {
-                            Button("授权辅助功能") {
-                                model.requestMenuBarCollapseAccessibility()
-                            }
-                            .buttonStyle(QuietButton())
-                        }
-                    case .outsideApplications:
-                        SettingsSeparator()
-                        SettingsRow(
-                            "需要放入应用程序文件夹",
-                            detail: "macOS 27 要求从 /Applications 运行 NookBox，否则系统会在收起时隐藏 NookBox 自己的图标。"
-                        ) {
-                            Button("打开应用程序") {
-                                model.openApplicationsFolderForMenuBarCollapse()
-                            }
-                            .buttonStyle(QuietButton())
-                        }
-                    case .unavailable:
-                        SettingsSeparator()
-                        SettingsRow(
-                            "当前系统暂不支持原生收起",
-                            detail: "未能启用 macOS 菜单栏原生收起接口，图标将保持展开状态。"
-                        ) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Palette.warning)
-                                .accessibilityHidden(true)
-                        }
-                    case .activationFailed:
-                        SettingsSeparator()
-                        SettingsRow(
-                            "收起暂时失败",
-                            detail: "系统菜单栏服务暂时未响应，稍后会自动重试。"
-                        ) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Palette.warning)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    SettingsSeparator()
-                    SettingsToggle(
-                        "自动重新收起",
-                        detail: "展开后等待指定秒数自动再次收起",
-                        isOn: $model.menuBarAutoCollapse
-                    )
-                    if model.menuBarAutoCollapse {
-                        SettingsSeparator()
-                        SettingsRow("自动收起延迟") {
-                            Picker("自动收起延迟", selection: $model.menuBarAutoCollapseSeconds) {
-                                ForEach(MenuBarCollapseState.autoCollapseOptions, id: \.self) { seconds in
-                                    Text(L("\(seconds) 秒")).tag(seconds)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .foregroundStyle(Palette.ink)
-                            .tint(Palette.ink)
-                            .frame(width: 96, alignment: .trailing)
-                        }
-                    }
-                }
             }
+
+            menuBarCollapseSection
 
             dockPreviewSection
 
@@ -646,6 +540,95 @@ private struct SettingsDetailView: View {
             softwareUpdateContent
 
             configurationExportContent
+        }
+    }
+
+    private var menuBarCollapseSection: some View {
+        SettingsSection("菜单栏图标收起") {
+            SettingsToggle(
+                "启用菜单栏图标收缩",
+                detail: "在 NookBox 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示",
+                isOn: $model.menuBarCollapseEnabled
+            )
+            if model.menuBarCollapseEnabled {
+                switch model.menuBarCollapseIssue {
+                case .none:
+                    EmptyView()
+                case .needsRearrangement:
+                    SettingsSeparator()
+                    SettingsRow(
+                        "需要先调整图标顺序",
+                        detail: "分隔线和箭头目前不在 NookBox 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧，再把想收起的图标拖到分隔线左侧。"
+                    ) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Palette.warning)
+                            .accessibilityHidden(true)
+                    }
+                case .needsAccessibility:
+                    SettingsSeparator()
+                    SettingsRow(
+                        "需要辅助功能权限",
+                        detail: "macOS 27 起需要辅助功能权限来识别 NookBox 左侧的菜单栏图标（无需屏幕录制权限）。"
+                    ) {
+                        Button("授权辅助功能") {
+                            model.requestMenuBarCollapseAccessibility()
+                        }
+                        .buttonStyle(QuietButton())
+                    }
+                case .outsideApplications:
+                    SettingsSeparator()
+                    SettingsRow(
+                        "需要放入应用程序文件夹",
+                        detail: "macOS 27 要求从 /Applications 运行 NookBox，否则系统会在收起时隐藏 NookBox 自己的图标。"
+                    ) {
+                        Button("打开应用程序") {
+                            model.openApplicationsFolderForMenuBarCollapse()
+                        }
+                        .buttonStyle(QuietButton())
+                    }
+                case .unavailable:
+                    SettingsSeparator()
+                    SettingsRow(
+                        "当前系统暂不支持原生收起",
+                        detail: "未能启用 macOS 菜单栏原生收起接口，图标将保持展开状态。"
+                    ) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Palette.warning)
+                            .accessibilityHidden(true)
+                    }
+                case .activationFailed:
+                    SettingsSeparator()
+                    SettingsRow(
+                        "收起暂时失败",
+                        detail: "系统菜单栏服务暂时未响应，稍后会自动重试。"
+                    ) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Palette.warning)
+                            .accessibilityHidden(true)
+                    }
+                }
+                SettingsSeparator()
+                SettingsToggle(
+                    "自动重新收起",
+                    detail: "展开后等待指定秒数自动再次收起",
+                    isOn: $model.menuBarAutoCollapse
+                )
+                if model.menuBarAutoCollapse {
+                    SettingsSeparator()
+                    SettingsRow("自动收起延迟") {
+                        Picker("自动收起延迟", selection: $model.menuBarAutoCollapseSeconds) {
+                            ForEach(MenuBarCollapseState.autoCollapseOptions, id: \.self) { seconds in
+                                Text(L("\(seconds) 秒")).tag(seconds)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .foregroundStyle(Palette.ink)
+                        .tint(Palette.accent)
+                        .frame(width: 96, alignment: .trailing)
+                    }
+                }
+            }
         }
     }
 
@@ -691,7 +674,7 @@ private struct SettingsDetailView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .foregroundStyle(Palette.ink)
-                    .tint(Palette.ink)
+                    .tint(Palette.accent)
                     .frame(width: 112, alignment: .trailing)
                 }
                 SettingsSeparator()
@@ -1478,7 +1461,7 @@ private struct SettingsDetailView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .foregroundStyle(Palette.ink)
-                    .tint(Palette.ink)
+                    .tint(Palette.accent)
                     .frame(width: 150, alignment: .trailing)
                 }
                 SettingsSeparator()
@@ -1757,7 +1740,7 @@ private struct SettingsDetailView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .foregroundStyle(Palette.ink)
-                .tint(Palette.ink)
+                .tint(Palette.accent)
                 .frame(width: 210, alignment: .trailing)
             }
             SettingsSeparator()
@@ -1867,7 +1850,7 @@ private struct SettingsDetailView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .foregroundStyle(Palette.ink)
-                .tint(Palette.ink)
+                .tint(Palette.accent)
                 .frame(width: 210, alignment: .trailing)
             }
             SettingsSeparator()
@@ -2186,7 +2169,7 @@ private struct SettingsDetailView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .foregroundStyle(Palette.ink)
-                .tint(Palette.ink)
+                .tint(Palette.accent)
                 .frame(width: 96, alignment: .trailing)
             }
             SettingsSeparator()
@@ -2347,7 +2330,7 @@ private struct SettingsDetailView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .foregroundStyle(Palette.ink)
-                    .tint(Palette.ink)
+                    .tint(Palette.accent)
                 }
                 SettingsSeparator()
                 SettingsRow("操作范围") {
@@ -2362,7 +2345,7 @@ private struct SettingsDetailView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .foregroundStyle(Palette.ink)
-                    .tint(Palette.ink)
+                    .tint(Palette.accent)
                 }
                 if finderActions.coverage != .allFolders {
                     SettingsSeparator()
@@ -2560,6 +2543,138 @@ private struct ConfigurationImportConfirmation: View {
             Text(verbatim: value).frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+private struct AccentColorPickerRow: View {
+    @ObservedObject var model: AppModel
+    @StoredState private var showsCustomPopover = false
+    @StoredState private var hexDraft = ""
+    @FocusState private var hexFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(AppAccentColor.presets) { choice in
+                let selected = model.accentColor == choice
+                let fill = Color(nsColor: model.appearanceMode == .dark ? choice.darkNSColor : choice.lightNSColor)
+                Button {
+                    model.accentColor = choice
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(fill)
+                            .frame(width: 22, height: 22)
+                        if selected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 26, height: 26)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 13))
+                .help(L(choice.titleKey))
+                .accessibilityLabel(L(choice.titleKey))
+            }
+
+            let isCustom = model.accentColor == .custom
+            let customFill = Color(nsColor: model.appearanceMode == .dark
+                                   ? AppAccentColor.custom.darkNSColor
+                                   : AppAccentColor.custom.lightNSColor)
+            Button {
+                hexDraft = model.customAccentHex
+                showsCustomPopover.toggle()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(isCustom
+                              ? AnyShapeStyle(customFill)
+                              : AnyShapeStyle(AngularGradient(
+                                colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red],
+                                center: .center
+                              )))
+                        .frame(width: 22, height: 22)
+                    if isCustom {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Circle()
+                            .fill(Palette.panel)
+                            .frame(width: 10, height: 10)
+                    }
+                }
+                .frame(width: 26, height: 26)
+                .contentShape(Circle())
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 13))
+            .help(L("自定义强调色"))
+            .accessibilityLabel(L("自定义强调色"))
+            .popover(isPresented: $showsCustomPopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L("自定义强调色"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+
+                    ColorPicker(
+                        L("选择颜色"),
+                        selection: Binding(
+                            get: {
+                                Color(nsColor: AppAccentColor.nsColor(fromHex: model.customAccentHex) ?? AppAccentColor.blue.lightNSColor)
+                            },
+                            set: { newColor in
+                                let hex = AppAccentColor.hexString(from: NSColor(newColor))
+                                model.customAccentHex = hex
+                                hexDraft = hex
+                            }
+                        ),
+                        supportsOpacity: false
+                    )
+                    .font(.system(size: 12))
+
+                    InputBoxSurface(cornerRadius: 7, minHeight: 30, horizontalPadding: 9,
+                                    focused: hexFocused, onTapFocus: { hexFocused = true }) {
+                        TextField("#0C6EF3", text: $hexDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .focused($hexFocused)
+                            .onSubmit { applyHex() }
+                    }
+
+                    HStack {
+                        if let valid = AppAccentColor.normalizedHex(hexDraft) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color(nsColor: AppAccentColor.nsColor(fromHex: valid) ?? .systemBlue))
+                                .frame(width: 18, height: 18)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.line, lineWidth: 0.75))
+                            Text(valid)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Palette.secondaryInk)
+                        } else {
+                            Text(L("请输入 3 位或 6 位 Hex 颜色"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Palette.danger)
+                        }
+                        Spacer()
+                        Button(L("应用")) { applyHex() }
+                            .buttonStyle(AccentButton())
+                            .disabled(AppAccentColor.normalizedHex(hexDraft) == nil)
+                    }
+                }
+                .padding(12)
+                .frame(width: 230)
+                .background(Palette.panel)
+            }
+        }
+    }
+
+    private func applyHex() {
+        guard let normalized = AppAccentColor.normalizedHex(hexDraft) else { return }
+        hexDraft = normalized
+        model.customAccentHex = normalized
+        model.accentColor = .custom
+        showsCustomPopover = false
     }
 }
 

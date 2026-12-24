@@ -2,6 +2,62 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.2] - 2026-12-24
+
+### 中文
+
+#### 新功能与体验优化
+- **强调色扩展为 7 预设 + 自定义调色板与 Hex 输入**：
+  - `AppAccentColor` 新增 7 个预设色（`海蓝 / 青绿 / 翠绿 / 琥珀 / 珊瑚 / 玫红 / 靛紫`）与 `custom` 自定义入口，点击彩虹圆点弹出原生 `ColorPicker` + Hex 输入校验 + 实时预览，持久化保存并实时同步到主窗口、菜单栏弹窗与截图框选边框。
+- **剪贴板面板与主窗口全面优化**：
+  - 新增 **「置顶」筛选标签** 与实时计数（独立面板与主窗口同步支持）。
+  - 扩大置顶按钮点击热区至 `30×30`，为主窗口剪贴板视图补齐置顶按钮与右键菜单（复制 / 置顶 / 取消置顶 / 删除）。
+  - 复制后立即同步 `orderOut` 并先收起悬浮预览，消除双击关闭卡顿。
+  - 修复双击剪贴板内容后未自动粘贴到光标处的问题：移除在 Chrome / VS Code / Electron / 终端等应用中易误拒的 `hasTextInsertionPoint` 阻断检查（保留辅助功能权限与 `!IsSecureEventInputEnabled()` 安全保护），并将激活后等待缩短至 `80ms`。
+- **菜单栏状态弹窗圆角、截图与关闭逻辑重做**：
+  - 圆角统一升级为更柔和的 `22pt` Apple 连续圆角（`.continuous`），使用 `CALayer` 渲染的 9 宫格 `NSVisualEffectView.maskImage` 同步裁切毛玻璃与窗口阴影，设置透明底层与 `.none` 动画，显示前先完成布局与 `invalidateShadow()`，彻底消除弹出瞬间方形轮廓闪烁及底部圆角白边。
+  - 支持直接截取菜单栏状态弹窗及悬停自动框选（将 `statusPanel` 纳入 `visibleOwnCapturableWindows()`，放行 `ownSystemChromeWindowIDs()` 与 `shouldIncludeWindowCandidate` 中的自身可截图悬浮窗）。
+  - 打开完整应用或切换任意自身窗口时自动关闭弹窗（`presentManagedWindow` 调用 `closeStatusPanel()`，本地监听扩展至鼠标点击并监听 `NSWindow.didBecomeKeyNotification`，忽略自身菜单栏图标、下拉菜单与截图选区窗）。
+  - 点击「打开完整应用」默认回到第一个 Tab（「通用」）。
+- **设置页与视觉对比度优化**：
+  - 通用设置中将菜单栏图标收缩相关 3 项拆分为独立的 **「菜单栏图标收起」** 子模块。
+  - 「温控正常 / 偏高 / 较高」徽章改为明暗动态高对比度配色（浅色 `#0A6B4A`，深色 `#4BE3A8`），增强胶囊底色与描边，深浅背景均清晰可读；弹窗内成功横幅、IP 已复制与可回收提示同步采用。
+  - 全局 `.pickerStyle(.menu)` 下拉框改为 `.tint(Palette.accent)` 跟随强调色并保持 `.foregroundStyle(Palette.ink)`（暗黑模式白字）。
+  - 框选颜色动态跟随强调色；按 `Tab` 切换局部/窗口框选时显示居中模式提示条（并修复 `promptLayer` 坐标系偏移），无辅助功能权限时给出清晰提示。
+  - 框选工具栏描述文字改为深炭灰底胶囊 + 白色文字 + 细亮描边，在深色截图背景下清晰可读。
+  - 导入/粘贴图片操作栏与框选操作栏 UI 保持一致，且不再自动打开主窗口（`2fb63b1`）。
+
+#### 清理
+- 移除 `SystemStatusPopoverView` 中误留的 2 处重复 `isLowPowerMode` 图标块，合并 `SystemStatusPopoverView` 与 `SystemToolkitView` 中重复的 `thermalTint` 定义，并清理 `SelectedTextReader.swift` 中不再使用的 `hasTextInsertionPoint` 及其私有辅助代码（净删 117 行）。
+
+---
+
+### English
+
+#### New Features & Improvements
+- **Expanded Accent Color to 7 presets + custom color wheel & Hex input**:
+  - `AppAccentColor` now includes 7 presets (`Blue / Teal / Emerald / Amber / Coral / Rose / Purple`) plus a custom rainbow swatch popover with native `ColorPicker`, Hex validation, live preview, and persistence applied across the main window, status panel, and selection frame.
+- **Clipboard panel & window improvements**:
+  - Added a **Pinned** filter tab with live count in both the standalone clipboard panel and the main window view.
+  - Enlarged pin button hit areas to `30×30` and added pin buttons plus context menus (`Copy / Pin / Unpin / Delete`) to the main window clipboard view.
+  - Dismissed hover previews before copying and ordered out `clipboardWindow` synchronously for snappy close on double-click / Enter.
+  - Fixed double-click failing to auto-paste at the caret in Chrome, VS Code, Electron, and terminal apps by removing the overly strict `hasTextInsertionPoint` gate (keeping Accessibility trust and `!IsSecureEventInputEnabled()` guards) and tightening post-activation delay to `80ms`.
+- **Menu bar status panel corners, captureability & dismissal fixes**:
+  - Upgraded panel corners to a softer `22pt` continuous squircle (`.continuous`) backed by a 9-slice `NSVisualEffectView.maskImage` rendered from `CALayer`, clear hosting layer, `animationBehavior = .none`, pre-show layout pass, and `invalidateShadow()`, eliminating the initial square outline flash and bottom corner white bleed.
+  - Made the status panel capturable and hover-snappable during region screenshots by adding it to `visibleOwnCapturableWindows()` and exempting `capturableOwnFloatingWindowIDs` in `ownSystemChromeWindowIDs()` and `shouldIncludeWindowCandidate`.
+  - Automatically closed the status panel when opening the full app or switching to any NookBox window (`presentManagedWindow`, local mouse click monitor, and `NSWindow.didBecomeKeyNotification`, ignoring status bar buttons, popup menus, and `SelectionWindow`).
+  - **Open Full App** now defaults to the first tab (**General**).
+- **Settings & visual contrast polish**:
+  - Split the 3 menu bar icon collapse options out of **Basic** into a dedicated **Menu Bar Icon Collapse** subsection in General Settings.
+  - Upgraded the thermal status badge (`Normal / Warm / High`) to dynamic high-contrast light/dark colors (`#0A6B4A` light / `#4BE3A8` dark) with stronger fill and subtle border, shared across both the status panel and System Monitor.
+  - Switched `.pickerStyle(.menu)` pickers to `.tint(Palette.accent)` while preserving `.foregroundStyle(Palette.ink)` (white text in dark mode).
+  - Selection border now dynamically follows the active accent color; pressing `Tab` shows a centered local/window snap mode hint (with fixed `promptLayer` coordinate space) and a clear permission hint when Accessibility is unavailable.
+  - Styled annotation toolbar description chips with an opaque dark charcoal pill, white text, and subtle border for readability on dark captures.
+  - Aligned imported/pasted image editor toolbar with region capture and stopped automatically opening the main window (`2fb63b1`).
+
+#### Cleanup
+- Removed 2 duplicate `isLowPowerMode` blocks inside `SystemStatusPopoverView`, consolidated duplicate `thermalTint` definitions onto `SystemThermalStatus`, and removed unused `hasTextInsertionPoint` and its private helpers from `SelectedTextReader.swift` (-117 lines).
+
 ## [v0.3.1] - 2026-12-23
 
 ### 中文

@@ -340,6 +340,22 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { appearanceChanged?() }
         }
     }
+    @Published var customAccentHex: String {
+        didSet {
+            guard let normalized = AppAccentColor.normalizedHex(customAccentHex) else { return }
+            if customAccentHex != normalized {
+                customAccentHex = normalized
+                return
+            }
+            preferences.set(normalized, forKey: AppAccentColor.customHexKey)
+            UserDefaults.standard.set(normalized, forKey: AppAccentColor.customHexKey)
+            if accentColor != .custom && !isApplyingConfiguration {
+                accentColor = .custom
+                return
+            }
+            if !isApplyingConfiguration { appearanceChanged?() }
+        }
+    }
     @Published var selectionTranslationPinned: Bool {
         didSet {
             preferences.set(selectionTranslationPinned, forKey: "panel.selectionTranslation.pinned")
@@ -1121,6 +1137,10 @@ final class AppModel: ObservableObject {
             rawValue: preferences.string(forKey: "appAccentColor")
                 ?? UserDefaults.standard.string(forKey: "appAccentColor") ?? ""
         ) ?? .blue
+        customAccentHex = AppAccentColor.normalizedHex(
+            preferences.string(forKey: AppAccentColor.customHexKey)
+                ?? UserDefaults.standard.string(forKey: AppAccentColor.customHexKey) ?? ""
+        ) ?? "#0C6EF3"
         selectionTranslationPinned = preferences.bool(forKey: "panel.selectionTranslation.pinned")
         let storedMenuBarStyle = MenuBarIconStyle(
             savedValue: preferences.string(forKey: Self.menuBarIconStyleKey) ?? ""

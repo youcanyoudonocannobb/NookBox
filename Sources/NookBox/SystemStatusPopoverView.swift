@@ -1,9 +1,15 @@
 import AppKit
 import SwiftUI
 
+extension SystemThermalStatus {
+    var badgeColor: Color { Color(nsColor: badgeNSColor) }
+}
+
 /// Frosted-glass menu bar status popover combining WonderBox's clean metric
 /// layout with Better365 State's real-time hardware monitoring and quick toggles.
 struct SystemStatusPopoverView: View {
+    static let cornerRadius: CGFloat = 22
+
     @ObservedObject var status: SystemStatusController
     @ObservedObject var model: AppModel
 
@@ -18,11 +24,7 @@ struct SystemStatusPopoverView: View {
     private let menuAnchorBox = MenuAnchorBox()
 
     private var thermalTint: Color {
-        switch status.snapshot.thermalStatus {
-        case .normal: return Color(red: 0.08, green: 0.72, blue: 0.52)
-        case .warm: return Color(red: 0.94, green: 0.59, blue: 0.12)
-        case .hot: return Color(red: 0.91, green: 0.28, blue: 0.28)
-        }
+        status.snapshot.thermalStatus.badgeColor
     }
 
     var body: some View {
@@ -44,13 +46,15 @@ struct SystemStatusPopoverView: View {
         }
         .padding(14)
         .frame(width: 326)
-        .tint(Palette.ink)
+        .tint(Palette.accent)
         .foregroundStyle(Palette.ink)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .background(Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
         )
-        .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)")
+        .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)-\(model.customAccentHex)")
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
     }
 
@@ -92,7 +96,8 @@ struct SystemStatusPopoverView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(thermalTint.opacity(0.13), in: Capsule())
+            .background(thermalTint.opacity(0.18), in: Capsule())
+            .overlay(Capsule().strokeBorder(thermalTint.opacity(0.32), lineWidth: 0.75))
 
             Button {
                 status.refreshNow()
@@ -190,14 +195,7 @@ struct SystemStatusPopoverView: View {
     private var fanCard: some View {
         VStack(spacing: 6) {
             HStack {
-                if status.snapshot.isLowPowerMode {
-                Image(systemName: "bolt.batteryblock.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color(red: 0.94, green: 0.65, blue: 0.12))
-                    .help(L("省电模式已开启"))
-            }
-
-            HStack(spacing: 5) {
+                HStack(spacing: 5) {
                     Image(systemName: "fan")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -283,7 +281,7 @@ struct SystemStatusPopoverView: View {
                             Text(status.copiedLocalIP ? L("已复制 IP") : ip)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                         }
-                        .foregroundStyle(status.copiedLocalIP ? Color(red: 0.08, green: 0.68, blue: 0.48) : Color.secondary)
+                        .foregroundStyle(status.copiedLocalIP ? SystemThermalStatus.normal.badgeColor : Color.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(cardSurface, in: Capsule())
@@ -507,7 +505,7 @@ struct SystemStatusPopoverView: View {
         HStack(spacing: 6) {
             Image(systemName: "leaf.arrow.circlepath")
                 .font(.system(size: 11))
-                .foregroundStyle(Color(red: 0.16, green: 0.64, blue: 0.48))
+                .foregroundStyle(SystemThermalStatus.normal.badgeColor)
             Text(reclaimableText)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -535,9 +533,9 @@ struct SystemStatusPopoverView: View {
 
     private func resultBanner(_ banner: SystemStatusBanner) -> some View {
         let tint: Color = switch banner.tone {
-        case .success: Color(red: 0.08, green: 0.68, blue: 0.48)
-        case .info: Color.accentColor
-        case .warning: Color.orange
+        case .success: SystemThermalStatus.normal.badgeColor
+        case .info: Palette.accent
+        case .warning: SystemThermalStatus.warm.badgeColor
         }
         let symbol: String = switch banner.tone {
         case .success: "checkmark.circle.fill"
@@ -660,14 +658,7 @@ struct SystemStatusPopoverView: View {
     private var footerRow: some View {
         HStack(spacing: 12) {
             Button(action: onOpenApp) {
-                if status.snapshot.isLowPowerMode {
-                Image(systemName: "bolt.batteryblock.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color(red: 0.94, green: 0.65, blue: 0.12))
-                    .help(L("省电模式已开启"))
-            }
-
-            HStack(spacing: 5) {
+                HStack(spacing: 5) {
                     Image(systemName: "macwindow")
                         .font(.system(size: 12, weight: .medium))
                     Text(L("打开完整应用"))
