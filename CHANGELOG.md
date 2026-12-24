@@ -2,6 +2,30 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.3] - 2026-12-24
+
+### 中文
+
+#### 修复与优化
+- **截图选区稳定性修复**：
+  - 选区出现前的屏幕冻结增加 2.5 秒 watchdog；ScreenCaptureKit 偶发无响应时自动降级为实时选区，不再出现“按了截图没反应、再次按也被忽略”的卡死。
+  - 选区完成后的截图超时由 20 秒缩短为 10 秒，超时时同时取消预取任务，并在异步返回点检查取消状态，避免超时后重复完成。
+  - 为选区冻结与截图超时增加 `capture` 分类日志，便于后续定位。
+- **菜单栏状态面板圆角收紧**：面板圆角由 22pt 调整为更紧凑的 12pt 连续圆角，并重新截取中英文状态面板截图。
+- **英文界面补全**：补齐系统监测、状态面板、风扇控制、设置页与强调色名称等约 220 条缺失英文文案；运行时长、macOS 版本/Build、剪贴板日期与图片摘要改为跟随应用语言；状态面板 IP 不再换行，英文磁贴标签更紧凑。
+- **介绍页同步**：重写中英文 README，新增系统状态面板、系统监测、风扇控制、剪贴板置顶、强调色与监测演示等中英文截图/动图，并同步更新仓库简介与 topics。
+
+### English
+
+#### Fixes & Improvements
+- **Region selection reliability**:
+  - Added a 2.5-second watchdog around the pre-overlay display freeze; if ScreenCaptureKit stalls, selection falls back to a live overlay instead of leaving the screenshot action stuck and ignoring further hotkey presses.
+  - Reduced the post-selection capture timeout from 20s to 10s, cancelled snapshot prefetch on timeout, and added cancellation checks after async returns so late results cannot complete twice.
+  - Added `capture` category logs for selection freeze and capture timeouts.
+- **Tighter status panel corners**: Reduced the menu bar status panel corner radius from 22pt to compact 12pt continuous corners and refreshed the English and Chinese screenshots.
+- **Completed English localization**: Added ~220 missing English strings for System Monitor, status panel, fan control, Settings, and accent names; uptime, macOS version/build, clipboard dates, and image summaries now follow the in-app language; the status panel IP stays on one line and English tile labels are more compact.
+- **Landing page sync**: Rewrote README and README.zh-CN, added refreshed English/Chinese screenshots and GIFs for the status panel, System Monitor, fan control, pinned clipboard, accent colors, and monitor demos, and updated the repository description and topics.
+
 ## [v0.3.2] - 2026-12-24
 
 ### 中文
