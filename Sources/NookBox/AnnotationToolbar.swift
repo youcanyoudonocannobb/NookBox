@@ -519,14 +519,24 @@ struct AnnotationToolbar: View {
     }
 
     private func chip(_ text: String) -> some View {
+        // High-contrast dark pill guarantees crisp legibility over both pure
+        // black and pure white captured regions in Light and Dark mode.
         Text(text)
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(Palette.ink)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(Color.white)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background { PorcelainBarBackground(cornerRadius: 6, shadowRadius: 6, shadowY: 2) }
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(nsColor: NSColor(srgbRed: 0.09, green: 0.10, blue: 0.13, alpha: 0.92)))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+            )
+            .shadow(color: Color.black.opacity(0.28), radius: 6, y: 2)
     }
 
     private var clusterDivider: some View {

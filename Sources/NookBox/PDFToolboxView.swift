@@ -1070,7 +1070,7 @@ struct PDFToolboxView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .foregroundStyle(Palette.ink)
-                .tint(Palette.ink)
+                .tint(Palette.accent)
             }
 
             Button {

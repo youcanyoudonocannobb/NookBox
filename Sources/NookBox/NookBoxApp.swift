@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusPanelHosting: NSHostingView<SystemStatusPopoverView>?
     private var statusPanelGlobalMonitor: Any?
     private var statusPanelLocalMonitor: Any?
+    private var statusPanelKeyWindowObserver: NSObjectProtocol?
     private var statusPanelTopY: CGFloat?
     private var statusPanelBannerObserver: AnyCancellable?
     private var statusPanelDismissedAt: Date = .distantPast
@@ -658,6 +659,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func presentManagedWindow(_ target: NSWindow, pinned: Bool) {
+        if target !== statusPanel {
+            closeStatusPanel()
+        }
         let policyChanged = openManagedWindows.isEmpty && NSApp.activationPolicy() != .regular
         openManagedWindows.insert(ObjectIdentifier(target))
         syncActivationPolicy()
@@ -1266,8 +1270,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Pastes the current pasteboard content into whichever window held the
     /// user's caret before a transient panel (launcher or clipboard) opened.
-    /// Falls back to keeping the value on the pasteboard when no editable
-    /// insertion point is focused or Accessibility permission is unavailable.
+    /// Falls back to keeping the value on the pasteboard when Accessibility
+    /// permission is unavailable or secure input is active.
     private func pasteAfterReturningFocus(
         source: String,
         returnWindow: NSWindow?,
@@ -1315,8 +1319,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 SelectedTextReader.diagnose("\(source) pid \(pid) not trusted for accessibility; skip paste")
                 return
             }
-            guard SelectedTextReader.hasTextInsertionPoint(in: pid) else { return }
-            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard !IsSecureEventInputEnabled() else {
+                SelectedTextReader.diagnose("\(source) pid \(pid) secure input active; skip paste")
+                return
+            }
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
             guard !Task.isCancelled,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                 SelectedTextReader.diagnose("\(source) pid \(pid) lost focus before paste; skip")
@@ -1493,6 +1500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if let (image, name) = clipboard.loadImage(for: entry) {
                 clipboardImagePickHandler = nil
                 clipboard.isImagePickerMode = false
+                clipboardWindow?.orderOut(nil)
                 pickHandler(image, name)
                 closeClipboardWindow()
             } else {
@@ -1508,6 +1516,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             clipboard.reportCopyError(error)
             return
         }
+        // Order out synchronously so double-click / Enter feels instant even
+        // before AppKit finishes reactivating the destination application.
+        clipboardWindow?.orderOut(nil)
         closeClipboardWindow()
         pasteAfterReturningFocus(
             source: "clipboard",
@@ -1762,7 +1773,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model: model,
             onOpenApp: { [weak self] in
                 self?.closeStatusPanel()
-                UserDefaults.standard.set(NookBoxSettingsTab.system.rawValue, forKey: "settings.selectedPage")
+                UserDefaults.standard.set(NookBoxSettingsTab.general.rawValue, forKey: "settings.selectedPage")
                 self?.showWorkspace()
             },
             onOpenToolsMenu: { [weak self] anchor in
@@ -1811,19 +1822,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
     }
 
+    private static func roundedPanelMaskImage(cornerRadius: CGFloat) -> NSImage {
+        // Continuous squircle shoulders span roughly 1.53× the nominal radius,
+        // so keep the 9-slice stretchable center strictly flat beyond 1.6×.
+        let edgeInset = ceil(cornerRadius * 1.6)
+        let side = edgeInset * 2 + 2
+        let scale: CGFloat = 2
+        let pixelSide = Int(side * scale)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: pixelSide,
+            height: pixelSide,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return NSImage(size: NSSize(width: side, height: side))
+        }
+        context.scaleBy(x: scale, y: scale)
+        context.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        let maskLayer = CALayer()
+        maskLayer.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        maskLayer.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        maskLayer.cornerRadius = cornerRadius
+        maskLayer.cornerCurve = .continuous
+        maskLayer.render(in: context)
+        guard let cgImage = context.makeImage() else {
+            return NSImage(size: NSSize(width: side, height: side))
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: side, height: side))
+        image.capInsets = NSEdgeInsets(top: edgeInset, left: edgeInset, bottom: edgeInset, right: edgeInset)
+        image.resizingMode = .stretch
+        return image
+    }
+
     private func ensureStatusPanel() -> NSPanel {
         if let statusPanel { return statusPanel }
         let content = makeSystemStatusPopoverView()
 
         let hosting = NSHostingView(rootView: content)
         hosting.translatesAutoresizingMaskIntoConstraints = false
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
         let effect = NSVisualEffectView()
         effect.material = .popover
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 16
-        effect.layer?.masksToBounds = true
+        effect.maskImage = Self.roundedPanelMaskImage(cornerRadius: SystemStatusPopoverView.cornerRadius)
         effect.addSubview(hosting)
         NSLayoutConstraint.activate([
             hosting.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
@@ -1838,9 +1885,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             backing: .buffered,
             defer: false
         )
+        panel.appearance = model.appearanceMode.nsAppearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        panel.animationBehavior = .none
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.hidesOnDeactivate = false
@@ -1864,8 +1913,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             updater.checkForUpdatesIfStale(maxAge: 15 * 60, silent: true)
         }
         let panel = ensureStatusPanel()
+        panel.appearance = model.appearanceMode.nsAppearance
         systemStatus.startMonitoring(reason: "popover")
+        statusPanelHosting?.layoutSubtreeIfNeeded()
         positionStatusPanel(panel, relativeTo: button)
+        panel.invalidateShadow()
         panel.makeKeyAndOrderFront(nil)
         // Re-clamp once SwiftUI completes its first layout pass.
         DispatchQueue.main.async { [weak self] in
@@ -1928,6 +1980,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         frame.size.height = clampedHeight
         frame.origin.y = max(visible.minY + 8, topY - clampedHeight)
         panel.setFrame(frame, display: true)
+        panel.invalidateShadow()
     }
 
     private func closeStatusPanel() {
@@ -1937,6 +1990,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             statusPanelDismissedAt = Date()
         }
         systemStatus.stopMonitoring(reason: "popover")
+    }
+
+    private func isStatusPanelRelatedWindow(_ window: NSWindow) -> Bool {
+        if window === statusPanel
+            || window === statusItem?.button?.window
+            || window === statsStatusItem?.button?.window
+            || window is SelectionWindow {
+            return true
+        }
+        if window.level.rawValue >= NSWindow.Level.popUpMenu.rawValue
+            || window.className.contains("Menu") {
+            return true
+        }
+        return false
     }
 
     private func installStatusPanelDismissMonitors() {
@@ -1949,12 +2016,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             }
         }
-        statusPanelLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            if event.keyCode == 53, let self, self.statusPanel?.isVisible == true {
+        statusPanelLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.statusPanel?.isVisible == true else { return event }
+            if event.type == .keyDown {
+                if event.keyCode == 53 {
+                    self.closeStatusPanel()
+                    return nil
+                }
+                return event
+            }
+            if let window = event.window, !self.isStatusPanelRelatedWindow(window) {
                 self.closeStatusPanel()
-                return nil
             }
             return event
+        }
+        statusPanelKeyWindowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self, let window = notification.object as? NSWindow else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.statusPanel?.isVisible == true else { return }
+                if !self.isStatusPanelRelatedWindow(window) {
+                    self.closeStatusPanel()
+                }
+            }
         }
     }
 
@@ -1966,6 +2053,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let monitor = statusPanelLocalMonitor {
             NSEvent.removeMonitor(monitor)
             statusPanelLocalMonitor = nil
+        }
+        if let observer = statusPanelKeyWindowObserver {
+            NotificationCenter.default.removeObserver(observer)
+            statusPanelKeyWindowObserver = nil
         }
     }
 
@@ -2956,7 +3047,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func visibleOwnCapturableWindows() -> [NSWindow] {
         var candidates: [NSWindow?] = [
             window, toolboxWindow, quickActionsWindow, quickToolWindow,
-            clipboardWindow, selectionTranslationPanel, finderActions.window
+            clipboardWindow, selectionTranslationPanel, finderActions.window,
+            statusPanel
         ]
         candidates.append(contentsOf: pinnedWindows)
         return candidates.compactMap { candidate in

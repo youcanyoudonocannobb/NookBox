@@ -932,9 +932,12 @@ private final class SelectionDecorationView: NSView {
         }
 
         outerBorderLayer.isHidden = false
+        outerBorderLayer.strokeColor = SelectionChrome.outerContrast.cgColor
         outerBorderLayer.path = CGPath(rect: selection.insetBy(dx: 0.5, dy: 0.5), transform: nil)
         borderLayer.isHidden = false
+        borderLayer.strokeColor = SelectionChrome.accent.cgColor
         borderLayer.path = CGPath(rect: selection.insetBy(dx: 0.75, dy: 0.75), transform: nil)
+        activeEdgeLayer.strokeColor = SelectionChrome.accent.cgColor
 
         if let activeHandle, !activeHandle.isCorner {
             let edgePath = CGMutablePath()

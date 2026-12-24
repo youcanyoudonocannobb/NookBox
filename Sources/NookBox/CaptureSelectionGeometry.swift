@@ -702,7 +702,8 @@ enum CaptureSelectionGeometry {
     ) -> Bool {
         let popupLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
         let isExternalPopupMenu = ownerPID != ownPID && layer == popupLayer
-        let allowedLayer = (0...3).contains(layer) || isExternalPopupMenu
+        let isCapturableOwnFloating = ownerPID == ownPID && capturableOwnFloatingWindowIDs.contains(windowNumber)
+        let allowedLayer = (0...3).contains(layer) || isExternalPopupMenu || isCapturableOwnFloating
         let minWidth: CGFloat = isExternalPopupMenu ? 40 : 60
         let minHeight: CGFloat = isExternalPopupMenu ? 24 : 40
         guard allowedLayer,
@@ -990,7 +991,7 @@ enum ScrollCaptureChrome {
 }
 
 enum SelectionChrome {
-    static let accent = NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1)
+    static var accent: NSColor { AppAccentColor.stored.lightNSColor }
     static let outerContrast = NSColor.black.withAlphaComponent(0.32)
     static let mask = NSColor(srgbRed: 0.03, green: 0.05, blue: 0.09, alpha: 0.30)
 

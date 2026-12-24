@@ -434,7 +434,7 @@ struct SelectionTranslationView: View {
         .labelsHidden()
         .pickerStyle(.menu)
         .foregroundStyle(Palette.ink)
-        .tint(Palette.ink)
+        .tint(Palette.accent)
         .controlSize(.small)
         .fixedSize()
     }

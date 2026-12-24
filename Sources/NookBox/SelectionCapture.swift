@@ -21,6 +21,8 @@ final class SelectionCaptureController: NSObject {
     /// Optional instruction badge. Empty by default: like CleanShot X and
     /// Kitty Tools, the overlay shows the selection, loupe, and compact hints.
     var prompt = ""
+    private var transientHint = ""
+    private var transientHintTask: Task<Void, Never>?
     private var windows: [NSWindow] = []
     private var frozenSnapshots: [CGRect: NSImage] = [:]
     private var activatedAppForSelection = false
@@ -54,6 +56,7 @@ final class SelectionCaptureController: NSObject {
 
     fileprivate var isDraggingSelection: Bool { startPoint != nil }
     fileprivate var isElementSnapActive: Bool { elementSnapEnabled && SelectionElementResolver.isAvailable }
+    fileprivate var displayPrompt: String { prompt.isEmpty ? transientHint : prompt }
 
     init(onComplete: @escaping (NSImage, NSRect) -> Void, onCancel: @escaping () -> Void,
          onError: @escaping (Error) -> Void) {
@@ -149,6 +152,9 @@ final class SelectionCaptureController: NSObject {
         lastElementQueryPoint = nil
         lastElementQueryAt = nil
         elementSnapEnabled = false
+        transientHintTask?.cancel()
+        transientHintTask = nil
+        transientHint = ""
         self.frozenSnapshots = frozenSnapshots
         if !windowCandidatesPreloaded {
             cacheWindowCandidates()
@@ -257,6 +263,9 @@ final class SelectionCaptureController: NSObject {
         captureWatchdog = nil
         prefetchTask?.cancel()
         prefetchTask = nil
+        transientHintTask?.cancel()
+        transientHintTask = nil
+        transientHint = ""
         if let escapeHotKey { UnregisterEventHotKey(escapeHotKey) }
         escapeHotKey = nil
         frozenSnapshots.removeAll(keepingCapacity: false)
@@ -397,6 +406,11 @@ final class SelectionCaptureController: NSObject {
             if SelectionElementResolver.isAvailable {
                 elementSnapEnabled.toggle()
                 lastElementQueryPoint = nil
+                showTransientHint(
+                    elementSnapEnabled
+                        ? L("局部框选 · 按 Tab 切回窗口框选")
+                        : L("窗口框选 · 按 Tab 切换局部框选")
+                )
                 if let point = cursorPoint, cursorScreen == view.screenFrame {
                     hover(at: point, screenFrame: view.screenFrame, forceElementQuery: true)
                 } else {
@@ -404,6 +418,15 @@ final class SelectionCaptureController: NSObject {
                 }
             } else if hoverStack.count > 1 {
                 stepHoverStack(delta: 1, screenFrame: view.screenFrame)
+                showTransientHint(
+                    String(
+                        format: L("窗口层级 %d/%d · 授权辅助功能可局部框选"),
+                        hoverStackIndex + 1,
+                        hoverStack.count
+                    )
+                )
+            } else {
+                showTransientHint(L("需要辅助功能权限才能启用局部框选"))
             }
             return true
         }
@@ -605,6 +628,18 @@ final class SelectionCaptureController: NSObject {
         try await Task.sleep(for: .milliseconds(40))
     }
 
+    private func showTransientHint(_ text: String) {
+        transientHintTask?.cancel()
+        transientHint = text
+        refresh()
+        transientHintTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1600)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.transientHint = ""
+            self.refresh()
+        }
+    }
+
     fileprivate func refresh(screenFrame: CGRect? = nil) {
         let views = windows.compactMap { $0.contentView as? SelectionView }
         let targets = screenFrame.map { frame in views.filter { $0.screenFrame == frame } } ?? views
@@ -735,7 +770,8 @@ final class SelectionCaptureController: NSObject {
         for item in items {
             guard let pid = item[kCGWindowOwnerPID as String] as? Int32, pid == ownPID,
                   let layer = item[kCGWindowLayer as String] as? Int, layer >= statusLayer,
-                  let number = item[kCGWindowNumber as String] as? UInt32 else { continue }
+                  let number = item[kCGWindowNumber as String] as? UInt32,
+                  !capturableOwnFloatingWindowIDs.contains(number) else { continue }
             ids.insert(number)
         }
         return ids
@@ -933,6 +969,7 @@ final class SelectionView: NSView {
         shadeLayer.path = maskPath
 
         if let selectionRect, !selectionRect.isEmpty {
+            outerBorderLayer.strokeColor = SelectionChrome.outerContrast.cgColor
             outerBorderLayer.frame = rectBounds
             outerBorderLayer.path = CGPath(
                 rect: selectionRect.insetBy(dx: 0.5, dy: 0.5),
@@ -940,6 +977,7 @@ final class SelectionView: NSView {
             )
             outerBorderLayer.isHidden = false
 
+            borderLayer.strokeColor = SelectionChrome.accent.cgColor
             borderLayer.frame = rectBounds
             borderLayer.path = CGPath(
                 rect: selectionRect.insetBy(dx: 0.75, dy: 0.75),
@@ -951,7 +989,7 @@ final class SelectionView: NSView {
             borderLayer.isHidden = true
         }
 
-        let prompt = controller?.prompt ?? ""
+        let prompt = controller?.displayPrompt ?? ""
         if !prompt.isEmpty {
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold), .foregroundColor: NSColor.white
@@ -961,7 +999,13 @@ final class SelectionView: NSView {
                                width: size.width + 30, height: 34)
             promptBackground.isHidden = false
             promptBackground.frame = badge
-            promptLayer.frame = badge.insetBy(dx: 15, dy: 4)
+            promptLayer.contentsScale = max(1, backingScale)
+            promptLayer.frame = CGRect(
+                x: 15,
+                y: (badge.height - size.height) / 2,
+                width: size.width,
+                height: size.height
+            )
             promptLayer.string = prompt
         } else {
             promptBackground.isHidden = true
