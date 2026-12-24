@@ -8,7 +8,7 @@ extension SystemThermalStatus {
 /// Frosted-glass menu bar status popover combining WonderBox's clean metric
 /// layout with Better365 State's real-time hardware monitoring and quick toggles.
 struct SystemStatusPopoverView: View {
-    static let cornerRadius: CGFloat = 22
+    static let cornerRadius: CGFloat = 12
 
     @ObservedObject var status: SystemStatusController
     @ObservedObject var model: AppModel
