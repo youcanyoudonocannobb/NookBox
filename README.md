@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/brand/nookbox.png" alt="NookBox logo" width="104">
   <h1>NookBox</h1>
-  <p><strong>One native macOS menu bar toolkit for screenshots, screen recording with audio &amp; live drawing, PDF editing, OCR, translation, clipboard history, smart launching, developer conversions, watermark tools, and Finder super context menus.</strong></p>
+  <p><strong>One native macOS menu bar toolkit for screenshots &amp; annotation, screen recording with audio &amp; live drawing, OCR, multi-engine translation, clipboard history, smart launching, live system monitoring with fan control, PDF &amp; watermark tools, Dock window previews, desktop organizing, and Finder super context menus.</strong></p>
   <p>
     <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
   </p>
@@ -24,6 +24,8 @@
 </p>
 
 > Earlier releases were named **PawShot** and used a legacy internal identifier. NookBox migrates the existing settings directory and preferences automatically on first launch, so your configuration carries over. macOS may ask you to re-grant Screen Recording or Accessibility access after the identity change.
+>
+> *Screenshots and animations below reflect NookBox 0.3.2.*
 
 ## Why NookBox
 
@@ -31,17 +33,21 @@ Built purely with **SwiftUI and AppKit** (zero third-party Swift dependencies), 
 
 | Module | What it does |
 | --- | --- |
-| **Capture & Annotate** | Region drag or single-click window capture (Stage Manager friendly, can capture NookBox Settings too). Whole-window snapping by default, `Tab` toggles sub-element snapping, and a frozen-screen mode keeps external right-click menus capturable. Rectangle, Ellipse, Line, Single/Double Arrow, Pen, Highlighter, Numbered Callouts, Text (Plain / Outlined / Highlighted), Blur & Pixel Mosaic, Eyedropper. Click any mark to move, resize, or adjust exact `pt` size. Selection superpowers: `Space` pans while dragging, `Shift` locks a 1:1 square, `Option` resizes from center, `D` recalls the last region, `⌘A`/`F` selects the full display, scroll-wheel cycles overlapping windows, arrow keys nudge (and `⌥+Arrows` fine-tunes after selection), double-click outside copies, right-click outside cancels, and GPU-layer handles keep resizing smooth. Pin captures to desktop with scroll-to-zoom, hover opacity, and double-click/`Esc` dismiss. |
+| **Menu Bar System Status & System Monitor** | Left-click the menu bar icon for a frosted-glass status panel (22pt continuous corners, capturable like any window): live CPU, memory, disk, CPU/GPU/SSD temperatures, fan RPM, upload/download rates, uptime, Low Power Mode, and click-to-copy LAN IP. Built-in **Keep Awake** (30 min / 1 hour / 2 hours / indefinite with live countdown), **Optimize Memory** (optional auto-release at 75/80/85/90% with a 60s cooldown), **One-Click Cleanup** (scans user caches, app logs, and temp files with a result banner), and quick controls for **Lid-Closed Awake**, **Auto-Hide Menu Bar**, Dark/Light Mode, Desktop Icons, Dock, Lock Screen, Screen Saver, and Empty Trash. An optional menu bar readout shows Off / CPU + Temp / CPU + Memory / Network Speed / Compact Overview. The main window **System Monitor** tab has 10 modules — Overview, Memory, CPU, GPU, Power, Fans, Keep Awake, Uninstaller (finds related caches/configs), Space Cleanup, and Disk Analyzer — plus **AppleSMC fan control** (Auto / Quiet 18% / Balanced 48% / Performance 82% / Custom) that asks for administrator authorization only when you click **Apply Mode**. Sampling runs only while visible, with zero idle overhead. |
+| **Capture & Annotate** | Region drag or single-click window capture (Stage Manager friendly, can capture NookBox Settings and its status panel too). Whole-window snapping by default, `Tab` toggles sub-element snapping with an on-screen hint, and a frozen-screen mode keeps external right-click menus capturable. Rectangle, Ellipse, Line, Single/Double Arrow, Pen, Highlighter, Numbered Callouts, Text (Plain / Outlined / Highlighted), Blur & Pixel Mosaic, Eyedropper. Click any mark to move, resize, or adjust exact `pt` size. Selection superpowers: `Space` pans while dragging, `Shift` locks a 1:1 square, `Option` resizes from center, `D` recalls the last region, `⌘A`/`F` selects the full display, scroll-wheel cycles overlapping windows, arrow keys nudge (and `⌥+Arrows` fine-tunes after selection), double-click outside copies, right-click outside cancels, and GPU-layer handles keep resizing smooth. The selection frame follows your accent color. Pin captures to desktop with scroll-to-zoom, hover opacity, and double-click/`Esc` dismiss. |
 | **Screen Recording & Live Drawing** | Record any region as **MP4 with audio** or **GIF**. For MP4, **system audio** is on by default (NookBox's own sounds are automatically excluded) and the floating bar offers independent **System Audio** and **Microphone** toggles — switch them before recording, while paused, or mid-recording with seamless audio/video concatenation and A/V sync. **Live drawing** lets you draw directly over the recording region while capturing: Pen, Arrow, Rectangle, Ellipse (`Shift` locks aspect ratio or 45° angles), 6 preset colors, 3 stroke widths, Undo/Redo, and Clear. Strokes are recorded straight into the MP4/GIF without stealing focus; click the active tool again or press `Esc` to return to click-through mode. Streamlined draggable control bar with pause/resume, cancel, and finish & copy. |
-| **Scrolling Long Screenshots** | Capture long content automatically, manually, or by **holding `S` to scroll**, with a live stitched preview. |
-| **On-Device OCR & QR** | Local Vision-powered **Text OCR**, **Table OCR** (Markdown copy + CSV export), **Formula OCR** (LaTeX), and **QR Code** detection with a draggable result popover and one-click browser open. |
-| **Multi-Engine Translation** | Default **Google Translate**, on-device **Apple Translation**, or **AI Translation** (`OpenAI Chat`, `OpenAI Responses`, `Claude Messages`, `Claude Messages Bearer`, `Gemini`) with one-click config import from **Magpie** / **Claude Code (CC Switch)** and automatic model fetching. Auto language detection, 8 target languages, line-break merging, **in-place image translation** with progressive batch rendering, screenshot/clipboard/text translation, and a pinnable **selection translation popup** (works across native and Electron apps). |
-| **Smart Launcher (`⇧Space`)** | Draggable, pinnable Spotlight-style launcher that follows the display under your pointer, with **Space-triggered Mode Tags**. Search apps (English / Chinese / Pinyin / initials like `wx` → WeChat) with live discovery of newly installed or downloaded `.app` bundles; search local files with `/` (Spotlight + directory scan) or jump to a path; generate 5 variable-naming styles (`xt`/`dt`/`snake`/`kebab`/`const`, Chinese → English automatic); convert colors (`#HEX`/`rgb`/`hsl`) or open the pixel-grid **screen color picker** (`color` / `取色` / `qs`); convert Unix timestamps (`ts`); encode/decode (`b64`/`url`/`uni`/`hex`); generate random test data (`random`, 12 generators); check local `ip`; **search macOS System Settings** (Wi-Fi, Bluetooth, Network, VPN, Battery, Displays, Appearance/Dark Mode, Keyboard, Trackpad, Sound, Accessibility, Login Items & Extensions, Time Machine…) plus Privacy & Security deep links (Screen Recording, Accessibility, Automation, Full Disk Access, Firewall…) and third-party `.prefPane` extensions using Chinese, English, Pinyin, initials, or synonyms (prefixes `系统设置 …` / `settings …`, `⌘1`–`⌘9` jumps straight there); run power/session actions (Sleep, Lock Screen, Turn Off Display, Shut Down, Restart, Log Out, Screen Saver, Empty Trash); and auto-paste results into the active cursor. |
+| **Scrolling Long Screenshots** | Capture long content automatically, manually, or by **holding `S` to scroll**, with a live stitched preview. 30 FPS streaming capture with a bridge buffer keeps fast flicks continuous; stitching tolerates overlay scrollbars, thin fixed headers, and flashing borders, and a dedicated remote-desktop mode supports Windows App, ToDesk, UU Remote, Screen Sharing/VNC, Parsec, RustDesk, AnyDesk, TeamViewer, Sunlogin, Citrix, and Horizon. |
+| **On-Device OCR & QR** | Local Vision-powered **Text OCR**, **Table OCR** (Markdown copy + CSV export), **Formula OCR** (LaTeX), and **QR Code** detection with a draggable result popover and one-click browser open. Press `⌥S` for **silent OCR**: recognized text goes straight to the clipboard while a compact non-activating HUD shows progress and character count. A 3-stage fallback pipeline keeps recognition reliable on small or unusual captures. |
+| **Multi-Engine Translation** | Pick from **Google → Youdao → Baidu → Tencent → AI Translation → Apple on-device** per translation. AI providers cover `OpenAI Chat`, `OpenAI Responses`, `Claude Messages`, `Claude Messages Bearer`, and `Gemini`, with one-click config import from **Magpie** / **Claude Code (CC Switch)** and automatic model fetching. Youdao, Baidu, and Tencent credentials are stored encrypted in local `ai-keys.json`. Auto language detection, 8 target languages (default follows system), line-break merging, **in-place image translation** with progressive batch rendering, screenshot/clipboard/text translation, and a pinnable **selection translation popup** (works across native and Electron apps). |
+| **Smart Launcher (`⇧Space`)** | Draggable, pinnable Spotlight-style launcher that follows the display under your pointer, with **Space-triggered Mode Tags**. Search apps (English / Chinese / Pinyin / initials like `wx` → WeChat) with live discovery of newly installed or downloaded `.app` bundles; search local files with `/` (Spotlight + directory scan) or jump to a path; **open any URL, domain, or `localhost:3000` directly in your default browser** (with a dedicated `web` mode and saved Quick URL bookmarks); generate 5 variable-naming styles (`xt`/`dt`/`snake`/`kebab`/`const`, Chinese → English automatic); convert colors (`#HEX`/`rgb`/`hsl`) or open the pixel-grid **screen color picker** (`color` / `取色` / `qs`); convert Unix timestamps (`ts`); encode/decode (`b64`/`url`/`uni`/`hex`); generate random test data (`random`, 12 generators); check local `ip`; **search macOS System Settings** (Wi-Fi, Bluetooth, Network, VPN, Battery, Displays, Appearance/Dark Mode, Keyboard, Trackpad, Sound, Accessibility, Login Items & Extensions, Time Machine…) plus Privacy & Security deep links (Screen Recording, Accessibility, Automation, Full Disk Access, Firewall…) and third-party `.prefPane` extensions using Chinese, English, Pinyin, initials, or synonyms (prefixes `系统设置 …` / `settings …`, `⌘1`–`⌘9` jumps straight there); run power/session actions (Sleep, Lock Screen, Turn Off Display, Shut Down, Restart, Log Out, Screen Saver, Empty Trash); and auto-paste results into the active cursor. |
 | **Developer Toolbox: JSON, Diff, Encoding, QR & Code Convert** | **JSON Editor** with syntax highlighting, format, minify, sort keys (asc/desc), strip comments, escape/unescape, and `⌘F`/`⌘G` incremental search (full-width/half-width punctuation & case-insensitive). **Native folding** for `{…}` objects and `[…]` arrays via gutter chevrons, clickable `⋯ N items / N fields` pills, collapse/expand all, and auto-unfold on search hit or edit. **One-click desensitization** masks phone numbers, ID numbers, emails, bank cards, IPv4 addresses, tokens/secrets/passwords, names, and addresses, plus **AI JSON repair**. **Code / Text Diff** supports 2-way and 3-way full-width side-by-side views, character-level inline highlights, diff summaries, **Prev / Next** navigation, click-to-focus rows, a **Diffs Only** filter, and 3-way conflict detection. **Encoding** covers Base64 (incl. URL-safe & JWT), URL, Unicode, and Hex; **QR Code** generator with customizable styles; **Code Convert** handles JS ↔ TS, Java ↔ Go, Python, Swift, and JSON data models. |
 | **PDF & Image Watermark Toolbox** | **PDF**: convert files and images to PDF; rotate, reorder, delete, merge, extract pages, add text annotations and watermarks, and edit metadata. **PDF content editing**: click any detected text line to edit content, size, color, bold, or italic; click any image to replace, drag to move, proportionally resize, switch aspect-fit / fill-crop, or delete; insert new text and images on any page with live canvas preview, right-hand inspector, synced thumbnails, and unified undo snapshots. **Image Watermark**: add custom text watermarks (tiled, centered, corners) or logo watermarks with font size, rotation, color, opacity, and tile spacing; remove watermarks with **Smart Lossless** or **Inpaint Patch** modes across the full image or a brushed region; paste images directly or pick from clipboard images. |
-| **Quick Actions & Clipboard History** | **Quick Actions** with 12 built-in random data generators and custom `${var}` templates (including regex variables) that can auto-paste into the active app. **Clipboard History (`⌥V`)** with text/type filters, search, cursor auto-paste, and 30-day auto-cleanup. Hover a row to preview the full text or an image/video/GIF preview, and pin entries (`⌘P`) to keep them on top and protected from automatic cleanup. |
+| **Quick Actions & Clipboard History** | **Quick Actions** with 12 built-in random data generators and custom `${var}` templates (including regex variables) that can auto-paste into the active app. **Clipboard History (`⌥V`)** with text/type filters, search, a dedicated **Pinned** tab with live counts, cursor auto-paste, and 45-day default retention (1/3/7/15/30/45 days). Hover a row to preview the full text or an image/video/GIF preview, and pin entries (`⌘P`, row button, or context menu) to keep them on top and protected from automatic cleanup and history limits. |
+| **Dock Window Preview** | Hover any Dock icon (bottom, left, right, or auto-hidden Dock) for live ScreenCaptureKit window thumbnails. Click a thumbnail to switch to or restore a minimized window, use the card’s hover controls to close, minimize, or fullscreen, or quit the app from the card header — with configurable hover delay, thumbnail size, minimized-window visibility, and control display. |
+| **Desktop Organizer** | A non-destructive 8-category board for desktop files: filter, collapse groups, double-click to open, reveal in Finder, or move to Trash. Map external folders as workspaces, archive loose desktop items into categorized subfolders with one-click **Undo**, toggle system desktop icons, and park a draggable translucent orb on screen edge that remembers its position; the board follows the orb live. |
+| **Menu Bar Icon Collapse** | Dual-engine menu bar collapsing for macOS ≤ 26 and macOS 27+: macOS 27+ pairs a `<` / `>` arrow control with the NookBox icon (click to collapse or expand icons to its left, right-click for options, auto re-collapse after a chosen delay); macOS ≤ 26 uses a native separator item. While collapsed, NookBox watches hidden messaging apps (WeChat, Feishu/Lark, QQ, DingTalk, WeCom, Slack, Telegram, Discord, Teams, Mail, Messages) via a 3-source unread check and shows a red dot on the arrow with app names and counts in the tooltip and menu. |
 | **Finder Super Context Menu** | Native Finder extension (`PawShotFinder`) with colorful tile icons, 1- or 2-level menu depth, **17 new-file templates** (`.txt`, `.md`, `.rtf`, valid `.docx`/`.xlsx`/`.pptx`, `.json`, `.yaml`, `.xml`, `.csv`, `.sql`, `.html`, `.css`, `.js`, `.ts`, `.py`, `.sh`), **new file with a custom extension**, **6 archive formats** (`ZIP`, `TAR.GZ`, `7Z`, `TAR.XZ`, `TAR.BZ2`, `TAR`) + safe extract, Copy To / Move To favorite folders, Permanent Delete (with protected-path guard), Open With custom apps, Copy Path/Name, Open in Terminal, and Show/Hide Hidden Files. |
-| **Preferences, Themes, Languages & Self-Updater** | Light / Dark / System appearance, **4 interface languages** (English, 简体中文, 日本語, 한국어), custom menu bar icon, Always-on-Top panels, JSON configuration backup import/export (excluding API keys, history, and macOS permissions), and an in-app self-updater with 4-way parallel HTTP Range downloads, mirror racing, GitHub API SHA-256 digest verification, 30-minute ETag background checks (plus startup retry, wake, and menu-open checks), and a menu bar red dot when an update is available. |
+| **Preferences, Accent Colors, Languages & Self-Updater** | Six settings tabs (General, Shortcuts, OCR & Translate, Capture & History, Tools, System Monitor). **7 accent presets** (Blue, Teal, Emerald, Amber, Coral, Rose, Purple) plus a custom color wheel and Hex input, applied live to the main window, menu bar panel, pickers, and selection frame. Light / Dark / System appearance, **4 interface languages** (English, 简体中文, 日本語, 한국어; language, appearance, and default translation target follow the system by default), custom menu bar icon, Always-on-Top panels, JSON configuration backup import/export (excluding API keys, history, and macOS permissions), and an in-app self-updater with 4-way parallel HTTP Range downloads, mirror racing, GitHub API SHA-256 digest verification, 30-minute ETag background checks (plus startup retry, wake, and menu-open checks), and a menu bar red dot when an update is available. |
 
 ## Visual tour
 
@@ -57,21 +63,45 @@ Hit record on any region and annotate in real time while recording. The floating
   <img src="docs/screenshots/recording.jpg" alt="NookBox recording in progress: annotated article area with the floating control bar below showing MP4 timer, system audio, microphone, and live drawing tools" width="900">
 </p>
 
+### System Status Panel & System Monitor
+
+Click the menu bar icon for a live status panel, or open the **System Monitor** tab for a full hardware dashboard. The status panel stays out of the way but is capturable like any window; the monitor covers Overview, Memory, CPU, GPU, Power, Fans, Keep Awake, Uninstaller, Space Cleanup, and Disk Analyzer. Fan modes use AppleSMC and only request administrator authorization when you apply a mode.
+
+<p align="center">
+  <img src="docs/screenshots/demo-system-monitor.gif" alt="Animated demo of NookBox System Monitor cycling through Overview, CPU, Memory, Fans, Power, and GPU sections" width="860">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/system-status.jpg" alt="NookBox menu bar System Status panel showing CPU, memory, disk, temperatures, fan speed, network rates, uptime, Keep Awake, Optimize Memory, One-Click Cleanup, and quick system controls" width="360">
+  <br>
+  <img src="docs/screenshots/system-monitor.jpg" alt="NookBox System Monitor Overview with sidebar modules, live metric cards, Quick System Controls, live network rates, and menu bar readout selector" width="900">
+  <br>
+  <img src="docs/screenshots/fan-control.jpg" alt="NookBox Fans module with RPM gauge, Control Mode picker (Auto, Quiet, Balanced, Performance, Custom), Apply Mode button, and core temperature sensor grid" width="900">
+</p>
+
 ### Capture & Annotate
 
 From region selection to a finished, annotated screenshot: selection interactions stay out of your way, and any annotation can be re-selected, moved, resized, or fine-tuned in `pt`.
 
 <p align="center">
-  <img src="docs/screenshots/demo-annotate.gif" alt="NookBox annotation demo: adding a rectangle, arrow, numbered callouts, and pixel mosaic mask on a capture" width="860">
+  <img src="docs/screenshots/demo-annotate.gif" alt="NookBox annotation demo: highlight, rectangle, arrow, numbered callouts, text label, and blur mosaic added to a capture" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/annotation-editor.jpg" alt="NookBox annotation editor with numbered callouts, arrows, rectangle highlight, text labels, and toolbar" width="900">
+  <img src="docs/screenshots/annotation-editor.jpg" alt="NookBox annotation editor with numbered callouts, arrow, rectangle highlight, text label, blur mosaic, and annotation toolbar" width="900">
 </p>
 
-### Smart Launcher: Mode Tags, Variable Naming, Color Picker & System Settings Search
+### Clipboard History: Previews & Pinned Tab
 
-Press `⇧Space`, type a trigger followed by `Space` to lock a Mode Tag, then press `Return` (or `⌘1`–`⌘9`) to copy and auto-paste at your cursor.
+Open the clipboard panel with `⌥V` to search, filter by type, and preview entries before pasting. The **Pinned** tab keeps important items at the top with live counts; hover for full-text or media previews, press `⌘P` to pin, and double-click to auto-paste at your cursor.
+
+<p align="center">
+  <img src="docs/screenshots/clipboard.jpg" alt="NookBox Clipboard panel with All, Pin, Text, Image, GIF, Video, and File filter tabs, search field, pinned items, image entry with thumbnail, and hover previews" width="720">
+</p>
+
+### Smart Launcher: Mode Tags, Variable Naming, Quick URLs & System Settings Search
+
+Press `⇧Space`, type a trigger followed by `Space` to lock a Mode Tag, then press `Return` (or `⌘1`–`⌘9`) to copy and auto-paste at your cursor. Type a URL or domain to open it straight in your browser.
 
 <p align="center">
   <img src="docs/screenshots/demo-launcher.gif" alt="NookBox Smart Launcher animated demo cycling through variable naming, color conversion, Base64 encode/decode, and timestamp conversion" width="860">
@@ -87,6 +117,7 @@ Press `⇧Space`, type a trigger followed by `Space` to lock a Mode Tag, then pr
 | --- | --- |
 | `xt ` + `coastal trail` | Generates `coastalTrail`, `CoastalTrail`, `coastal_trail`, `coastal-trail`, `COASTAL_TRAIL` (translates Chinese to English automatically) |
 | `#0C6EF3` or `color ` / `取色` / `qs` | Live color swatch + instant `HEX` / `RGB` / `HSL` conversion; the color commands open a pixel-grid screen picker that copies `#HEX` |
+| `github.com` / `localhost:3000` | Opens the URL or local dev server in your default browser (`web` mode includes saved Quick URLs) |
 | `b64 ` / `url ` / `uni ` / `hex ` | Live encode & decode in place |
 | `ts ` + timestamp or date | Converts 10/13-digit Unix timestamps, ISO 8601 (UTC), and local time |
 | `random ` / `ip` | Generates names, emails, phones, addresses, IDs, UUIDs, passwords, or reads local IPv4/IPv6 |
@@ -125,7 +156,7 @@ The JSON editor now folds objects and arrays into clickable pills, jumps to `⌘
 
 ### On-Device Table, Formula & Text OCR
 
-Keep the source capture on the left while NookBox reconstructs structured tables on the right. Switch between **Text**, **Table**, and **Formula** modes, copy Markdown, or export CSV.
+Keep the source capture on the left while NookBox reconstructs structured tables on the right. Switch between **Text**, **Table**, and **Formula** modes, copy Markdown, or export CSV. For a quick grab, `⌥S` runs silent OCR straight into your clipboard and shows a small HUD instead of opening the workspace.
 
 <p align="center">
   <img src="docs/screenshots/table-ocr.jpg" alt="NookBox Table OCR with the source capture on the left and reconstructed 3-column table on the right" width="900">
@@ -133,46 +164,52 @@ Keep the source capture on the left while NookBox reconstructs structured tables
 
 ### Multi-Engine & In-Place Translation
 
-Switch between **Google Translate**, **Apple Translation**, and custom **AI providers** on the fly. Supports auto language detection, 8 target languages, line-break merging, in-place image translation, and a floating selection-translation popup.
+Switch between **Google Translate**, **Youdao**, **Baidu**, **Tencent**, custom **AI providers**, and **Apple Translation** on the fly. Supports auto language detection, 8 target languages, line-break merging, in-place image translation, and a floating selection-translation popup.
 
 <p align="center">
   <img src="docs/screenshots/translate.jpg" alt="NookBox Translation workspace showing Google, Apple, and AI engines side by side" width="900">
 </p>
 
-### Preferences, Themes, Languages & In-App Self-Updater
+### Accent Colors, Preferences & In-App Self-Updater
 
-Pin any panel on top, switch between Light / Dark / System themes, choose from **4 interface languages** (English, 简体中文, 日本語, 한국어), pick a custom menu bar icon, back up settings as JSON, and check for signed GitHub Releases updates right inside Settings — downloads are SHA-256 verified, and all preferences are preserved.
+Recolor NookBox live with 7 accent presets or a custom color wheel and Hex input. Settings covers General, Shortcuts, OCR & Translate, Capture & History, Tools, and System Monitor; pin any panel on top, switch between Light / Dark / System themes, choose from **4 interface languages**, pick a custom menu bar icon, back up settings as JSON, and check for signed GitHub Releases updates right inside Settings — downloads are SHA-256 verified, and all preferences are preserved.
 
 <p align="center">
-  <img src="docs/screenshots/settings.jpg" alt="NookBox General preferences showing permissions, appearance, 4 languages, menu bar icon, and the v0.2.1 in-app self-updater" width="900">
+  <img src="docs/screenshots/demo-accent.gif" alt="Animated demo of NookBox accent colors cycling through Blue, Teal, Emerald, Amber, Coral, Rose, and Purple across the Settings window" width="860">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/settings.jpg" alt="NookBox General preferences showing permissions, appearance, interface language, accent color picker, menu bar icon options, menu bar icon collapse settings, and configuration backup" width="900">
 </p>
 
 ## Install & get started
 
 1. Download the DMG from the [latest release](https://github.com/youcanyoudonocannobb/NookBox/releases/latest) and drag **NookBox.app** into `/Applications`.
 2. Launch NookBox and click its menu bar icon (or press `⌥A`) to capture. Grant **Screen Recording** permission when macOS prompts you.
-3. Grant **Accessibility** permission if you use selection translation, automatic scrolling screenshots, or auto-paste at cursor.
+3. Grant **Accessibility** permission if you use selection translation, automatic scrolling screenshots, auto-paste at cursor, or collapsed-app unread badges.
 4. For Finder context menu actions, open **Settings → Tools → Finder Actions**, click **System Settings**, and enable NookBox's Finder Sync extension. Grant **Full Disk Access** only if you want actions inside protected folders across your disk.
+
+> Left-click the menu bar icon for the System Status panel; right-click (or Ctrl-click) for the classic tools menu. Fan modes, **Lid-Closed Awake**, and **Auto-Hide Menu Bar** request administrator authorization only when you apply them.
 
 ## Default global shortcuts
 
 | Action | Default Shortcut |
 | --- | --- |
 | Capture region / window | `⌥A` |
-| Capture & OCR | `⌥⇧O` |
+| Silent OCR to clipboard | `⌥S` |
 | Capture & translate | `⌥T` |
 | Clipboard history | `⌥V` |
 | Translate clipboard | `⌥C` |
 | Translate selected text | `⌥D` |
 | Smart Launcher | `⇧Space` |
 
-Every shortcut can be recorded or typed manually (including `Shift+Space`), and **11 additional actions** (pin, scroll capture, video/GIF record, toolbox, quick actions, etc.) can be assigned in **Settings → Shortcuts**. Press `Esc` to cancel a capture, leave recording drawing mode, or dismiss pinned images and floating panels.
+Every shortcut can be recorded or typed manually (including `Shift+Space`), and **21 additional actions** (scroll capture, MP4/GIF recording, screen color picker, PDF tools, QR generator, image watermark, code converter, menu bar collapse toggle, Dock preview toggle, Desktop Organizer, and more) can be assigned in **Settings → Shortcuts** through the searchable Add Shortcut picker. Press `Esc` to cancel a capture, leave recording drawing mode, or dismiss pinned images and floating panels.
 
 ## Privacy, storage & backups
 
-- **Local by default**: OCR, QR scanning, clipboard history, screenshot history, screen recording, and audio capture run and stay on your Mac.
-- **Automatic cleanup**: Screenshot and clipboard history automatically prune items older than **30 days** (configurable), and temporary cache files are pruned after **45 days**.
-- **External translation**: Google Translate and optional AI Translation send only the text you explicitly translate to the selected endpoint. Apple Translation runs on device.
+- **Local by default**: OCR, QR scanning, clipboard history, screenshot history, screen recording, audio capture, and system monitoring run and stay on your Mac.
+- **Automatic cleanup**: Screenshot history, recording drafts, and temporary caches automatically prune after **3 days** by default (configurable 1–365 days). Clipboard history keeps **45 days** by default (1/3/7/15/30/45 days); pinned entries are never auto-cleaned.
+- **External translation**: Google, Youdao, Baidu, Tencent, and optional AI Translation receive only the text you explicitly translate to their endpoints. Apple Translation runs on device.
 - **Safe backups**: Export or import JSON settings under **Settings → General → Configuration backup**. Backups intentionally exclude API keys, history, and macOS permissions.
 
 ## Development & feedback

@@ -58,3 +58,18 @@ Release notes are pulled from the matching `## [vX.Y.Z]` section in [CHANGELOG.m
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for notarization |
 
 The workflow signs with Developer ID when configured and notarizes when the notarization credentials are available. Without a Developer ID certificate, the workflow produces an ad-hoc signed, non-notarized package. See the release page for installation details.
+
+## Landing page & screenshots sync
+
+Every release that adds or changes user-visible features or optimizations must update the GitHub landing page in the same release cycle — never let the README describe an older version:
+
+1. **README.md and README.zh-CN.md** — update the tagline, the feature table, the visual tour (new or changed modules get a screenshot/GIF and an entry in the tour), the shortcuts table, the privacy/storage defaults, and the version note under the hero (`Visuals reflect vX.Y.Z` / `截图与动图反映 vX.Y.Z`). Keep the English and Chinese versions in sync and use descriptive `alt` text.
+2. **Capture fresh assets** — run the current build, capture each new or redesigned screen with the in-app language switched to English for `docs/screenshots/` and to 简体中文 for `docs/screenshots/zh/`. Capture GIF demos as short frame sequences rather than real-time recordings. Use realistic sample content; never ship personal data, API keys, or real notification contents.
+3. **Image format** — statics: 1600 px wide JPEG (portrait panels and narrow dialogs may be scaled to a ~720–900 px column) on the light blue-gray gradient `(239, 242, 247)` → `(212, 220, 231)`, with window shadow kept. GIFs: 1040–1092 px wide, 1.0–1.5 s per frame, 256-color per-frame palette, kept around ≤ 500 KB. Root `docs/screenshots/` is English; `docs/screenshots/zh/` is Simplified Chinese. Language-neutral animations (for example recording) may be shared from the root folder.
+4. **GitHub repository metadata** — refresh the description and topics when positioning changes:
+   ```bash
+   gh repo edit youcanyoudonocannobb/NookBox \
+     --description "…" \
+     --add-topic macOS --add-topic swift --add-topic menu-bar
+   ```
+5. **Verify** — render both READMEs on GitHub (or a Markdown preview), check every image path resolves, and confirm the new version is named consistently with `CHANGELOG.md` and `Info.plist`.
