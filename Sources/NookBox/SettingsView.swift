@@ -7,6 +7,7 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
     case translation
     case capture
     case tools
+    case plugins
     case system
 
     var id: String { rawValue }
@@ -18,6 +19,7 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
         case .translation: return "识字与翻译"
         case .capture: return "截图与历史"
         case .tools: return "效率工具"
+        case .plugins: return "插件"
         case .system: return "系统监测"
         }
     }
@@ -29,6 +31,7 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
         case .translation: return "text.viewfinder"
         case .capture: return "rectangle.dashed"
         case .tools: return "square.grid.2x2"
+        case .plugins: return "puzzlepiece.extension"
         case .system: return "cpu"
         }
     }
@@ -49,6 +52,8 @@ enum NookBoxSettingsTab: String, CaseIterable, Identifiable {
             return (.tools, nil, .launcher)
         case "finderMarkdown", "tools":
             return (.tools, nil, storedPage == "finderMarkdown" ? .finderActions : nil)
+        case "plugins":
+            return (.plugins, nil, nil)
         case "system":
             return (.system, nil, nil)
         default:
@@ -108,8 +113,10 @@ struct SettingsView: View {
     @ObservedObject var finderActions: FinderActionsCoordinator
     @ObservedObject var updater: AppUpdater
     @ObservedObject var systemStatus: SystemStatusController
+    @ObservedObject var pluginManager: PluginManager
     var onToggleDesktopIcons: (() -> Void)?
-    private let systemToolkitVM = SystemToolkitViewModel()
+    var onOpenPlugin: ((InstalledPlugin) -> Void)?
+    @StateObject private var systemToolkitVM = SystemToolkitViewModel()
     @AppStorage("settings.selectedPage") private var storedPageRaw = NookBoxSettingsTab.general.rawValue
     @StoredState private var selectedTab: NookBoxSettingsTab
     @StoredState private var captureSubtab: CaptureSubtab
@@ -118,13 +125,17 @@ struct SettingsView: View {
 
     init(model: AppModel, clipboard: ClipboardHistory, finderActions: FinderActionsCoordinator,
          updater: AppUpdater, systemStatus: SystemStatusController,
-         onToggleDesktopIcons: (() -> Void)? = nil) {
+         pluginManager: PluginManager,
+         onToggleDesktopIcons: (() -> Void)? = nil,
+         onOpenPlugin: ((InstalledPlugin) -> Void)? = nil) {
         self.model = model
         self.clipboard = clipboard
         self.finderActions = finderActions
         self.updater = updater
         self.systemStatus = systemStatus
+        self.pluginManager = pluginManager
         self.onToggleDesktopIcons = onToggleDesktopIcons
+        self.onOpenPlugin = onOpenPlugin
         let initialRaw = UserDefaults.standard.string(forKey: "settings.selectedPage") ?? ""
         let resolved = NookBoxSettingsTab.resolve(storedPage: initialRaw)
         _selectedTab = StoredState(initialValue: resolved.tab)
@@ -132,8 +143,17 @@ struct SettingsView: View {
         _toolsSubtab = StoredState(initialValue: resolved.toolsSubtab ?? .clipboard)
     }
 
+    private var visibleTabs: [NookBoxSettingsTab] {
+        NookBoxSettingsTab.allCases.filter { tab in
+            if tab == .system && !pluginManager.isNativeEnabled(.systemMonitor) {
+                return false
+            }
+            return true
+        }
+    }
+
     private var tabOptions: [MSnipSegmentOption<NookBoxSettingsTab>] {
-        NookBoxSettingsTab.allCases.map {
+        visibleTabs.map {
             MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol)
         }
     }
@@ -158,12 +178,22 @@ struct SettingsView: View {
                     onScreenSaver: { SystemPowerExecutor.perform(.screenSaver) },
                     onEmptyTrash: { SystemPowerExecutor.perform(.emptyTrash) }
                 )
+            } else if selectedTab == .plugins {
+                PluginCenterView(model: model, manager: pluginManager) { plugin in
+                    if let onOpenPlugin {
+                        onOpenPlugin(plugin)
+                    } else {
+                        model.openPluginByID?(plugin.id)
+                    }
+                }
             } else {
                 SettingsDetailView(
                     model: model,
                     clipboard: clipboard,
                     finderActions: finderActions,
                     updater: updater,
+                    pluginManager: pluginManager,
+                    onOpenPlugin: onOpenPlugin,
                     tab: selectedTab,
                     captureSubtab: $captureSubtab,
                     toolsSubtab: $toolsSubtab
@@ -177,7 +207,7 @@ struct SettingsView: View {
         .background(Palette.background)
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
         .environment(\.locale, model.appLanguage.locale)
-        .frame(minWidth: 720, minHeight: 520)
+        .frame(minWidth: 740, minHeight: 540)
         .sheet(isPresented: $model.showsPermissionHelp) { permissionHelp }
         .alert("需要留意", isPresented: Binding(
             get: { !model.isTextWorkspace && model.errorMessage != nil },
@@ -194,11 +224,24 @@ struct SettingsView: View {
         .onChange(of: toolsSubtab) { _, _ in
             NotificationCenter.default.post(name: .nookboxCancelHotkeyRecording, object: nil)
         }
+        .onChange(of: pluginManager.enabledNativeIDs) { _, _ in
+            if selectedTab == .system && !pluginManager.isNativeEnabled(.systemMonitor) {
+                selectedTab = .plugins
+            }
+        }
+        .onAppear {
+            if selectedTab == .system && !pluginManager.isNativeEnabled(.systemMonitor) {
+                selectedTab = .plugins
+            }
+        }
         .onChange(of: storedPageRaw) { _, raw in
             let resolved = NookBoxSettingsTab.resolve(storedPage: raw)
+            let targetTab = (resolved.tab == .system && !pluginManager.isNativeEnabled(.systemMonitor))
+                ? .plugins
+                : resolved.tab
             withTransaction(Transaction(animation: nil)) {
-                if resolved.tab != selectedTab {
-                    selectedTab = resolved.tab
+                if targetTab != selectedTab {
+                    selectedTab = targetTab
                 }
                 if let sub = resolved.captureSubtab {
                     captureSubtab = sub
@@ -214,12 +257,12 @@ struct SettingsView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
                 headerBrandCluster
-                    .frame(minWidth: 168, alignment: .leading)
+                    .frame(minWidth: 160, alignment: .leading)
                 Spacer(minLength: 10)
                 MSnipSegmentedControl(options: tabOptions, selection: $selectedTab, compact: false)
                 Spacer(minLength: 10)
                 headerTrailingCluster(showsThemeLabel: true)
-                    .frame(minWidth: 168, alignment: .trailing)
+                    .frame(minWidth: 160, alignment: .trailing)
             }
             HStack(spacing: 10) {
                 headerBrandCluster
@@ -238,7 +281,10 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 headerBrandCluster
                 Spacer(minLength: 6)
-                MSnipSegmentedControl(options: tabOptions, selection: $selectedTab, compact: true)
+                HorizontalWheelScrollView(showsIndicators: false) {
+                    MSnipSegmentedControl(options: tabOptions, selection: $selectedTab, compact: true)
+                }
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 headerTrailingCluster(showsThemeLabel: false)
             }
@@ -351,6 +397,8 @@ private struct SettingsDetailView: View {
     @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var finderActions: FinderActionsCoordinator
     @ObservedObject var updater: AppUpdater
+    @ObservedObject var pluginManager: PluginManager
+    let onOpenPlugin: ((InstalledPlugin) -> Void)?
     let tab: NookBoxSettingsTab
     @Binding var captureSubtab: CaptureSubtab
     @Binding var toolsSubtab: ToolsSubtab
@@ -435,6 +483,14 @@ private struct SettingsDetailView: View {
         case .translation: translationContent
         case .capture: captureAndHistoryContent
         case .tools: toolsContent
+        case .plugins:
+            PluginCenterView(model: model, manager: pluginManager) { plugin in
+                if let onOpenPlugin {
+                    onOpenPlugin(plugin)
+                } else {
+                    model.openPluginByID?(plugin.id)
+                }
+            }
         case .system: EmptyView()
         }
     }
@@ -640,7 +696,7 @@ private struct SettingsDetailView: View {
                 isOn: $model.dockPreviewEnabled
             )
             if model.dockPreviewEnabled {
-                if !AXIsProcessTrusted() {
+                if !accessibilityTrusted {
                     SettingsSeparator()
                     SettingsRow(
                         "需要辅助功能权限",
@@ -652,7 +708,7 @@ private struct SettingsDetailView: View {
                         .buttonStyle(QuietButton())
                     }
                 }
-                if !CGPreflightScreenCaptureAccess() {
+                if !model.screenPermission.isGranted {
                     SettingsSeparator()
                     SettingsRow(
                         "需要屏幕录制权限",
@@ -2192,9 +2248,14 @@ private struct SettingsDetailView: View {
                     model.showQuickActions?()
                 }
                 SettingsSeparator()
-                SettingsActionRow(title: "打开工具箱", detail: "JSON、Base64、URL 与编码转换",
+                SettingsActionRow(title: "打开工具箱", detail: "已启用的工具箱插件聚合入口，支持单窗口独立打开",
                                   symbol: "wrench.and.screwdriver") {
                     model.showToolbox?()
+                }
+                SettingsSeparator()
+                SettingsActionRow(title: "管理插件中心", detail: "启停内置原生插件、安装或导入 Web 扩展插件",
+                                  symbol: "puzzlepiece.extension") {
+                    model.showPlugins?()
                 }
             }
 
@@ -2621,12 +2682,11 @@ private struct AccentColorPickerRow: View {
                         L("选择颜色"),
                         selection: Binding(
                             get: {
-                                Color(nsColor: AppAccentColor.nsColor(fromHex: model.customAccentHex) ?? AppAccentColor.blue.lightNSColor)
+                                let sourceHex = AppAccentColor.normalizedHex(hexDraft) ?? model.customAccentHex
+                                return Color(nsColor: AppAccentColor.nsColor(fromHex: sourceHex) ?? AppAccentColor.blue.lightNSColor)
                             },
                             set: { newColor in
-                                let hex = AppAccentColor.hexString(from: NSColor(newColor))
-                                model.customAccentHex = hex
-                                hexDraft = hex
+                                hexDraft = AppAccentColor.hexString(from: NSColor(newColor))
                             }
                         ),
                         supportsOpacity: false

@@ -378,3 +378,330 @@ enum AppUninstaller {
         return total
     }
 }
+
+// MARK: - Process Monitor
+
+enum SystemProcessSortField: String, CaseIterable, Identifiable, Sendable {
+    case memory
+    case cpu
+    case pid
+    case name
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .memory: return "内存"
+        case .cpu: return "CPU"
+        case .pid: return "PID"
+        case .name: return "名称"
+        }
+    }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .memory, .cpu: return false
+        case .pid, .name: return true
+        }
+    }
+}
+
+struct SystemProcessEntry: Identifiable, Equatable, Sendable {
+    let pid: Int32
+    let ppid: Int32
+    let user: String
+    let name: String
+    let executablePath: String
+    let bundleID: String?
+    let cpuPercent: Double
+    let memoryBytes: UInt64
+    let rssBytes: UInt64
+    let state: String
+    let elapsedTime: String
+    let isCurrentProcess: Bool
+
+    var id: Int32 { pid }
+
+    var isSystemProtected: Bool {
+        pid <= 1 || isCurrentProcess
+    }
+
+    var stateDescriptionKey: String {
+        guard let first = state.first else { return "未知" }
+        switch first {
+        case "R": return "运行中"
+        case "S": return "休眠"
+        case "I": return "空闲"
+        case "U": return "不可中断等待"
+        case "T": return "已暂停"
+        case "Z": return "僵尸进程"
+        default: return state
+        }
+    }
+}
+
+struct SystemProcessDetail: Identifiable, Equatable, Sendable {
+    let entry: SystemProcessEntry
+    let commandLine: String
+    let parentName: String?
+    let bundleURLPath: String?
+    let launchDate: Date?
+
+    var id: Int32 { entry.pid }
+}
+
+struct RunningAppSnapshot: Sendable {
+    let localizedName: String?
+    let bundleIdentifier: String?
+    let bundlePath: String?
+    let launchDate: Date?
+}
+
+enum SystemProcessMonitor {
+    static func captureRunningAppSnapshots() -> [Int32: RunningAppSnapshot] {
+        var map: [Int32: RunningAppSnapshot] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            let pid = app.processIdentifier
+            guard pid > 0 else { continue }
+            map[pid] = RunningAppSnapshot(
+                localizedName: app.localizedName,
+                bundleIdentifier: app.bundleIdentifier,
+                bundlePath: app.bundleURL?.path,
+                launchDate: app.launchDate
+            )
+        }
+        return map
+    }
+
+    static func snapshotProcesses(runningApps: [Int32: RunningAppSnapshot]) -> [SystemProcessEntry] {
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
+        proc.arguments = ["-axo", "pid=,ppid=,user=,%cpu=,rss=,state=,etime=,comm="]
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+        } catch {
+            return []
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard let output = String(data: data, encoding: .utf8) else { return [] }
+        return parsePSOutput(
+            output,
+            runningApps: runningApps,
+            currentPID: ProcessInfo.processInfo.processIdentifier,
+            usePhysicalFootprint: true
+        )
+    }
+
+    static func parsePSOutput(
+        _ output: String,
+        runningApps: [Int32: RunningAppSnapshot] = [:],
+        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+        usePhysicalFootprint: Bool = false
+    ) -> [SystemProcessEntry] {
+        var results: [SystemProcessEntry] = []
+        results.reserveCapacity(256)
+
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            // Split first 7 whitespace-delimited tokens; remainder is `comm` (may contain spaces).
+            var tokens: [Substring] = []
+            tokens.reserveCapacity(7)
+            var idx = trimmed.startIndex
+            while tokens.count < 7 && idx < trimmed.endIndex {
+                while idx < trimmed.endIndex && trimmed[idx].isWhitespace {
+                    idx = trimmed.index(after: idx)
+                }
+                let start = idx
+                while idx < trimmed.endIndex && !trimmed[idx].isWhitespace {
+                    idx = trimmed.index(after: idx)
+                }
+                if start < idx {
+                    tokens.append(trimmed[start..<idx])
+                }
+            }
+            guard tokens.count == 7 else { continue }
+            while idx < trimmed.endIndex && trimmed[idx].isWhitespace {
+                idx = trimmed.index(after: idx)
+            }
+            let comm = String(trimmed[idx...]).trimmingCharacters(in: .whitespaces)
+            guard !comm.isEmpty,
+                  let pid = Int32(tokens[0]), pid > 0,
+                  let ppid = Int32(tokens[1]) else { continue }
+
+            let user = String(tokens[2])
+            let cpu = Double(tokens[3]) ?? 0
+            let rssKiB = UInt64(tokens[4]) ?? 0
+            let rssBytes = rssKiB &* 1024
+            let state = String(tokens[5])
+            let etime = String(tokens[6])
+
+            let appMeta = runningApps[pid]
+            let fallbackName = URL(fileURLWithPath: comm).lastPathComponent
+            let displayName: String
+            if let localized = appMeta?.localizedName, !localized.isEmpty {
+                displayName = localized
+            } else {
+                displayName = fallbackName.isEmpty ? comm : fallbackName
+            }
+
+            var memBytes = rssBytes
+            if usePhysicalFootprint, let footprint = physicalFootprintBytes(pid: pid), footprint > 0 {
+                memBytes = footprint
+            }
+
+            results.append(SystemProcessEntry(
+                pid: pid,
+                ppid: ppid,
+                user: user,
+                name: displayName,
+                executablePath: comm,
+                bundleID: appMeta?.bundleIdentifier,
+                cpuPercent: max(0, cpu),
+                memoryBytes: memBytes,
+                rssBytes: rssBytes,
+                state: state,
+                elapsedTime: etime,
+                isCurrentProcess: pid == currentPID
+            ))
+        }
+        return results
+    }
+
+    static func physicalFootprintBytes(pid: Int32) -> UInt64? {
+        var rusage = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &rusage) { ptr in
+            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rebound in
+                proc_pid_rusage(pid, RUSAGE_INFO_V4, rebound)
+            }
+        }
+        guard result == 0 else { return nil }
+        return rusage.ri_phys_footprint
+    }
+
+    static func filter(_ processes: [SystemProcessEntry], query: String) -> [SystemProcessEntry] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return processes }
+        return processes.filter { item in
+            item.name.lowercased().contains(q)
+                || String(item.pid).contains(q)
+                || item.user.lowercased().contains(q)
+                || item.executablePath.lowercased().contains(q)
+                || (item.bundleID?.lowercased().contains(q) ?? false)
+        }
+    }
+
+    static func sort(
+        _ processes: [SystemProcessEntry],
+        by field: SystemProcessSortField,
+        ascending: Bool
+    ) -> [SystemProcessEntry] {
+        processes.sorted { lhs, rhs in
+            let ordered: Bool
+            switch field {
+            case .memory:
+                if lhs.memoryBytes != rhs.memoryBytes {
+                    ordered = ascending ? (lhs.memoryBytes < rhs.memoryBytes) : (lhs.memoryBytes > rhs.memoryBytes)
+                } else {
+                    ordered = lhs.pid < rhs.pid
+                }
+            case .cpu:
+                if abs(lhs.cpuPercent - rhs.cpuPercent) > 0.001 {
+                    ordered = ascending ? (lhs.cpuPercent < rhs.cpuPercent) : (lhs.cpuPercent > rhs.cpuPercent)
+                } else {
+                    ordered = lhs.memoryBytes > rhs.memoryBytes
+                }
+            case .pid:
+                ordered = ascending ? (lhs.pid < rhs.pid) : (lhs.pid > rhs.pid)
+            case .name:
+                let cmp = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+                if cmp != .orderedSame {
+                    ordered = ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                } else {
+                    ordered = lhs.pid < rhs.pid
+                }
+            }
+            return ordered
+        }
+    }
+
+    static func loadDetail(
+        for entry: SystemProcessEntry,
+        allProcesses: [SystemProcessEntry],
+        runningApps: [Int32: RunningAppSnapshot]
+    ) -> SystemProcessDetail {
+        let cmdLine = readCommandLine(pid: entry.pid) ?? entry.executablePath
+        let parentName = allProcesses.first(where: { $0.pid == entry.ppid })?.name
+        let appMeta = runningApps[entry.pid]
+        return SystemProcessDetail(
+            entry: entry,
+            commandLine: cmdLine,
+            parentName: parentName,
+            bundleURLPath: appMeta?.bundlePath,
+            launchDate: appMeta?.launchDate
+        )
+    }
+
+    private static func readCommandLine(pid: Int32) -> String? {
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
+        proc.arguments = ["-p", String(pid), "-o", "args="]
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+        } catch {
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text?.isEmpty == false) ? text : nil
+    }
+
+    /// Terminates (`SIGTERM` / `NSRunningApplication.terminate`) or force-kills (`SIGKILL`) a process.
+    @MainActor
+    static func terminate(entry: SystemProcessEntry, force: Bool) -> (ok: Bool, message: String) {
+        guard !entry.isSystemProtected else {
+            return (false, L("系统核心进程或 NookBox 自身受保护，无法直接结束。"))
+        }
+        if let app = NSRunningApplication(processIdentifier: entry.pid) {
+            let triggered = force ? app.forceTerminate() : app.terminate()
+            if triggered {
+                return (
+                    true,
+                    String(
+                        format: force ? L("已强制结束进程「%@」(PID %d)") : L("已发送终止信号至「%@」(PID %d)"),
+                        entry.name,
+                        entry.pid
+                    )
+                )
+            }
+        }
+        let signal: Int32 = force ? SIGKILL : SIGTERM
+        if Darwin.kill(entry.pid, signal) == 0 {
+            return (
+                true,
+                String(
+                    format: force ? L("已强制结束进程「%@」(PID %d)") : L("已发送终止信号至「%@」(PID %d)"),
+                    entry.name,
+                    entry.pid
+                )
+            )
+        }
+        let errCode = errno
+        if errCode == EPERM {
+            return (false, String(format: L("权限不足，无法结束「%@」(PID %d)（可能需要管理员权限）"), entry.name, entry.pid))
+        }
+        if errCode == ESRCH {
+            return (true, String(format: L("进程「%@」(PID %d) 已退出"), entry.name, entry.pid))
+        }
+        let reason = String(cString: strerror(errCode))
+        return (false, String(format: L("结束进程失败：%@"), reason))
+    }
+}

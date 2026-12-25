@@ -838,6 +838,9 @@ final class AppModel: ObservableObject {
     var showClipboard: (() -> Void)?
     var pickClipboardImage: ((@escaping (NSImage, String?) -> Void) -> Void)?
     var showQuickActions: (() -> Void)?
+    var showPlugins: (() -> Void)?
+    var openPluginByID: ((String) -> Void)?
+    var openPluginSettingsByID: ((String) -> Void)?
     var pickScreenColor: (() -> Void)?
     /// Payloads of the QR codes found in the current screenshot.
     var showQRCodes: (([String]) -> Void)?

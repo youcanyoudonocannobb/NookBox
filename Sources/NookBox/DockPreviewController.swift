@@ -457,7 +457,7 @@ private struct DockPreviewPanelView: View {
                 }
             }
             if viewModel.usesScroll {
-                ScrollView(.horizontal, showsIndicators: true) {
+                HorizontalWheelScrollView(showsIndicators: true) {
                     row
                 }
             } else {

@@ -301,7 +301,15 @@ final class LauncherIndex: ObservableObject {
 
     private nonisolated static func localizedDisplayName(for url: URL, bundle: Bundle?) -> String {
         let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
-        for language in ["zh-Hans", "zh-Hant", "en"] {
+        let preferredLanguages: [String]
+        switch AppLanguage.stored.resolved {
+        case .simplifiedChinese: preferredLanguages = ["zh-Hans", "zh_CN", "zh-Hant", "en"]
+        case .english: preferredLanguages = ["en", "Base"]
+        case .japanese: preferredLanguages = ["ja", "en", "Base"]
+        case .korean: preferredLanguages = ["ko", "en", "Base"]
+        case .system: preferredLanguages = ["en", "Base"]
+        }
+        for language in preferredLanguages {
             let file = resources.appendingPathComponent("\(language).lproj/InfoPlist.strings")
             if let values = NSDictionary(contentsOf: file) as? [String: String],
                let name = values["CFBundleDisplayName"] ?? values["CFBundleName"],

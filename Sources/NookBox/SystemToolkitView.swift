@@ -58,8 +58,129 @@ final class SystemToolkitViewModel: ObservableObject {
     @Published var uninstallIncludeRelated = true
     @Published var uninstallMessage: String?
 
+    // Process monitor state (Memory tab)
+    @Published var processes: [SystemProcessEntry] = []
+    @Published var isLoadingProcesses = false
+    @Published var isProcessesExpanded = true
+    @Published var processSearchQuery = ""
+    @Published var processSortField: SystemProcessSortField = .memory
+    @Published var processSortAscending = false
+    @Published var processActionMessage: String?
+    @Published var processActionIsError = false
+    @Published var copiedPID: Int32?
+    @Published var selectedProcessDetail: SystemProcessDetail?
+    @Published var pendingProcessAction: PendingProcessAction?
+
+    struct PendingProcessAction: Identifiable {
+        let entry: SystemProcessEntry
+        let force: Bool
+        var id: String { "\(entry.pid)-\(force)" }
+    }
+
     private var didScanDisk = false
     private var didScanApps = false
+    private var processRefreshTimer: Timer?
+    private var processNoticeTask: Task<Void, Never>?
+    private var copiedPIDTask: Task<Void, Never>?
+
+    var filteredSortedProcesses: [SystemProcessEntry] {
+        let filtered = SystemProcessMonitor.filter(processes, query: processSearchQuery)
+        return SystemProcessMonitor.sort(filtered, by: processSortField, ascending: processSortAscending)
+    }
+
+    func setProcessSort(_ field: SystemProcessSortField) {
+        if processSortField == field {
+            processSortAscending.toggle()
+        } else {
+            processSortField = field
+            processSortAscending = field.defaultAscending
+        }
+    }
+
+    func startProcessPolling() {
+        refreshProcesses(showSpinner: processes.isEmpty)
+        guard processRefreshTimer == nil else { return }
+        let timer = Timer(timeInterval: 2.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.selectedSection == .memory, self.isProcessesExpanded else { return }
+                self.refreshProcesses(showSpinner: false)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        processRefreshTimer = timer
+    }
+
+    func stopProcessPolling() {
+        processRefreshTimer?.invalidate()
+        processRefreshTimer = nil
+    }
+
+    func refreshProcesses(showSpinner: Bool = false) {
+        if isLoadingProcesses { return }
+        if showSpinner { isLoadingProcesses = true }
+        let runningApps = SystemProcessMonitor.captureRunningAppSnapshots()
+        Task.detached(priority: .utility) {
+            let list = SystemProcessMonitor.snapshotProcesses(runningApps: runningApps)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.processes = list
+                self.isLoadingProcesses = false
+            }
+        }
+    }
+
+    func openProcessDetail(_ entry: SystemProcessEntry) {
+        let runningApps = SystemProcessMonitor.captureRunningAppSnapshots()
+        let currentList = processes
+        Task.detached(priority: .userInitiated) {
+            let detail = SystemProcessMonitor.loadDetail(
+                for: entry,
+                allProcesses: currentList,
+                runningApps: runningApps
+            )
+            await MainActor.run { [weak self] in
+                self?.selectedProcessDetail = detail
+            }
+        }
+    }
+
+    func copyPID(_ pid: Int32) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(String(pid), forType: .string)
+        copiedPID = pid
+        showProcessNotice(String(format: L("已复制 PID：%d"), pid), isError: false)
+        copiedPIDTask?.cancel()
+        copiedPIDTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled else { return }
+            if self?.copiedPID == pid { self?.copiedPID = nil }
+        }
+    }
+
+    func performPendingProcessAction(_ action: PendingProcessAction) {
+        pendingProcessAction = nil
+        let result = SystemProcessMonitor.terminate(entry: action.entry, force: action.force)
+        showProcessNotice(result.message, isError: !result.ok)
+        if result.ok, selectedProcessDetail?.entry.pid == action.entry.pid {
+            selectedProcessDetail = nil
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            self?.refreshProcesses(showSpinner: false)
+        }
+    }
+
+    private func showProcessNotice(_ text: String, isError: Bool) {
+        processActionMessage = text
+        processActionIsError = isError
+        processNoticeTask?.cancel()
+        processNoticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled else { return }
+            self?.processActionMessage = nil
+        }
+    }
 
     func ensureDiskScan(force: Bool = false) {
         if isScanningDisk || (didScanDisk && !force) { return }
@@ -139,16 +260,66 @@ struct SystemToolkitView: View {
         }
         .onAppear {
             status.startMonitoring(reason: "systemTab")
+            if viewModel.selectedSection == .memory && viewModel.isProcessesExpanded {
+                viewModel.startProcessPolling()
+            }
             if viewModel.selectedSection == .diskAnalyzer { viewModel.ensureDiskScan() }
             if viewModel.selectedSection == .uninstaller { viewModel.ensureAppScan() }
         }
         .onDisappear {
             status.stopMonitoring(reason: "systemTab")
+            viewModel.stopProcessPolling()
         }
         .onChange(of: viewModel.selectedSection) { _, section in
+            if section == .memory && viewModel.isProcessesExpanded {
+                viewModel.startProcessPolling()
+            } else {
+                viewModel.stopProcessPolling()
+            }
             if section == .diskAnalyzer { viewModel.ensureDiskScan() }
             if section == .uninstaller { viewModel.ensureAppScan() }
             if section == .cleanup { status.scanCleanup() }
+        }
+        .onChange(of: viewModel.isProcessesExpanded) { _, expanded in
+            if viewModel.selectedSection == .memory && expanded {
+                viewModel.startProcessPolling()
+            } else {
+                viewModel.stopProcessPolling()
+            }
+        }
+        .sheet(item: $viewModel.selectedProcessDetail) { detail in
+            ProcessDetailSheet(
+                detail: detail,
+                onCopyPID: { viewModel.copyPID(detail.entry.pid) },
+                onTerminate: {
+                    viewModel.pendingProcessAction = .init(entry: detail.entry, force: false)
+                },
+                onForceKill: {
+                    viewModel.pendingProcessAction = .init(entry: detail.entry, force: true)
+                },
+                onClose: { viewModel.selectedProcessDetail = nil }
+            )
+        }
+        .alert(
+            viewModel.pendingProcessAction?.force == true ? L("确认强制结束进程？") : L("确认终止进程？"),
+            isPresented: Binding(
+                get: { viewModel.pendingProcessAction != nil },
+                set: { if !$0 { viewModel.pendingProcessAction = nil } }
+            ),
+            presenting: viewModel.pendingProcessAction
+        ) { action in
+            Button(L("取消"), role: .cancel) { viewModel.pendingProcessAction = nil }
+            Button(action.force ? L("强制结束") : L("终止"), role: .destructive) {
+                viewModel.performPendingProcessAction(action)
+            }
+        } message: { action in
+            Text(String(
+                format: action.force
+                    ? L("将立即强制结束「%@」(PID %d)，未保存的数据可能会丢失。")
+                    : L("将向「%@」(PID %d) 发送正常终止信号（SIGTERM）。"),
+                action.entry.name,
+                action.entry.pid
+            ))
         }
         .alert(
             L("确认移到废纸篓？"),
@@ -524,7 +695,315 @@ struct SystemToolkitView: View {
                     .disabled(status.isOptimizingMemory)
                 }
             }
+
+            memoryProcessesCard
         }
+    }
+
+    private var memoryProcessesCard: some View {
+        let rows = viewModel.filteredSortedProcesses
+        return card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            viewModel.isProcessesExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: viewModel.isProcessesExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Palette.secondaryInk)
+                                .frame(width: 14)
+                            Image(systemName: "list.bullet.rectangle.portrait")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Palette.accent)
+                            Text(L("进程"))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Palette.ink)
+                            Text("\(rows.count)")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Palette.accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Palette.accentSoft, in: Capsule())
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 8)
+
+                    if viewModel.isProcessesExpanded {
+                        HStack(spacing: 6) {
+                            Picker("", selection: $viewModel.processSortField) {
+                                ForEach(SystemProcessSortField.allCases) { field in
+                                    Text(L(field.titleKey)).tag(field)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .foregroundStyle(Palette.ink)
+                            .tint(Palette.accent)
+                            .frame(width: 82)
+                            .onChange(of: viewModel.processSortField) { _, field in
+                                viewModel.processSortAscending = field.defaultAscending
+                            }
+
+                            Button {
+                                viewModel.processSortAscending.toggle()
+                            } label: {
+                                Image(systemName: viewModel.processSortAscending ? "arrow.up" : "arrow.down")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Palette.secondaryInk)
+                                    .frame(width: 26, height: 26)
+                                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.75))
+                            }
+                            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6.5))
+                            .help(viewModel.processSortAscending ? L("当前升序，点击切换降序") : L("当前降序，点击切换升序"))
+
+                            Button {
+                                viewModel.refreshProcesses(showSpinner: true)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Palette.secondaryInk)
+                                    .frame(width: 26, height: 26)
+                                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.75))
+                            }
+                            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6.5))
+                            .help(L("刷新进程列表"))
+                        }
+                    } else {
+                        Text(L("点击展开查看与管理正在运行的进程"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+
+                if viewModel.isProcessesExpanded {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 7) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.muted)
+                            TextField(L("搜索进程名称、PID、用户或路径…"), text: $viewModel.processSearchQuery)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12))
+                            if !viewModel.processSearchQuery.isEmpty {
+                                Button { viewModel.processSearchQuery = "" } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Palette.muted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background(Palette.inputBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.75))
+                    }
+
+                    if let msg = viewModel.processActionMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: viewModel.processActionIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(viewModel.processActionIsError ? Palette.danger : Palette.success)
+                            Text(msg)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Palette.ink)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            (viewModel.processActionIsError ? Palette.danger.opacity(0.1) : Palette.emeraldSoft),
+                            in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        )
+                    }
+
+                    // Sortable column header bar
+                    HStack(spacing: 8) {
+                        processColumnHeader(L("名称"), field: .name, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        processColumnHeader("PID", field: .pid, alignment: .trailing)
+                            .frame(width: 62, alignment: .trailing)
+                        processColumnHeader("CPU", field: .cpu, alignment: .trailing)
+                            .frame(width: 66, alignment: .trailing)
+                        processColumnHeader(L("内存"), field: .memory, alignment: .trailing)
+                            .frame(width: 82, alignment: .trailing)
+                        Text(L("操作"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 116, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Palette.inputBg.opacity(0.75), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                    if viewModel.isLoadingProcesses && rows.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(L("正在读取系统进程…"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(Palette.secondaryInk)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                    } else if rows.isEmpty {
+                        Text(L("没有匹配的进程"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.muted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 3) {
+                                ForEach(rows.prefix(150)) { entry in
+                                    processRow(entry)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .frame(maxHeight: 360)
+                    }
+                }
+            }
+        }
+    }
+
+    private func processColumnHeader(_ title: String, field: SystemProcessSortField, alignment: Alignment) -> some View {
+        let active = viewModel.processSortField == field
+        return Button {
+            viewModel.setProcessSort(field)
+        } label: {
+            HStack(spacing: 3) {
+                if alignment == .trailing, active {
+                    Image(systemName: viewModel.processSortAscending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+                Text(title)
+                    .font(.system(size: 10.5, weight: active ? .bold : .semibold))
+                if alignment == .leading, active {
+                    Image(systemName: viewModel.processSortAscending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+            }
+            .foregroundStyle(active ? Palette.accent : Palette.muted)
+            .frame(maxWidth: .infinity, alignment: alignment)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func processRow(_ entry: SystemProcessEntry) -> some View {
+        let isCopied = viewModel.copiedPID == entry.pid
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 5) {
+                    Text(entry.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    if entry.isCurrentProcess {
+                        Text(L("当前"))
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(Palette.accentSoft, in: Capsule())
+                    }
+                }
+                Text("\(entry.user) · \(L(entry.stateDescriptionKey))")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { viewModel.openProcessDetail(entry) }
+
+            Text("\(entry.pid)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Palette.secondaryInk)
+                .frame(width: 62, alignment: .trailing)
+
+            Text(String(format: "%.1f%%", entry.cpuPercent))
+                .font(.system(size: 11, weight: entry.cpuPercent >= 25 ? .semibold : .regular, design: .monospaced))
+                .foregroundStyle(entry.cpuPercent >= 50 ? Palette.danger : (entry.cpuPercent >= 20 ? Palette.warning : Palette.secondaryInk))
+                .frame(width: 66, alignment: .trailing)
+
+            Text(SystemStatusSnapshot.formattedMemoryBytes(entry.memoryBytes))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 82, alignment: .trailing)
+
+            HStack(spacing: 4) {
+                processIconAction(symbol: "info.circle", help: L("查看详情")) {
+                    viewModel.openProcessDetail(entry)
+                }
+                processIconAction(
+                    symbol: isCopied ? "checkmark" : "doc.on.doc",
+                    tint: isCopied ? Palette.success : Palette.secondaryInk,
+                    help: L("复制 PID")
+                ) {
+                    viewModel.copyPID(entry.pid)
+                }
+                processIconAction(
+                    symbol: "stop.circle",
+                    tint: entry.isSystemProtected ? Palette.muted.opacity(0.45) : Palette.warning,
+                    disabled: entry.isSystemProtected,
+                    help: L("终止")
+                ) {
+                    viewModel.pendingProcessAction = .init(entry: entry, force: false)
+                }
+                processIconAction(
+                    symbol: "xmark.octagon",
+                    tint: entry.isSystemProtected ? Palette.muted.opacity(0.45) : Palette.danger,
+                    disabled: entry.isSystemProtected,
+                    help: L("强制结束")
+                ) {
+                    viewModel.pendingProcessAction = .init(entry: entry, force: true)
+                }
+            }
+            .frame(width: 116, alignment: .trailing)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Palette.inputBg.opacity(0.42), in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        .contextMenu {
+            Button(L("查看详情")) { viewModel.openProcessDetail(entry) }
+            Button(L("复制 PID")) { viewModel.copyPID(entry.pid) }
+            Divider()
+            Button(L("终止")) { viewModel.pendingProcessAction = .init(entry: entry, force: false) }
+                .disabled(entry.isSystemProtected)
+            Button(L("强制结束"), role: .destructive) { viewModel.pendingProcessAction = .init(entry: entry, force: true) }
+                .disabled(entry.isSystemProtected)
+        }
+    }
+
+    private func processIconAction(
+        symbol: String,
+        tint: Color = Palette.secondaryInk,
+        disabled: Bool = false,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+                .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.75))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+        .disabled(disabled)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private func memoryStatDot(color: Color, title: String, value: String) -> some View {
@@ -1218,6 +1697,174 @@ private struct FanGaugeView: View {
             Image(systemName: "fan.fill")
                 .font(.system(size: 26, weight: .semibold))
                 .foregroundStyle(Palette.ink.opacity(0.82))
+        }
+    }
+}
+
+private struct ProcessDetailSheet: View {
+    let detail: SystemProcessDetail
+    let onCopyPID: () -> Void
+    let onTerminate: () -> Void
+    let onForceKill: () -> Void
+    let onClose: () -> Void
+
+    private var appIcon: NSImage? {
+        if let bundlePath = detail.bundleURLPath {
+            return NSWorkspace.shared.icon(forFile: bundlePath)
+        }
+        if FileManager.default.fileExists(atPath: detail.entry.executablePath) {
+            return NSWorkspace.shared.icon(forFile: detail.entry.executablePath)
+        }
+        return nil
+    }
+
+    var body: some View {
+        let entry = detail.entry
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                if let appIcon {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 40, height: 40)
+                } else {
+                    Image(systemName: "gearshape.2.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Palette.accent)
+                        .frame(width: 40, height: 40)
+                        .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.name)
+                        .font(.system(size: 16, weight: .bold))
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text("PID \(entry.pid)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Palette.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Palette.accentSoft, in: Capsule())
+                        Text("\(L("用户"))：\(entry.user)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.secondaryInk)
+                        Text("· \(L(entry.stateDescriptionKey))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 26, height: 26)
+                        .background(Palette.controlBg, in: Circle())
+                        .overlay(Circle().stroke(Palette.line))
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 10) {
+                statBox(title: L("内存占用"), value: SystemStatusSnapshot.formattedMemoryBytes(entry.memoryBytes))
+                statBox(title: "RSS", value: SystemStatusSnapshot.formattedMemoryBytes(entry.rssBytes))
+                statBox(title: "CPU", value: String(format: "%.1f%%", entry.cpuPercent))
+                statBox(title: L("运行时长"), value: entry.elapsedTime)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                detailRow(L("父进程 (PPID)"), value: detail.parentName.map { "\($0) (\(entry.ppid))" } ?? "\(entry.ppid)")
+                if let bundleID = entry.bundleID, !bundleID.isEmpty {
+                    detailRow("Bundle ID", value: bundleID)
+                }
+                if let launchDate = detail.launchDate {
+                    detailRow(
+                        L("启动时间"),
+                        value: launchDate.formatted(.dateTime.year().month().day().hour().minute().second().locale(AppLanguage.stored.locale))
+                    )
+                }
+                detailRow(L("可执行路径"), value: entry.executablePath, monospaced: true)
+                detailRow(L("启动命令"), value: detail.commandLine, monospaced: true, multiline: true)
+            }
+            .padding(12)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.75))
+
+            HStack(spacing: 8) {
+                Button {
+                    onCopyPID()
+                } label: {
+                    Label(L("复制 PID"), systemImage: "doc.on.doc")
+                }
+                .buttonStyle(QuietButton())
+
+                if FileManager.default.fileExists(atPath: detail.bundleURLPath ?? entry.executablePath) {
+                    Button {
+                        let target = URL(fileURLWithPath: detail.bundleURLPath ?? entry.executablePath)
+                        NSWorkspace.shared.activateFileViewerSelecting([target])
+                    } label: {
+                        Label(L("在访达中显示"), systemImage: "folder")
+                    }
+                    .buttonStyle(QuietButton())
+                }
+
+                Spacer()
+
+                Button {
+                    onTerminate()
+                } label: {
+                    Label(L("终止"), systemImage: "stop.circle")
+                }
+                .buttonStyle(QuietButton())
+                .disabled(entry.isSystemProtected)
+
+                Button {
+                    onForceKill()
+                } label: {
+                    Label(L("强制结束"), systemImage: "xmark.octagon")
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(entry.isSystemProtected ? Palette.muted.opacity(0.4) : Palette.danger,
+                                    in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(entry.isSystemProtected)
+            }
+        }
+        .padding(18)
+        .frame(width: 540)
+        .background(Palette.background)
+        .foregroundStyle(Palette.ink)
+        .tint(Palette.accent)
+    }
+
+    private func statBox(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Palette.muted)
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.75))
+    }
+
+    private func detailRow(_ label: String, value: String, monospaced: Bool = false, multiline: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Palette.muted)
+            Text(value)
+                .font(monospaced ? .system(size: 11, design: .monospaced) : .system(size: 11.5))
+                .foregroundStyle(Palette.ink)
+                .textSelection(.enabled)
+                .lineLimit(multiline ? 4 : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

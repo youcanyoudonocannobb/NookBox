@@ -79,10 +79,16 @@ final class ToolboxPanel: NSWindow {
 
 struct ToolboxView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var pluginManager: PluginManager
     let onCopySuccess: () -> Void
+    var lockedTab: Tab? = nil
+    var nativeDescriptor: NativePluginDescriptor? = nil
+    var session: PluginRuntimeSession? = nil
+    var onTogglePin: ((Bool) -> Void)? = nil
 
     enum Tab: String, CaseIterable, Identifiable {
         case json
+        case markdown
         case encoding
         case qrcode
         case pdf
@@ -93,6 +99,7 @@ struct ToolboxView: View {
         var title: String {
             switch self {
             case .json: return "JSON"
+            case .markdown: return "Markdown"
             case .encoding: return "编码"
             case .qrcode: return "二维码"
             case .pdf: return "PDF"
@@ -103,6 +110,7 @@ struct ToolboxView: View {
         var symbol: String {
             switch self {
             case .json: return "curlybraces"
+            case .markdown: return "doc.plaintext"
             case .encoding: return "arrow.left.arrow.right"
             case .qrcode: return "qrcode"
             case .pdf: return "doc.richtext"
@@ -200,8 +208,24 @@ struct ToolboxView: View {
     @StoredState private var qrError: String?
     @FocusState private var searchInputFocused: Bool
 
+    private var visibleTabs: [Tab] {
+        if let lockedTab { return [lockedTab] }
+        return Tab.allCases.filter { candidate in
+            guard let nativeID = NativePluginID.fromToolboxTabRawValue(candidate.rawValue) else {
+                return true
+            }
+            return pluginManager.isNativeEnabled(nativeID)
+        }
+    }
+
+    private var activeTab: Tab? {
+        if let lockedTab { return lockedTab }
+        if visibleTabs.contains(tab) { return tab }
+        return visibleTabs.first
+    }
+
     private var tabOptions: [MSnipSegmentOption<Tab>] {
-        Tab.allCases.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
+        visibleTabs.map { MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol) }
     }
 
     private var jsonSubModeOptions: [MSnipSegmentOption<JSONSubMode>] {
@@ -265,27 +289,60 @@ struct ToolboxView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if lockedTab != nil, let descriptor = nativeDescriptor, let session, let onTogglePin {
+                NativePluginTitleBar(
+                    title: descriptor.manifest.localizedName,
+                    symbol: descriptor.manifest.symbol,
+                    accentColor: descriptor.manifest.accentColor,
+                    session: session,
+                    onTogglePin: onTogglePin
+                )
+            } else {
+                header
+            }
             Rectangle().fill(Palette.line).frame(height: 1)
-            switch tab {
-            case .json: jsonPane
-            case .encoding: encodingPane
-            case .qrcode: qrCodePane
-            case .pdf: PDFToolboxView(model: model)
-            case .watermark: ImageWatermarkView(model: model)
-            case .codeConvert: CodeConverterView(model: model, onCopySuccess: onCopySuccess)
+            if let currentTab = activeTab {
+                switch currentTab {
+                case .json: jsonPane
+                case .markdown: MarkdownToolboxView(model: model, onCopySuccess: onCopySuccess)
+                case .encoding: encodingPane
+                case .qrcode: qrCodePane
+                case .pdf: PDFToolboxView(model: model)
+                case .watermark: ImageWatermarkView(model: model)
+                case .codeConvert: CodeConverterView(model: model, onCopySuccess: onCopySuccess)
+                }
+            } else {
+                emptyToolboxState
             }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 760, minHeight: 500)
+        .frame(
+            minWidth: lockedTab == nil ? 820 : 680,
+            minHeight: lockedTab == nil ? 520 : 460
+        )
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
         .animation(nil, value: tab)
+        .onAppear {
+            if let lockedTab {
+                tab = lockedTab
+            } else if !visibleTabs.contains(tab), let first = visibleTabs.first {
+                tab = first
+            }
+        }
+        .onChange(of: pluginManager.enabledNativeIDs) { _, _ in
+            guard lockedTab == nil else { return }
+            if !visibleTabs.contains(tab), let first = visibleTabs.first {
+                tab = first
+            }
+        }
         .onChange(of: model.requestedToolboxTab, initial: true) { _, requested in
-            guard let requested, let target = Tab(rawValue: requested) else { return }
-            tab = target
+            guard lockedTab == nil, let requested, let target = Tab(rawValue: requested) else { return }
+            if visibleTabs.contains(target) {
+                tab = target
+            }
             model.requestedToolboxTab = nil
         }
         .onChange(of: tab) { _, _ in
@@ -294,24 +351,51 @@ struct ToolboxView: View {
         .onDisappear {
             ToolboxPanel.dismissColorPanelIfVisible()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .toolboxFindRequested)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .toolboxFindRequested)) { note in
+            guard isKeyToolboxNotification(note), activeTab == .json else { return }
             openSearch()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .toolboxFindNextRequested)) { _ in
-            guard tab == .json else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .toolboxFindNextRequested)) { note in
+            guard isKeyToolboxNotification(note), activeTab == .json else { return }
             if !isSearchVisible { openSearch() }
             else { stepSearchMatch(forward: true) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .toolboxFindPrevRequested)) { _ in
-            guard tab == .json else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .toolboxFindPrevRequested)) { note in
+            guard isKeyToolboxNotification(note), activeTab == .json else { return }
             if !isSearchVisible { openSearch() }
             else { stepSearchMatch(forward: false) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .toolboxEscapeRequested)) { _ in
-            if tab == .json && isSearchVisible {
-                closeSearch()
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .toolboxEscapeRequested)) { note in
+            guard isKeyToolboxNotification(note), activeTab == .json, isSearchVisible else { return }
+            closeSearch()
         }
+    }
+
+    private func isKeyToolboxNotification(_ note: Notification) -> Bool {
+        guard let sender = note.object as? NSWindow else { return true }
+        return sender.isKeyWindow
+    }
+
+    private var emptyToolboxState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "puzzlepiece.extension")
+                .font(.system(size: 32, weight: .light))
+                .foregroundStyle(Palette.muted)
+            Text(L("所有工具箱原生插件均已停用"))
+                .font(.system(size: 14, weight: .semibold))
+            Text(L("前往插件中心可按需重新启用 JSON、Markdown、编码、二维码、PDF、水印或语言转换插件，并支持单窗口打开。"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(Palette.secondaryInk)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            Button {
+                model.showPlugins?()
+            } label: {
+                Label(L("前往插件中心"), systemImage: "puzzlepiece.extension")
+            }
+            .buttonStyle(ToolboxAccentStyle())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var header: some View {
@@ -331,7 +415,33 @@ struct ToolboxView: View {
 
             Spacer(minLength: 10)
 
-            MSnipSegmentedControl(options: tabOptions, selection: $tab, compact: true)
+            if !tabOptions.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    MSnipSegmentedControl(options: tabOptions, selection: $tab, compact: true)
+                    HorizontalWheelScrollView(showsIndicators: false) {
+                        MSnipSegmentedControl(options: tabOptions, selection: $tab, compact: true)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let currentTab = activeTab,
+                   let nativeID = NativePluginID.fromToolboxTabRawValue(currentTab.rawValue) {
+                    Button {
+                        model.openPluginByID?(nativeID.rawValue)
+                    } label: {
+                        Image(systemName: "macwindow.badge.plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .frame(width: 28, height: 28)
+                            .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 7))
+                    .help(L("在独立窗口中打开当前插件"))
+                    .accessibilityLabel(L("在独立窗口中打开当前插件"))
+                }
+            }
         }
         .padding(.trailing, 18)
         .frame(height: 50)

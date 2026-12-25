@@ -186,6 +186,7 @@ enum LauncherActiveMode: Equatable, Hashable {
 
 enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     case toolbox
+    case markdownEditor
     case qrGenerator
     case pdfTools
     case imageWatermark
@@ -199,14 +200,32 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     case recordGIF
     case clipboard
     case quickActions
+    case plugins
     case textTranslate
     case settings
 
     var id: String { rawValue }
 
+    /// Native plugin corresponding to this legacy launcher action, if any.
+    var linkedNativePluginID: NativePluginID? {
+        switch self {
+        case .markdownEditor: return .markdown
+        case .qrGenerator: return .qrcode
+        case .pdfTools: return .pdf
+        case .imageWatermark: return .watermark
+        case .codeConverter: return .codeConvert
+        case .colorPicker: return .colorPicker
+        case .clipboard: return .clipboard
+        case .quickActions: return .quickActions
+        case .textTranslate: return .textTranslation
+        default: return nil
+        }
+    }
+
     var title: String {
         switch self {
         case .toolbox: return L("工具箱")
+        case .markdownEditor: return L("Markdown 编辑与查看")
         case .qrGenerator: return L("二维码生成")
         case .pdfTools: return L("PDF 工具")
         case .imageWatermark: return L("图片去水印 / 加水印")
@@ -220,6 +239,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         case .recordGIF: return L("录制 GIF 动图")
         case .clipboard: return L("剪贴板历史")
         case .quickActions: return L("快捷操作")
+        case .plugins: return L("插件中心")
         case .textTranslate: return L("文字翻译")
         case .settings: return L("偏好设置")
         }
@@ -227,7 +247,8 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .toolbox: return L("JSON、Base64、URL 与编码转换")
+        case .toolbox: return L("JSON、Markdown、Base64、URL 与编码转换")
+        case .markdownEditor: return L("分栏实时预览、格式工具栏、大纲目录与 HTML/PDF 导出")
         case .qrGenerator: return L("输入链接或文本，自定义样式生成二维码")
         case .pdfTools: return L("文件转 PDF（图片/Word/Markdown/文本）与修改 PDF 页面/批注/水印")
         case .imageWatermark: return L("涂抹或框选去除图片水印，或添加文字与 Logo 水印")
@@ -241,6 +262,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         case .recordGIF: return L("框选区域录制轻量 GIF 动图")
         case .clipboard: return L("搜索并粘贴最近的剪贴板记录")
         case .quickActions: return L("管理自定义快捷操作与测试数据")
+        case .plugins: return L("搜索、下载安装与导入扩展插件，并可在启动台单独窗口打开")
         case .textTranslate: return L("打开双栏文本翻译窗口")
         case .settings: return L("配置快捷键、翻译服务与右键增强")
         }
@@ -249,6 +271,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .toolbox: return "wrench.and.screwdriver"
+        case .markdownEditor: return "doc.plaintext"
         case .qrGenerator: return "qrcode"
         case .pdfTools: return "doc.richtext"
         case .imageWatermark: return "drop.halffull"
@@ -262,6 +285,7 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         case .recordGIF: return "sparkles.rectangle.stack"
         case .clipboard: return "doc.on.clipboard"
         case .quickActions: return "bolt.fill"
+        case .plugins: return "puzzlepiece.extension"
         case .textTranslate: return "globe"
         case .settings: return "gearshape"
         }
@@ -271,6 +295,8 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
         switch self {
         case .toolbox:
             return ["json", "工具箱", "编码", "解码", "diff", "比对", "文本比对", "代码比对", "toolbox", "gjx"]
+        case .markdownEditor:
+            return ["md", "markdown", "md查看", "md编辑", "markdown编辑器", "文档查看", "文档编写"]
         case .qrGenerator:
             return ["qr", "qrcode", "二维码", "生成二维码", "链接转二维码", "ewm", "草料"]
         case .pdfTools:
@@ -297,6 +323,8 @@ enum LauncherBuiltinAction: String, CaseIterable, Identifiable {
             return ["剪贴板", "剪切板", "剪贴板历史", "clipboard", "cb", "jtb"]
         case .quickActions:
             return ["快捷操作", "测试数据", "quickactions", "kjcz"]
+        case .plugins:
+            return ["plugin", "plugins", "插件", "插件中心", "插件市场", "导入插件", "cj"]
         case .textTranslate:
             return ["文字翻译", "文本翻译", "翻译", "translate", "fy"]
         case .settings:
@@ -361,6 +389,7 @@ struct QuickToolView: View {
     @StoredState private var shrinkTask: Task<Void, Never>?
     @StoredState private var keyMonitor: Any?
     @StateObject private var index = LauncherIndex.shared
+    @ObservedObject private var pluginManager = PluginManager.shared
     @FocusState private var inputFocused: Bool
 
     static let panelWidth: CGFloat = 640
@@ -376,6 +405,8 @@ struct QuickToolView: View {
         case custom(CustomQuickAction)
         case modeEntry(LauncherActiveMode)
         case entry(LauncherEntry)
+        case nativePlugin(NativePluginDescriptor)
+        case plugin(InstalledPlugin)
         case systemSetting(SystemSettingEntry)
         case builtin(LauncherBuiltinAction)
         case system(SystemPowerAction)
@@ -393,6 +424,8 @@ struct QuickToolView: View {
             case .custom(let action): return "custom.\(action.id.uuidString)"
             case .modeEntry(let mode): return mode.id
             case .entry(let entry): return entry.id
+            case .nativePlugin(let descriptor): return "native.\(descriptor.id)"
+            case .plugin(let plugin): return "plugin.\(plugin.id)"
             case .systemSetting(let entry): return "syssetting.\(entry.id)"
             case .builtin(let action): return "builtin.\(action.id)"
             case .system(let action): return "system.\(action.id)"
@@ -588,7 +621,8 @@ struct QuickToolView: View {
         }
 
         // 7. Exact custom action keyword (`testuser`) wins over everything below.
-        if let action = model.customQuickAction(matching: trimmedQuery) {
+        if pluginManager.isNativeEnabled(.quickActions),
+           let action = model.customQuickAction(matching: trimmedQuery) {
             return [.custom(action)]
         }
 
@@ -608,22 +642,38 @@ struct QuickToolView: View {
             if case .random(.timestamp) = invocation.command {
                 combined.append(.modeEntry(.timestamp))
             }
-            combined += matchingCustomActions.map(Row.custom)
+            if pluginManager.isNativeEnabled(.quickActions) {
+                combined += matchingCustomActions.map(Row.custom)
+            }
             combined += index.matchingApplications(trimmedQuery, limit: 3, allowFuzzy: false).map(Row.entry)
             return combined
         }
 
         let lower = trimmedQuery.lowercased()
-        if lower == "json" || lower == "工具箱" {
+        if lower == "json" {
+            if pluginManager.isNativeEnabled(.json),
+               let desc = pluginManager.nativeDescriptor(for: .json) {
+                return [.nativePlugin(desc)]
+            }
+        }
+        if lower == "工具箱" || lower == "toolbox" {
             return [.builtin(.toolbox)]
         }
 
-        let builtins = LauncherBuiltinAction.matching(trimmedQuery)
-        let exactQR = builtins.first == .qrGenerator && LauncherBuiltinAction.qrGenerator.keywords.contains(lower)
-        let exactPDF = builtins.contains(.pdfTools) && LauncherBuiltinAction.pdfTools.keywords.contains(lower)
-        let exactWatermark = builtins.contains(.imageWatermark) && LauncherBuiltinAction.imageWatermark.keywords.contains(lower)
-        let exactCodeConvert = builtins.contains(.codeConverter) && LauncherBuiltinAction.codeConverter.keywords.contains(lower)
-        let exactColorPicker = builtins.contains(.colorPicker) && LauncherBuiltinAction.colorPicker.keywords.contains(lower)
+        let nativePluginMatches = pluginManager.matchingEnabledNativePlugins(trimmedQuery, limit: 6)
+        let matchedNativeIDs = Set(nativePluginMatches.map(\.nativeID))
+        let builtins = LauncherBuiltinAction.matching(trimmedQuery).filter { action in
+            if action == .toolbox && pluginManager.enabledToolboxTabRawValues.isEmpty {
+                return false
+            }
+            if let linked = action.linkedNativePluginID {
+                if !pluginManager.isNativeEnabled(linked) { return false }
+                if matchedNativeIDs.contains(linked) { return false }
+            }
+            return true
+        }
+        let exactPlugins = builtins.contains(.plugins) && LauncherBuiltinAction.plugins.keywords.contains(lower)
+        let pluginMatches = pluginManager.matchingInstalledPlugins(trimmedQuery, limit: 6)
         let systemMatches = SystemPowerAction.matches(for: trimmedQuery)
         let highPrioritySystem = systemMatches.filter(\.isHighPriority)
         let otherSystem = systemMatches.filter { !$0.isHighPriority }
@@ -632,22 +682,22 @@ struct QuickToolView: View {
         let otherSettings = settingMatches.filter { !$0.isHighPriority }
 
         var result: [Row] = []
-        if exactColorPicker {
-            result.append(.builtin(.colorPicker))
+        if exactPlugins {
+            result.append(.builtin(.plugins))
         }
-        if exactPDF {
-            result.append(.builtin(.pdfTools))
+        // Promote exact-keyword native plugin matches right to the top.
+        let promotedNatives = nativePluginMatches.filter { desc in
+            desc.manifest.matchScore(for: trimmedQuery) == 0
         }
-        if exactWatermark {
-            result.append(.builtin(.imageWatermark))
+        let otherNatives = nativePluginMatches.filter { desc in
+            desc.manifest.matchScore(for: trimmedQuery) != 0
         }
-        if exactCodeConvert {
-            result.append(.builtin(.codeConverter))
+        result += promotedNatives.map(Row.nativePlugin)
+        result += pluginMatches.map(Row.plugin)
+        result += otherNatives.map(Row.nativePlugin)
+        if pluginManager.isNativeEnabled(.quickActions) {
+            result += matchingCustomActions.map(Row.custom)
         }
-        if exactQR {
-            result.append(.builtin(.qrGenerator))
-        }
-        result += matchingCustomActions.map(Row.custom)
         result += model.matchingQuickURLBookmarks(trimmedQuery).prefix(4).map(Row.bookmark)
         result += highPrioritySystem.prefix(4).map { .system($0.action) }
         let entryModes = LauncherActiveMode.matchingEntryModes(trimmedQuery)
@@ -664,18 +714,9 @@ struct QuickToolView: View {
         result += nonExactApps.map(Row.entry)
         result += otherSystem.prefix(2).map { .system($0.action) }
         result += otherSettings.prefix(4).map { .systemSetting($0.entry) }
-        let promotedBuiltins: Set<LauncherBuiltinAction> = Set(
-            [
-                exactColorPicker ? .colorPicker : nil,
-                exactPDF ? .pdfTools : nil,
-                exactWatermark ? .imageWatermark : nil,
-                exactCodeConvert ? .codeConverter : nil,
-                exactQR ? .qrGenerator : nil
-            ].compactMap { $0 }
-        )
-        let remainingBuiltins = promotedBuiltins.isEmpty
-            ? builtins
-            : builtins.filter { !promotedBuiltins.contains($0) }
+        let remainingBuiltins = exactPlugins
+            ? builtins.filter { $0 != .plugins }
+            : builtins
         result += remainingBuiltins.prefix(2).map(Row.builtin)
         let appPaths = Set(appMatches.map(\.url.path))
         let localFileMatches = mergedLocalFiles(limit: maximumEntries, allowSingleCharacter: false, excludeApps: true)
@@ -1239,6 +1280,26 @@ struct QuickToolView: View {
             )
         case .entry(let entry):
             entryRow(entry, index: rowIndex)
+        case .nativePlugin(let descriptor):
+            actionCardRow(
+                index: rowIndex,
+                symbol: descriptor.manifest.symbol,
+                title: descriptor.manifest.localizedName,
+                badge: L("原生插件"),
+                detail: descriptor.manifest.localizedDescription,
+                trailingText: nil,
+                actionLabel: L(descriptor.openButtonTitleKey)
+            )
+        case .plugin(let plugin):
+            actionCardRow(
+                index: rowIndex,
+                symbol: plugin.manifest.symbol,
+                title: plugin.manifest.localizedName,
+                badge: L("Web 插件"),
+                detail: plugin.manifest.localizedDescription.isEmpty ? plugin.manifest.id : plugin.manifest.localizedDescription,
+                trailingText: nil,
+                actionLabel: L("打开")
+            )
         case .systemSetting(let entry):
             systemSettingRow(entry, index: rowIndex)
         case .builtin(let action):
@@ -1759,6 +1820,20 @@ struct QuickToolView: View {
                 // of reactivating the previous app behind it.
                 onClose(false)
             }
+        case .nativePlugin(let descriptor):
+            if descriptor.nativeID == .colorPicker {
+                onClose(true)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(70))
+                    model.openPluginByID?(NativePluginID.colorPicker.rawValue)
+                }
+            } else {
+                onClose(false)
+                model.openPluginByID?(descriptor.id)
+            }
+        case .plugin(let plugin):
+            onClose(false)
+            model.openPluginByID?(plugin.id)
         case .systemSetting(let entry):
             if let error = SystemSettingsOpener.open(entry) {
                 errorMessage = error
@@ -1821,21 +1896,20 @@ struct QuickToolView: View {
         case .toolbox:
             model.showToolbox?()
             onClose(false)
+        case .markdownEditor:
+            model.openPluginByID?(NativePluginID.markdown.rawValue)
+            onClose(false)
         case .qrGenerator:
-            model.requestedToolboxTab = "qrcode"
-            model.showToolbox?()
+            model.openPluginByID?(NativePluginID.qrcode.rawValue)
             onClose(false)
         case .pdfTools:
-            model.requestedToolboxTab = "pdf"
-            model.showToolbox?()
+            model.openPluginByID?(NativePluginID.pdf.rawValue)
             onClose(false)
         case .imageWatermark:
-            model.requestedToolboxTab = "watermark"
-            model.showToolbox?()
+            model.openPluginByID?(NativePluginID.watermark.rawValue)
             onClose(false)
         case .codeConverter:
-            model.requestedToolboxTab = "codeConvert"
-            model.showToolbox?()
+            model.openPluginByID?(NativePluginID.codeConvert.rawValue)
             onClose(false)
         case .colorPicker:
             onClose(true)
@@ -1849,6 +1923,9 @@ struct QuickToolView: View {
         case .quickActions:
             model.showQuickActions?()
             onClose(false)
+        case .plugins:
+            onClose(false)
+            model.showPlugins?()
         case .textTranslate:
             onClose(false)
             model.startTextTranslation()
@@ -1914,7 +1991,6 @@ struct QuickToolView: View {
             return
         }
         errorMessage = nil
-        onClose(true)
     }
 
     private func moveSelection(_ delta: Int) {

@@ -104,7 +104,7 @@ struct CodeConverterView: View {
     // MARK: - Presets
 
     private var presetStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        HorizontalWheelScrollView(showsIndicators: false) {
             HStack(spacing: 6) {
                 Text(L("常用预设"))
                     .font(.system(size: 11, weight: .semibold))
