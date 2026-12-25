@@ -556,6 +556,7 @@ struct FinderActionsChecks {
             ("tar_7z_and_failed_extraction", archiveFormatsAndFailedExtraction),
             ("extended_file_formats_and_permanent_delete", extendedFormatsAndPermanentDelete),
             ("custom_extension_and_hidden_files_actions", customExtensionAndHiddenFiles),
+            ("extended_right_click_actions_and_garbled_fix", extendedRightClickActions),
         ]
         var passed = 0
         for (name, run) in cases {
@@ -605,6 +606,93 @@ struct FinderActionsChecks {
             let dotfile = try FinderFiles.createCustom(named: "", extension: ".env", at: dest, in: grant)
             try check(dotfile.lastPathComponent == ".env", "Unexpected created dotfile: \(dotfile.lastPathComponent)")
             try check(FileManager.default.fileExists(atPath: dotfile.path), "Dotfile must exist on disk")
+        }
+    }
+
+    static func extendedRightClickActions() async throws {
+        try await withFixture { root in
+            let fm = FileManager.default
+            let grant = try FinderFiles.grant(for: root)
+            let fileA = root.appendingPathComponent("季度报告.xlsx")
+            try Data("hello-nookbox".utf8).write(to: fileA)
+
+            // 1. Route roundtrip for all new Finder actions
+            let newItemActions: [FinderAction] = [
+                .cut, .sendShortcutToDesktop, .airDrop, .newFolderFromName, .showFileInfo,
+                .setCustomIcon, .resetIcon, .grantWritePermission, .hideItems, .unhideItems,
+                .toggleExtensionHidden, .fixGarbledNames
+            ] + FinderFolderIconPreset.allCases.map { .setIconPreset($0) }
+            for action in newItemActions {
+                let req = try grant.scope.request(action, for: [fileA]).unwrap()
+                try check(try FinderActionRequest(url: req.url.unwrap()) == req, "Action \(action) must round-trip")
+            }
+            let pasteReq = try grant.scope.request(.pasteCut, for: [root]).unwrap()
+            try check(try FinderActionRequest(url: pasteReq.url.unwrap()) == pasteReq, "pasteCut must round-trip")
+
+            // 2. FinderMenuSettings cutItemCount roundtrip
+            let settings = FinderMenuSettings(scope: grant.scope, language: .simplifiedChinese, depth: .two,
+                                              favorites: [], apps: [], cutItemCount: 3)
+            let decoded = try PropertyListDecoder().decode(FinderMenuSettings.self,
+                                                           from: PropertyListEncoder().encode(settings))
+            try check(decoded.cutItemCount == 3, "cutItemCount must round-trip in FinderMenuSettings")
+
+            // 3. File info & SHA-256 / MD5 checksums
+            let itemA = try FinderFiles.item(at: grant.scope.relativePath(to: fileA).unwrap(), in: grant)
+            let info = try FinderFiles.inspectFileInfo(item: itemA, in: grant)
+            try check(info.totalBytes == 13 && info.sha256Hex?.count == 64 && info.md5Hex?.count == 32,
+                      "File info must compute size, MD5, and SHA-256")
+
+            // 4. Send shortcut to desktop (isolated temp desktop dir)
+            let fakeDesktop = root.appendingPathComponent("Desktop", isDirectory: true)
+            try fm.createDirectory(at: fakeDesktop, withIntermediateDirectories: true)
+            let shortcuts = try FinderFiles.sendShortcutsToDesktop(items: [itemA], in: grant, desktopURL: fakeDesktop)
+            try check(shortcuts.count == 1 && fm.fileExists(atPath: shortcuts[0].path),
+                      "Shortcut must be created in destination desktop directory")
+
+            // 5. Grant write permission restores write bit on read-only file
+            chmod(fileA.path, 0o444)
+            let freshA = try FinderFiles.item(at: grant.scope.relativePath(to: fileA).unwrap(), in: grant)
+            _ = try FinderFiles.grantWritePermission(items: [freshA], in: grant)
+            var st = stat()
+            lstat(fileA.path, &st)
+            try check((st.st_mode & S_IWUSR) != 0, "grantWritePermission must set user write bit")
+
+            // 6. Hide / unhide per-item flag & extension visibility toggle
+            let refreshed = try FinderFiles.item(at: grant.scope.relativePath(to: fileA).unwrap(), in: grant)
+            _ = try FinderFiles.setItemsHidden(true, items: [refreshed], in: grant)
+            try check((try URL(fileURLWithPath: fileA.path).resourceValues(forKeys: [.isHiddenKey]).isHidden) == true, "Item must be hidden")
+            _ = try FinderFiles.setItemsHidden(false, items: [refreshed], in: grant)
+            try check((try URL(fileURLWithPath: fileA.path).resourceValues(forKeys: [.isHiddenKey]).isHidden) == false, "Item must be unhidden")
+
+            let extResult = try FinderFiles.toggleExtensionsHidden(items: [refreshed], in: grant)
+            try check(extResult.hidden && extResult.count == 1, "Extension should now be hidden")
+            try check((try URL(fileURLWithPath: fileA.path).resourceValues(forKeys: [.hasHiddenExtensionKey]).hasHiddenExtension) == true,
+                      "hasHiddenExtension resource flag must be true")
+
+            // 7. New folder from filename moves the selected file into stem folder
+            let movedFolder = try FinderFiles.newFolderFromName(items: [refreshed], in: grant)
+            try check(movedFolder.lastPathComponent == "季度报告", "Folder should use file stem")
+            try check(fm.fileExists(atPath: movedFolder.appendingPathComponent("季度报告.xlsx").path),
+                      "Original file should be moved inside stem folder")
+
+            // 8. Garbled filename detection (GB18030-as-Latin1 & UTF8-as-Latin1)
+            let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            ))
+            let gbkBytes = "中文测试.xlsx".data(using: gb18030)!
+            let garbledGBK = String(data: gbkBytes, encoding: .isoLatin1)!
+            let fixedGBK = FinderFiles.suggestGarbledNameFix(for: garbledGBK)
+            try check(fixedGBK?.fixed == "中文测试.xlsx", "GBK mojibake fix failed: \(String(describing: fixedGBK))")
+
+            let utf8Bytes = "项目文档.pdf".data(using: .utf8)!
+            let garbledUTF8 = String(data: utf8Bytes, encoding: .isoLatin1)!
+            let fixedUTF8 = FinderFiles.suggestGarbledNameFix(for: garbledUTF8)
+            try check(fixedUTF8?.fixed == "项目文档.pdf", "UTF-8 mojibake fix failed: \(String(describing: fixedUTF8))")
+
+            try check(FinderFiles.suggestGarbledNameFix(for: "正常中文文件名.txt") == nil,
+                      "Valid Chinese filename must not be flagged as garbled")
+            try check(FinderFiles.suggestGarbledNameFix(for: "readme-2026.md") == nil,
+                      "Pure ASCII filename must not be flagged as garbled")
         }
     }
 }

@@ -1,6 +1,11 @@
 import AppKit
+import AudioToolbox
+import Carbon
+import CoreAudio
+import CoreWLAN
 import Darwin
 import Foundation
+import IOBluetooth
 import IOKit
 import IOKit.ps
 
@@ -704,4 +709,431 @@ enum SystemProcessMonitor {
         let reason = String(cString: strerror(errCode))
         return (false, String(format: L("结束进程失败：%@"), reason))
     }
+}
+
+// MARK: - Quick System Controls (Wi-Fi / Bluetooth / Audio / Input Source)
+
+enum SystemSettingsDeepLinks {
+    static let battery = "x-apple.systempreferences:com.apple.Battery-Settings.extension"
+    static let wifi = "x-apple.systempreferences:com.apple.wifi-settings-extension"
+    static let bluetooth = "x-apple.systempreferences:com.apple.BluetoothSettings"
+    static let sound = "x-apple.systempreferences:com.apple.Sound-Settings.extension"
+    static let keyboard = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+
+    @MainActor
+    static func open(_ urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+        NSWorkspace.shared.open(url)
+    }
+}
+
+struct SystemWiFiSnapshot: Equatable, Sendable {
+    var isAvailable: Bool = false
+    var isPoweredOn: Bool = false
+    var isConnected: Bool = false
+    var interfaceName: String?
+    var ssid: String?
+    var rssi: Int = 0
+}
+
+enum SystemWiFiControls {
+    static func read() -> SystemWiFiSnapshot {
+        guard let iface = CWWiFiClient.shared().interface() else {
+            return SystemWiFiSnapshot()
+        }
+        let power = iface.powerOn()
+        let ssid = iface.ssid()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rssi = iface.rssiValue()
+        let connected = power && (iface.wlanChannel() != nil || rssi != 0 || (ssid?.isEmpty == false))
+        return SystemWiFiSnapshot(
+            isAvailable: true,
+            isPoweredOn: power,
+            isConnected: connected,
+            interfaceName: iface.interfaceName,
+            ssid: (ssid?.isEmpty == false) ? ssid : nil,
+            rssi: connected ? rssi : 0
+        )
+    }
+
+    static func setPower(_ enabled: Bool) -> Bool {
+        guard let iface = CWWiFiClient.shared().interface() else { return false }
+        do {
+            try iface.setPower(enabled)
+            return true
+        } catch {
+            guard let bsd = iface.interfaceName else { return false }
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+            proc.arguments = ["-setairportpower", bsd, enabled ? "on" : "off"]
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                return proc.terminationStatus == 0
+            } catch {
+                return false
+            }
+        }
+    }
+}
+
+struct SystemBluetoothDevice: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let isConnected: Bool
+}
+
+struct SystemBluetoothSnapshot: Equatable, Sendable {
+    var isAvailable: Bool = false
+    var isPoweredOn: Bool = false
+    var pairedDevices: [SystemBluetoothDevice] = []
+
+    var connectedDevices: [SystemBluetoothDevice] {
+        pairedDevices.filter(\.isConnected)
+    }
+}
+
+enum SystemBluetoothControls {
+    private typealias GetPowerFn = @convention(c) () -> Int32
+    private typealias SetPowerFn = @convention(c) (Int32) -> Void
+
+    private static let symbols: (get: GetPowerFn?, set: SetPowerFn?) = {
+        guard let handle = dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth", RTLD_LAZY) else {
+            return (nil, nil)
+        }
+        let getPtr = dlsym(handle, "IOBluetoothPreferenceGetControllerPowerState")
+        let setPtr = dlsym(handle, "IOBluetoothPreferenceSetControllerPowerState")
+        let getFn = getPtr.map { unsafeBitCast($0, to: GetPowerFn.self) }
+        let setFn = setPtr.map { unsafeBitCast($0, to: SetPowerFn.self) }
+        return (getFn, setFn)
+    }()
+
+    static func read() -> SystemBluetoothSnapshot {
+        let controller = IOBluetoothHostController.default()
+        let powered: Bool
+        if let getFn = symbols.get {
+            powered = getFn() != 0
+        } else if let controller {
+            powered = controller.powerState == kBluetoothHCIPowerStateON
+        } else {
+            return SystemBluetoothSnapshot()
+        }
+
+        let available = controller != nil || symbols.get != nil
+        let rawDevices = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+        var seen = Set<String>()
+        var devices: [SystemBluetoothDevice] = []
+        for dev in rawDevices {
+            guard let address = dev.addressString, !address.isEmpty,
+                  seen.insert(address).inserted else { continue }
+            let name = (dev.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                ?? address
+            devices.append(SystemBluetoothDevice(
+                id: address,
+                name: name,
+                isConnected: powered && dev.isConnected()
+            ))
+        }
+        devices.sort { lhs, rhs in
+            if lhs.isConnected != rhs.isConnected { return lhs.isConnected }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+        return SystemBluetoothSnapshot(
+            isAvailable: available,
+            isPoweredOn: powered,
+            pairedDevices: Array(devices.prefix(12))
+        )
+    }
+
+    static func setPower(_ enabled: Bool) -> Bool {
+        guard let setFn = symbols.set else { return false }
+        setFn(enabled ? 1 : 0)
+        return true
+    }
+
+    static func toggleDeviceConnection(address: String) -> Bool {
+        let rawDevices = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+        guard let device = rawDevices.first(where: { $0.addressString == address }) else {
+            return false
+        }
+        if device.isConnected() {
+            return device.closeConnection() == kIOReturnSuccess
+        } else {
+            return device.openConnection() == kIOReturnSuccess
+        }
+    }
+}
+
+struct SystemAudioOutputDevice: Identifiable, Equatable, Sendable {
+    let id: AudioObjectID
+    let name: String
+    let isDefault: Bool
+}
+
+struct SystemAudioSnapshot: Equatable, Sendable {
+    var volume: Double = 0
+    var isMuted: Bool = false
+    var canControlVolume: Bool = false
+    var defaultDeviceID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
+    var defaultDeviceName: String = ""
+    var outputDevices: [SystemAudioOutputDevice] = []
+
+    var effectivePercent: Int {
+        if isMuted { return 0 }
+        return Int((min(max(volume, 0), 1) * 100).rounded())
+    }
+}
+
+enum SystemAudioControls {
+    static func read() -> SystemAudioSnapshot {
+        let defaultID = defaultOutputDeviceID()
+        let devices = listOutputDevices(defaultID: defaultID)
+        let defaultName = devices.first(where: { $0.id == defaultID })?.name ?? ""
+        guard defaultID != AudioObjectID(kAudioObjectUnknown) else {
+            return SystemAudioSnapshot(outputDevices: devices)
+        }
+        let vol = readVolume(for: defaultID)
+        let muted = readMuted(for: defaultID)
+        return SystemAudioSnapshot(
+            volume: vol ?? 0,
+            isMuted: muted,
+            canControlVolume: vol != nil,
+            defaultDeviceID: defaultID,
+            defaultDeviceName: defaultName,
+            outputDevices: devices
+        )
+    }
+
+    static func setVolume(_ newVolume: Double) -> Bool {
+        let deviceID = defaultOutputDeviceID()
+        guard deviceID != AudioObjectID(kAudioObjectUnknown) else { return false }
+        var clamped = Float32(min(max(newVolume, 0), 1))
+        let size = UInt32(MemoryLayout<Float32>.size)
+
+        var virtualAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectHasProperty(deviceID, &virtualAddr),
+           AudioObjectSetPropertyData(deviceID, &virtualAddr, 0, nil, size, &clamped) == noErr {
+            if clamped > 0.001 {
+                _ = setMuted(false, deviceID: deviceID)
+            }
+            return true
+        }
+
+        var wrote = false
+        for element: UInt32 in [0, 1, 2] {
+            var scalarAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: element
+            )
+            if AudioObjectHasProperty(deviceID, &scalarAddr),
+               AudioObjectSetPropertyData(deviceID, &scalarAddr, 0, nil, size, &clamped) == noErr {
+                wrote = true
+            }
+        }
+        if wrote && clamped > 0.001 {
+            _ = setMuted(false, deviceID: deviceID)
+        }
+        return wrote
+    }
+
+    static func setMuted(_ muted: Bool, deviceID explicitID: AudioObjectID? = nil) -> Bool {
+        let deviceID = explicitID ?? defaultOutputDeviceID()
+        guard deviceID != AudioObjectID(kAudioObjectUnknown) else { return false }
+        var value: UInt32 = muted ? 1 : 0
+        let size = UInt32(MemoryLayout<UInt32>.size)
+        var muteAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &muteAddr) else { return false }
+        return AudioObjectSetPropertyData(deviceID, &muteAddr, 0, nil, size, &value) == noErr
+    }
+
+    static func setDefaultOutputDevice(_ deviceID: AudioObjectID) -> Bool {
+        var mutableID = deviceID
+        let size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, size, &mutableID) == noErr
+    }
+
+    private static func defaultOutputDeviceID() -> AudioObjectID {
+        var deviceID = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &deviceID)
+        return status == noErr ? deviceID : AudioObjectID(kAudioObjectUnknown)
+    }
+
+    private static func readVolume(for deviceID: AudioObjectID) -> Double? {
+        var vol: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        var virtualAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectHasProperty(deviceID, &virtualAddr),
+           AudioObjectGetPropertyData(deviceID, &virtualAddr, 0, nil, &size, &vol) == noErr {
+            return Double(min(max(vol, 0), 1))
+        }
+        for element: UInt32 in [0, 1] {
+            var scalarAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: element
+            )
+            if AudioObjectHasProperty(deviceID, &scalarAddr),
+               AudioObjectGetPropertyData(deviceID, &scalarAddr, 0, nil, &size, &vol) == noErr {
+                return Double(min(max(vol, 0), 1))
+            }
+        }
+        return nil
+    }
+
+    private static func readMuted(for deviceID: AudioObjectID) -> Bool {
+        var mute: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var muteAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &muteAddr),
+              AudioObjectGetPropertyData(deviceID, &muteAddr, 0, nil, &size, &mute) == noErr else {
+            return false
+        }
+        return mute != 0
+    }
+
+    private static func listOutputDevices(defaultID: AudioObjectID) -> [SystemAudioOutputDevice] {
+        var propSize: UInt32 = 0
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize) == noErr,
+              propSize > 0 else {
+            return []
+        }
+        let count = Int(propSize) / MemoryLayout<AudioObjectID>.size
+        var ids = [AudioObjectID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize, &ids) == noErr else {
+            return []
+        }
+        var results: [SystemAudioOutputDevice] = []
+        for id in ids {
+            var streamSize: UInt32 = 0
+            var streamAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreams,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            guard AudioObjectGetPropertyDataSize(id, &streamAddr, 0, nil, &streamSize) == noErr,
+                  streamSize > 0 else { continue }
+            var nameRef: Unmanaged<CFString>?
+            var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            var nameAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceNameCFString,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            guard AudioObjectGetPropertyData(id, &nameAddr, 0, nil, &nameSize, &nameRef) == noErr,
+                  let name = nameRef?.takeRetainedValue() as String?,
+                  !name.isEmpty else { continue }
+            results.append(SystemAudioOutputDevice(id: id, name: name, isDefault: id == defaultID))
+        }
+        return results
+    }
+}
+
+struct SystemInputSourceItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let isSelected: Bool
+}
+
+struct SystemInputSourceSnapshot: Equatable, Sendable {
+    var currentID: String = ""
+    var currentName: String = ""
+    var sources: [SystemInputSourceItem] = []
+}
+
+@MainActor
+enum SystemInputSourceControls {
+    static func read() -> SystemInputSourceSnapshot {
+        let currentSource = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        let currentID = currentSource.flatMap { stringProperty($0, key: kTISPropertyInputSourceID) } ?? ""
+        let currentName = currentSource.flatMap { stringProperty($0, key: kTISPropertyLocalizedName) } ?? ""
+
+        let filter: [String: Any] = [
+            kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
+            kTISPropertyInputSourceIsSelectCapable as String: true,
+            kTISPropertyInputSourceIsEnabled as String: true
+        ]
+        var items: [SystemInputSourceItem] = []
+        var seen = Set<String>()
+        if let rawList = TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] {
+            for src in rawList {
+                guard let id = stringProperty(src, key: kTISPropertyInputSourceID),
+                      !id.isEmpty,
+                      seen.insert(id).inserted else { continue }
+                let name = stringProperty(src, key: kTISPropertyLocalizedName) ?? id
+                items.append(SystemInputSourceItem(id: id, name: name, isSelected: id == currentID))
+            }
+        }
+        return SystemInputSourceSnapshot(
+            currentID: currentID,
+            currentName: currentName.isEmpty ? (items.first?.name ?? "") : currentName,
+            sources: items
+        )
+    }
+
+    @discardableResult
+    static func select(id: String) -> Bool {
+        let filter: [String: Any] = [
+            kTISPropertyInputSourceID as String: id
+        ]
+        guard let list = TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource],
+              let target = list.first else {
+            return false
+        }
+        return TISSelectInputSource(target) == noErr
+    }
+
+    @discardableResult
+    static func cycleNext() -> Bool {
+        let snapshot = read()
+        guard snapshot.sources.count > 1 else { return false }
+        let idx = snapshot.sources.firstIndex(where: { $0.id == snapshot.currentID }) ?? -1
+        let next = snapshot.sources[(idx + 1) % snapshot.sources.count]
+        return select(id: next.id)
+    }
+
+    private static func stringProperty(_ source: TISInputSource, key: CFString) -> String? {
+        guard let raw = TISGetInputSourceProperty(source, key) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+}
+
+struct SystemQuickControlsSnapshot: Equatable, Sendable {
+    var wifi = SystemWiFiSnapshot()
+    var bluetooth = SystemBluetoothSnapshot()
+    var audio = SystemAudioSnapshot()
+    var inputSource = SystemInputSourceSnapshot()
 }

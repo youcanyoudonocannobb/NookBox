@@ -691,6 +691,7 @@ struct MSnipSegmentOption<ID: Hashable>: Identifiable {
     let title: String
     var symbol: String? = nil
     var localized: Bool = true
+    var showsBadge: Bool = false
 }
 
 struct MSnipSegmentedControl<ID: Hashable>: View {
@@ -736,6 +737,11 @@ struct MSnipSegmentedControl<ID: Hashable>: View {
                 .font(.system(size: compact ? 11.5 : 12.5, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? Palette.ink : Palette.secondaryInk)
                 .lineLimit(1)
+                if option.showsBadge {
+                    Circle()
+                        .fill(Color(nsColor: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0)))
+                        .frame(width: 6, height: 6)
+                }
             }
             .padding(.horizontal, compact ? 10 : 13)
             .frame(height: compact ? 24 : 28)

@@ -2,6 +2,44 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.6] - 2026-12-25
+
+### 中文
+
+#### 新功能
+- **快捷系统控制全面扩展（菜单栏状态面板 & 系统监测概览）**：
+  - 新增原生 **音量控制**（`CoreAudio` 实时 0–100% 滑块、一键静音、音频输出设备切换）、**Wi-Fi**（`CoreWLAN` 状态与一键开关、复制局域网 IP）、**蓝牙**（`IOBluetooth` 开关、重启蓝牙、已配对设备一键连接/断开与权限校验）、**输入法**（Carbon `TextInputSources` 实时显示与一键切换），以及系统监测概览中的 **电池/电源状态行**。
+  - 菜单栏状态面板中，声音独立成行，Wi-Fi / 蓝牙 / 输入法采用与下方快捷控制完全一致的等宽卡片样式与原生 `NSMenu` 弹出菜单，同时完整保留原有合盖不休眠、隐藏菜单栏、深浅色、隐藏桌面、隐藏 Dock、锁屏、屏保与清空废纸篓等全部快捷控制。
+- **访达右键增强新增 10+ 项实用操作**：
+  - **剪切 & 粘贴已剪切项目**：右键剪切文件/文件夹后，在任意目标文件夹空白处右键一键移动粘贴并自动清空剪切状态。
+  - **发送快捷方式到桌面**：为选中项目在桌面创建原生 macOS 替身（自动重名编号）。
+  - **隔空投送（AirDrop）**：一键调起系统原生 AirDrop 分享。
+  - **使用文件名新建文件夹**：按首个选中文件去后缀名称新建目录并将选中项自动移入。
+  - **文件信息面板**：查看路径、大小/项数、POSIX 权限、创建/修改时间，以及 **MD5 / SHA-256** 校验和一键复制。
+  - **文件（夹）图标**：内置 7 色渐变文件夹图标、从图片自定义图标与恢复默认图标。
+  - **文件属性与修复**：授予读写权限（递归解除只读与 `uchg` 锁定）、单文件隐藏/取消隐藏、批量切换文件扩展名显示/隐藏、智能识别并预览修复 GB18030/GBK/UTF-8/Shift-JIS/Big5 乱码文件名。
+
+#### 修复与优化
+- **修复软件待更新小红点提示消失**：
+  - 新增 `badgedStatusImage`，无论是否开启菜单栏图标折叠，均将带白边描边的待更新红点直接绘制到菜单栏 `NSImage` 中，彻底避免 macOS 27 `MenuBarAgent` 丢弃/裁切子视图；并在检测到新版本及切换外观时立即重绘菜单栏图标。
+  - 同步在菜单栏状态面板顶部新增「发现新版本 · 立即更新」红点横条，并在设置窗口顶栏「通用」标签显示待更新红点提示。
+- 补齐 `Info.plist` 蓝牙权限说明（`NSBluetoothAlwaysUsageDescription`）及全部新增英文文案，新增访达扩展右键与快捷控制单元测试。
+
+### English
+
+#### New Features
+- **Expanded Quick System Controls (Menu Bar Status Panel & System Monitor Overview)**:
+  - Added native **Volume** control (`CoreAudio` zero-latency 0–100% slider, mute toggle, and audio output device switcher), **Wi-Fi** (`CoreWLAN` power toggle & LAN IP copy), **Bluetooth** (`IOBluetooth` power toggle, Bluetooth restart, paired device connect/disconnect), **Input Source** switcher (Carbon `TextInputSources`), and **Battery / Power** row in System Monitor Overview.
+  - Styled the Menu Bar Status Panel with a dedicated volume slider row and uniform Wi-Fi / Bluetooth / Input Source cards powered by native `NSMenu` popups matching the existing quick action grid, preserving all existing quick controls.
+- **10+ New Finder Context Menu Actions**:
+  - **Cut & Paste Cut Items** (cross-folder move via Finder right-click), **Send Alias to Desktop**, **AirDrop**, **New Folder from Name** (creates stem folder and moves selection inside), **File Info** inspector (path, size, POSIX permissions, timestamps, one-click **MD5 / SHA-256** checksum copy), **File / Folder Icons** (7 colored presets, custom image picker, restore default), and **Attributes & Repair** (Grant Write Permission & clear `uchg`, Hide / Unhide Selected Items, Toggle File Extension visibility, and smart Garbled Filename repair with preview confirmation).
+
+#### Fixes & Improvements
+- **Restored pending software update red dot badge**:
+  - Added `badgedStatusImage` to draw the white-rimmed red update dot directly into the menu bar `NSImage` in both paired and unpaired modes (preventing macOS 27 `MenuBarAgent` from dropping/clipping subviews) and triggered immediate status-item redraws on update availability and appearance changes.
+  - Added an in-panel red-dot update banner to the Menu Bar Status Panel and a red dot indicator on the Settings **General** tab when a newer release is available.
+- Added `NSBluetoothAlwaysUsageDescription` to `Info.plist`, completed English localization for all new UI/menu strings, and added unit tests covering the new Finder actions and system controls.
+
 ## [v0.3.5] - 2026-12-25
 
 ### 中文

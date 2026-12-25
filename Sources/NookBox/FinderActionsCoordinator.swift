@@ -61,6 +61,8 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
     private var picker: NSOpenPanel?
     private(set) var window: NSPanel?
     private(set) var pendingFileOperation: Task<Void, Never>?
+    private var cutPaths: [FinderRelativePath] = []
+    private var cutScopeID: UUID?
 
     var selectedFolder: URL? { grant?.scope.directory }
     var coverage: FinderCoverage { allFoldersID == nil ? .selectedFolder : .allFolders }
@@ -157,8 +159,10 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
 
     func publishSettings() {
         guard !isRestoringConfiguration else { return }
+        let cutCount = (cutScopeID == activeScope?.id) ? cutPaths.count : 0
         FinderMenuSettings(scope: activeScope, language: .stored, depth: menuDepth,
-                           favorites: favorites.map(\.menuEntry), apps: apps.map(\.menuEntry)).publish()
+                           favorites: favorites.map(\.menuEntry), apps: apps.map(\.menuEntry),
+                           cutItemCount: cutCount).publish()
     }
 
     func addFavorite() {
@@ -254,6 +258,82 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                 let item = try FinderFiles.item(at: request.paths[0], in: grant)
                 let folder = try FinderFiles.terminalFolder(for: item, in: grant)
                 openTerminal(at: folder)
+            case .cut:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                cutPaths = items.map(\.path)
+                cutScopeID = grant.scope.id
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.writeObjects(items.map { $0.url as NSURL })
+                publishSettings()
+            case .pasteCut:
+                guard cutScopeID == grant.scope.id, !cutPaths.isEmpty else {
+                    presentError(L("没有待粘贴的剪切项目。"))
+                    return
+                }
+                let destination = try FinderFiles.destination(at: request.paths[0], in: grant)
+                let pathsToMove = cutPaths
+                cutPaths = []
+                cutScopeID = nil
+                publishSettings()
+                performFileOperation {
+                    let items = try pathsToMove.map { try FinderFiles.item(at: $0, in: grant) }
+                    let target = try FinderFiles.grant(for: destination.url, localVolumeOnly: !grant.scope.coversAllFolders)
+                    return try FinderFiles.transfer(.move, items: items, from: grant, to: target)
+                }
+            case .sendShortcutToDesktop:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                performFileOperation {
+                    try FinderFiles.sendShortcutsToDesktop(items: items, in: grant)
+                }
+            case .airDrop:
+                let urls = try request.paths.map { try FinderFiles.item(at: $0, in: grant).url }
+                performAirDrop(urls: urls)
+            case .newFolderFromName:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                performFileOperation {
+                    let folder = try FinderFiles.newFolderFromName(items: items, in: grant)
+                    return [folder]
+                }
+            case .showFileInfo:
+                let item = try FinderFiles.item(at: request.paths[0], in: grant)
+                presentFileInfo(item: item, in: grant)
+            case .setIconPreset(let preset):
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                let icon = Self.renderFolderIcon(preset: preset)
+                applyIcon(icon, to: items.map(\.url))
+            case .setCustomIcon:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                presentCustomIconPicker(for: items.map(\.url))
+            case .resetIcon:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                applyIcon(nil, to: items.map(\.url))
+            case .grantWritePermission:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                performFileOperation {
+                    _ = try FinderFiles.grantWritePermission(items: items, in: grant)
+                    return []
+                }
+            case .hideItems:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                performFileOperation {
+                    _ = try FinderFiles.setItemsHidden(true, items: items, in: grant)
+                    return []
+                }
+            case .unhideItems:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                performFileOperation {
+                    try FinderFiles.setItemsHidden(false, items: items, in: grant)
+                }
+            case .toggleExtensionHidden:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                performFileOperation {
+                    _ = try FinderFiles.toggleExtensionsHidden(items: items, in: grant)
+                    return []
+                }
+            case .fixGarbledNames:
+                let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
+                presentGarbledNamesFix(items: items, in: grant)
             case .transfer(let operation):
                 let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }
                 presentTransfer(operation, items: items, source: grant)
@@ -517,6 +597,161 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
         }
     }
 
+    private func performAirDrop(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        guard let service = NSSharingService(named: .sendViaAirDrop) else {
+            presentError(L("当前系统不支持隔空投送。"))
+            return
+        }
+        guard service.canPerform(withItems: urls) else {
+            presentError(L("所选项目无法通过隔空投送发送。"))
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        service.perform(withItems: urls)
+    }
+
+    private func applyIcon(_ image: NSImage?, to urls: [URL]) {
+        let workspace = NSWorkspace.shared
+        var failed = 0
+        for url in urls {
+            if !workspace.setIcon(image, forFile: url.path, options: []) {
+                failed += 1
+            }
+        }
+        if failed > 0 {
+            presentError(L("部分项目无法修改图标，请检查写入权限。"))
+        }
+    }
+
+    private func presentCustomIconPicker(for urls: [URL]) {
+        choose(title: "选择自定义图标图片", prompt: "设为图标", parent: nil, configure: { panel in
+            panel.allowedContentTypes = [.image, .icns]
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+        }) { [weak self] picked in
+            guard let self, let imageURL = picked.first,
+                  let image = NSImage(contentsOf: imageURL) else {
+                self?.presentError(L("无法读取所选图标图片。"))
+                return
+            }
+            self.applyIcon(image, to: urls)
+        }
+    }
+
+    private static func renderFolderIcon(preset: FinderFolderIconPreset) -> NSImage {
+        let size = NSSize(width: 512, height: 512)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        defer { image.unlockFocus() }
+
+        let topColor = NSColor(srgbRed: preset.rgbTop.0, green: preset.rgbTop.1, blue: preset.rgbTop.2, alpha: 1)
+        let bottomColor = NSColor(srgbRed: preset.rgbBottom.0, green: preset.rgbBottom.1, blue: preset.rgbBottom.2, alpha: 1)
+        let tabColor = topColor.blended(withFraction: 0.18, of: .black) ?? topColor
+
+        // Back folder plate with tab
+        let backPath = NSBezierPath()
+        backPath.move(to: NSPoint(x: 42, y: 110))
+        backPath.line(to: NSPoint(x: 42, y: 394))
+        backPath.curve(to: NSPoint(x: 78, y: 430), controlPoint1: NSPoint(x: 42, y: 418), controlPoint2: NSPoint(x: 56, y: 430))
+        backPath.line(to: NSPoint(x: 188, y: 430))
+        backPath.curve(to: NSPoint(x: 230, y: 400), controlPoint1: NSPoint(x: 212, y: 430), controlPoint2: NSPoint(x: 220, y: 412))
+        backPath.line(to: NSPoint(x: 244, y: 382))
+        backPath.line(to: NSPoint(x: 434, y: 382))
+        backPath.curve(to: NSPoint(x: 470, y: 346), controlPoint1: NSPoint(x: 456, y: 382), controlPoint2: NSPoint(x: 470, y: 368))
+        backPath.line(to: NSPoint(x: 470, y: 110))
+        backPath.close()
+        tabColor.setFill()
+        backPath.fill()
+
+        // Front rounded folder body with subtle shadow & glossy gradient
+        let bodyRect = NSRect(x: 42, y: 74, width: 428, height: 282)
+        let bodyPath = NSBezierPath(roundedRect: bodyRect, xRadius: 34, yRadius: 34)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 18
+        shadow.shadowOffset = NSSize(width: 0, height: -8)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
+        shadow.set()
+        topColor.setFill()
+        bodyPath.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSGradient(starting: topColor, ending: bottomColor)?.draw(in: bodyPath, angle: -90)
+
+        // Subtle top inner highlight line
+        NSColor.white.withAlphaComponent(0.32).setStroke()
+        let rim = NSBezierPath(roundedRect: bodyRect.insetBy(dx: 2, dy: 2), xRadius: 32, yRadius: 32)
+        rim.lineWidth = 3
+        rim.stroke()
+
+        return image
+    }
+
+    private func presentFileInfo(item: FinderSelectedItem, in grant: FinderFolderGrant) {
+        window?.close()
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 420),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered, defer: false
+        )
+        panel.title = "\(L("文件信息")) · \(item.url.lastPathComponent)"
+        panel.minSize = NSSize(width: 440, height: 340)
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.delegate = self
+        panel.contentView = NSHostingView(
+            rootView: FinderFileInfoView(
+                item: item,
+                grant: grant,
+                onReveal: { NSWorkspace.shared.activateFileViewerSelecting([item.url]) },
+                onGrantWrite: {
+                    _ = try? FinderFiles.grantWritePermission(items: [item], in: grant)
+                },
+                onClose: { [weak self] in self?.window?.close() }
+            )
+            .environment(\.locale, AppLanguage.stored.locale)
+        )
+        panel.center()
+        window = panel
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func presentGarbledNamesFix(items: [FinderSelectedItem], in grant: FinderFolderGrant) {
+        do {
+            let suggestions = try FinderFiles.findGarbledNames(in: items, grant: grant)
+            guard !suggestions.isEmpty else {
+                let alert = NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText = L("未检测到乱码文件名")
+                alert.informativeText = L("所选项目的名称编码正常，无需修复。")
+                alert.addButton(withTitle: L("知道了"))
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+                return
+            }
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = String(format: L("发现 %ld 个可修复的乱码文件名"), suggestions.count)
+            let preview = suggestions.prefix(8).map {
+                "• \($0.originalName)  →  \($0.suggestedName)  [\($0.encodingLabel)]"
+            }.joined(separator: "\n")
+            let suffix = suggestions.count > 8 ? "\n…" : ""
+            alert.informativeText = preview + suffix
+            alert.addButton(withTitle: L("确认修复"))
+            alert.addButton(withTitle: L("取消"))
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            performFileOperation {
+                try FinderFiles.applyGarbledNameFixes(suggestions, in: grant)
+            }
+        } catch {
+            presentError(error.localizedDescription)
+        }
+    }
+
     private func presentError(_ message: String) {
         let alert = NSAlert()
         alert.messageText = L("访达操作失败")
@@ -689,4 +924,168 @@ private struct FinderCustomFileView: View {
             focusedField = .name
         }
     }
+}
+
+private struct FinderFileInfoView: View {
+    let item: FinderSelectedItem
+    let grant: FinderFolderGrant
+    let onReveal: () -> Void
+    let onGrantWrite: () -> Void
+    let onClose: () -> Void
+
+    @StoredState private var info: FinderFiles.FileInfoSnapshot?
+    @StoredState private var errorMessage: String?
+    @StoredState private var copiedField: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                    .resizable()
+                    .frame(width: 42, height: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.url.lastPathComponent)
+                        .font(.system(size: 14.5, weight: .bold))
+                        .lineLimit(2)
+                    Text(info?.kindDescription ?? L("正在读取文件信息…"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.secondaryInk)
+                }
+                Spacer()
+            }
+
+            Divider()
+
+            if let info {
+                ScrollView(showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        infoRow(label: L("位置"), value: info.path, copyKey: "path")
+                        infoRow(
+                            label: L("大小"),
+                            value: formattedSize(info),
+                            copyKey: nil
+                        )
+                        infoRow(
+                            label: L("权限"),
+                            value: "\(info.permissionsText) (\(info.permissionsOctal)) · \(info.isWritable ? L("可读写") : L("只读"))",
+                            copyKey: nil
+                        )
+                        if let created = info.createdAt {
+                            infoRow(label: L("创建时间"), value: Self.dateFormatter.string(from: created), copyKey: nil)
+                        }
+                        if let modified = info.modifiedAt {
+                            infoRow(label: L("修改时间"), value: Self.dateFormatter.string(from: modified), copyKey: nil)
+                        }
+                        if let md5 = info.md5Hex {
+                            infoRow(label: "MD5", value: md5, copyKey: "md5", monospaced: true)
+                        }
+                        if let sha = info.sha256Hex {
+                            infoRow(label: "SHA-256", value: sha, copyKey: "sha256", monospaced: true)
+                        } else if info.hashSkippedTooLarge {
+                            infoRow(label: "SHA-256", value: L("文件超过 256 MB，已跳过哈希计算"), copyKey: nil)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            } else if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.danger)
+                Spacer()
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(L("正在计算大小与校验和…"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.secondaryInk)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button(L("在访达中显示"), action: onReveal)
+                    .buttonStyle(QuietButton())
+                if let info, !info.isWritable {
+                    Button(L("授予写入权限")) {
+                        onGrantWrite()
+                        loadInfo()
+                    }
+                    .buttonStyle(QuietButton())
+                }
+                Spacer()
+                Button(L("关闭"), action: onClose)
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(AccentButton())
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Palette.background)
+        .foregroundStyle(Palette.ink)
+        .tint(Palette.accent)
+        .onAppear { loadInfo() }
+    }
+
+    private func infoRow(label: String, value: String, copyKey: String?, monospaced: Bool = false) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Palette.secondaryInk)
+                .frame(width: 68, alignment: .trailing)
+            Text(value)
+                .font(monospaced ? .system(size: 11, design: .monospaced) : .system(size: 11.5))
+                .foregroundStyle(Palette.ink)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let copyKey {
+                Button {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(value, forType: .string)
+                    copiedField = copyKey
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                        if copiedField == copyKey { copiedField = nil }
+                    }
+                } label: {
+                    Image(systemName: copiedField == copyKey ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(copiedField == copyKey ? Palette.success : Palette.muted)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
+                .help(L("复制"))
+            }
+        }
+    }
+
+    private func formattedSize(_ info: FinderFiles.FileInfoSnapshot) -> String {
+        let formatted = ByteCountFormatter.string(fromByteCount: Int64(min(info.totalBytes, UInt64(Int64.max))), countStyle: .file)
+        if let count = info.childCount {
+            return "\(formatted) (\(String(format: L("共 %d 项"), count)))"
+        }
+        return "\(formatted) (\(info.totalBytes) B)"
+    }
+
+    private func loadInfo() {
+        let targetItem = item
+        let targetGrant = grant
+        Task.detached(priority: .userInitiated) {
+            do {
+                let snapshot = try FinderFiles.inspectFileInfo(item: targetItem, in: targetGrant)
+                await MainActor.run { info = snapshot }
+            } catch {
+                await MainActor.run { errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .medium
+        return f
+    }()
 }
