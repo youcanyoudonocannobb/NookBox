@@ -96,6 +96,10 @@ enum CaptureFailure: LocalizedError {
 
 @MainActor
 enum ScreenCaptureService {
+    // `SCStreamConfiguration.backgroundColor` is `unowned(unsafe)` (`assign`),
+    // so keep a static strong reference to prevent a dangling CGColorRef.
+    private static let clearBackground = CGColor.clear
+
     static func isPermissionError(_ error: Error) -> Bool {
         let error = error as NSError
         return error.domain == SCStreamErrorDomain && error.code == SCStreamError.Code.userDeclined.rawValue
@@ -126,6 +130,61 @@ enum ScreenCaptureService {
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         try Task.checkCancellation()
         return NSImage(cgImage: image, size: region.sourceRect.size)
+    }
+
+    /// Captures a single window independently of the desktop backdrop and drop
+    /// shadow so rounded window corners keep clean transparent alpha instead of
+    /// picking up dark wallpaper or shadow residue around the edges.
+    static func captureWindow(
+        windowID: CGWindowID,
+        windowRect: CGRect,
+        clippedGlobalRect: CGRect,
+        fallbackScale: CGFloat
+    ) async throws -> NSImage? {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        try Task.checkCancellation()
+        guard let scWindow = content.windows.first(where: { $0.windowID == windowID }) else {
+            return nil
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+        let scale = max(1, CGFloat(filter.pointPixelScale > 0 ? filter.pointPixelScale : Float(fallbackScale)))
+        let windowSize = scWindow.frame.size
+        guard windowSize.width > 0, windowSize.height > 0 else { return nil }
+
+        let configuration = SCStreamConfiguration()
+        configuration.width = max(1, Int((windowSize.width * scale).rounded()))
+        configuration.height = max(1, Int((windowSize.height * scale).rounded()))
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.ignoreGlobalClipSingleWindow = true
+        configuration.shouldBeOpaque = false
+        configuration.backgroundColor = clearBackground
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        configuration.scalesToFit = false
+        configuration.captureResolution = .best
+        configuration.includeChildWindows = false
+
+        let cgImage = try await SCScreenshotManager.captureImage(
+            contentFilter: filter,
+            configuration: configuration
+        )
+        try Task.checkCancellation()
+        let needsCrop =
+            abs(clippedGlobalRect.minX - windowRect.minX) > 0.5 ||
+            abs(clippedGlobalRect.minY - windowRect.minY) > 0.5 ||
+            abs(clippedGlobalRect.width - windowRect.width) > 0.5 ||
+            abs(clippedGlobalRect.height - windowRect.height) > 0.5
+        guard needsCrop else {
+            return NSImage(cgImage: cgImage, size: clippedGlobalRect.size)
+        }
+        let fullImage = NSImage(cgImage: cgImage, size: windowSize)
+        let localInWindow = CGRect(
+            x: clippedGlobalRect.minX - windowRect.minX,
+            y: clippedGlobalRect.minY - windowRect.minY,
+            width: clippedGlobalRect.width,
+            height: clippedGlobalRect.height
+        )
+        return CaptureSelectionGeometry.crop(fullImage, rect: localInWindow, displaySize: windowSize) ?? fullImage
     }
 
     /// Captures all requested displays in one shareable-content query so region

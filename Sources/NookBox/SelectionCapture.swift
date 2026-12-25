@@ -13,7 +13,11 @@ final class SelectionCaptureController: NSObject {
     var onCancel: () -> Void
     var onError: (Error) -> Void
     var onRegionSelected: ((NSScreen, NSRect, NSRect) -> Void)?
-    var onScreenSelected: ((NSImage, NSScreen, NSRect) -> Void)?
+    /// Passes `(frozenDisplaySnapshot, screen, globalRect, isolatedWindowImage)`.
+    /// When the user single-clicks a snapped window, `isolatedWindowImage` is
+    /// captured via `SCContentFilter(desktopIndependentWindow:)` with transparent
+    /// rounded corners and no desktop/shadow corner residue.
+    var onScreenSelected: ((NSImage, NSScreen, NSRect, NSImage?) -> Void)?
     var targetApplication: NSRunningApplication?
     /// Recently hidden NookBox windows (such as an existing editor/overlay)
     /// excluded from the frozen snapshot so they never ghost into a new capture.
@@ -38,10 +42,19 @@ final class SelectionCaptureController: NSObject {
     private var isSpaceDown = false
     private var cursorPoint: NSPoint?
     private var cursorScreen = CGRect.zero
+    private struct HoverCandidate {
+        let rect: CGRect
+        let label: String?
+        let windowID: CGWindowID?
+        let windowRect: CGRect?
+    }
+
     private var hoveredRect: CGRect?
     private var hoveredOwnerName: String?
+    private var hoveredWindowID: CGWindowID?
+    private var hoveredWindowRect: CGRect?
     private var hoveredScreen = CGRect.zero
-    private var hoverStack: [(rect: CGRect, label: String?)] = []
+    private var hoverStack: [HoverCandidate] = []
     private var hoverStackIndex = 0
     private var lastElementQueryPoint: CGPoint?
     private var lastElementQueryAt: ContinuousClock.Instant?
@@ -168,6 +181,8 @@ final class SelectionCaptureController: NSObject {
         cursorScreen = .zero
         hoveredRect = nil
         hoveredOwnerName = nil
+        hoveredWindowID = nil
+        hoveredWindowRect = nil
         hoveredScreen = .zero
         hoverStack.removeAll(keepingCapacity: false)
         hoverStackIndex = 0
@@ -314,6 +329,8 @@ final class SelectionCaptureController: NSObject {
         cursorScreen = .zero
         hoveredRect = nil
         hoveredOwnerName = nil
+        hoveredWindowID = nil
+        hoveredWindowRect = nil
         hoveredScreen = .zero
         hoverStack.removeAll(keepingCapacity: false)
         hoverStackIndex = 0
@@ -334,6 +351,7 @@ final class SelectionCaptureController: NSObject {
     }
 
     fileprivate func mouseDown(at point: NSPoint, screenFrame: NSRect, modifiers: NSEvent.ModifierFlags) {
+        guard captureTask == nil else { return }
         hover(at: point, screenFrame: screenFrame)
         startPoint = point
         currentPoint = point
@@ -349,6 +367,7 @@ final class SelectionCaptureController: NSObject {
     }
 
     fileprivate func mouseDragged(to point: NSPoint, modifiers: NSEvent.ModifierFlags) {
+        guard captureTask == nil else { return }
         activeModifiers = modifiers
         guard let screen = activeScreen else { return }
         let bounds = CGRect(origin: .zero, size: screen.frame.size)
@@ -375,6 +394,7 @@ final class SelectionCaptureController: NSObject {
     }
 
     fileprivate func mouseUp() {
+        guard captureTask == nil else { return }
         guard let start = startPoint, let current = currentPoint, let screen = activeScreen else {
             cancelByUser(); return
         }
@@ -392,10 +412,19 @@ final class SelectionCaptureController: NSObject {
                 bounds: bounds
             )
         }
+        var snappedWindowID: CGWindowID?
+        var snappedWindowRect: CGRect?
         if local.width <= 4, local.height <= 4, hoveredScreen == screen.frame, let hoveredRect {
             local = hoveredRect
+            snappedWindowID = hoveredWindowID
+            snappedWindowRect = hoveredWindowRect
         }
-        completeSelection(local: local, on: screen)
+        completeSelection(
+            local: local,
+            on: screen,
+            snappedWindowID: snappedWindowID,
+            snappedWindowRect: snappedWindowRect
+        )
     }
 
     fileprivate func flagsChanged(modifiers: NSEvent.ModifierFlags) {
@@ -418,6 +447,7 @@ final class SelectionCaptureController: NSObject {
             cancelByUser()
             return true
         }
+        guard captureTask == nil else { return true }
         if event.keyCode == 49 { // Space
             if startPoint != nil {
                 setSpaceHeld(true)
@@ -506,6 +536,8 @@ final class SelectionCaptureController: NSObject {
         let item = hoverStack[hoverStackIndex]
         hoveredRect = item.rect
         hoveredOwnerName = item.label
+        hoveredWindowID = item.windowID
+        hoveredWindowRect = item.windowRect
         hoveredScreen = screenFrame
         refresh(screenFrame: screenFrame)
     }
@@ -527,7 +559,12 @@ final class SelectionCaptureController: NSObject {
         hover(at: nextLocal, screenFrame: view.screenFrame)
     }
 
-    private func completeSelection(local rawLocal: NSRect, on screen: NSScreen) {
+    private func completeSelection(
+        local rawLocal: NSRect,
+        on screen: NSScreen,
+        snappedWindowID: CGWindowID? = nil,
+        snappedWindowRect: CGRect? = nil
+    ) {
         let local = rawLocal.intersection(NSRect(origin: .zero, size: screen.frame.size))
         let excluded = Set(windows.map { CGWindowID($0.windowNumber) }).union(initiallyExcludedWindowIDs)
         guard !local.isNull, local.width > 4, local.height > 4 else {
@@ -539,19 +576,53 @@ final class SelectionCaptureController: NSObject {
                             width: local.width, height: local.height)
         SelectionRegionMemory.save(global)
         if let frozenSnapshot = frozenSnapshots[screen.frame] {
-            if let onScreenSelected {
-                let handoffWindows = detachWindowsForHandoff()
-                onScreenSelected(frozenSnapshot, screen, global)
-                for window in handoffWindows { window.orderOut(nil) }
+            let finishFrozen: (NSImage?) -> Void = { [weak self] isolatedWindowImage in
+                guard let self else { return }
+                if let onScreenSelected = self.onScreenSelected {
+                    let handoffWindows = self.detachWindowsForHandoff()
+                    onScreenSelected(frozenSnapshot, screen, global, isolatedWindowImage)
+                    for window in handoffWindows { window.orderOut(nil) }
+                    return
+                }
+                self.cancel()
+                if let image = isolatedWindowImage ?? CaptureSelectionGeometry.crop(
+                    frozenSnapshot, rect: local, displaySize: screen.frame.size
+                ) {
+                    self.onComplete(image, global)
+                } else {
+                    self.onError(CaptureFailure.invalidSelection)
+                }
+            }
+            guard let windowID = snappedWindowID, let windowRect = snappedWindowRect else {
+                finishFrozen(nil)
                 return
             }
-            cancel()
-            if let image = CaptureSelectionGeometry.crop(
-                frozenSnapshot, rect: local, displaySize: screen.frame.size
-            ) {
-                onComplete(image, global)
-            } else {
-                onError(CaptureFailure.invalidSelection)
+            // Capture the snapped window independently while keeping the frozen
+            // cover up so corners stay transparently rounded with zero flicker.
+            // Fall back to the display crop if ScreenCaptureKit stalls or fails.
+            let scale = screen.backingScaleFactor
+            captureWatchdog = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+                guard let self, self.captureTask != nil else { return }
+                captureLogger.error("Single-window capture timed out; falling back to frozen crop")
+                finishFrozen(nil)
+            }
+            captureTask = Task { @MainActor [weak self] in
+                let isolated: NSImage?
+                do {
+                    isolated = try await ScreenCaptureService.captureWindow(
+                        windowID: windowID,
+                        windowRect: windowRect,
+                        clippedGlobalRect: global,
+                        fallbackScale: scale
+                    )
+                } catch is CancellationError {
+                    return
+                } catch {
+                    isolated = nil
+                }
+                guard let self, !Task.isCancelled, self.captureTask != nil else { return }
+                finishFrozen(isolated)
             }
             return
         }
@@ -580,16 +651,28 @@ final class SelectionCaptureController: NSObject {
                     try await settleFocus(on: targetApplication)
                 } else { try await Task.sleep(for: .milliseconds(50)) }
                 try Task.checkCancellation()
+                let isolatedWindowImage: NSImage?
+                if let windowID = snappedWindowID, let windowRect = snappedWindowRect {
+                    isolatedWindowImage = try? await ScreenCaptureService.captureWindow(
+                        windowID: windowID,
+                        windowRect: windowRect,
+                        clippedGlobalRect: global,
+                        fallbackScale: screen.backingScaleFactor
+                    )
+                    try Task.checkCancellation()
+                } else {
+                    isolatedWindowImage = nil
+                }
                 if let prefetched {
                     let (prefetchedFrame, snapshot) = await prefetched.value
                     try Task.checkCancellation()
                     if prefetchedFrame == screen.frame, let snapshot {
                         if let onScreenSelected {
                             captureTask = nil
-                            onScreenSelected(snapshot, screen, global)
+                            onScreenSelected(snapshot, screen, global, isolatedWindowImage)
                             return
                         }
-                        if let image = CaptureSelectionGeometry.crop(
+                        if let image = isolatedWindowImage ?? CaptureSelectionGeometry.crop(
                             snapshot, rect: local, displaySize: screen.frame.size
                         ) {
                             captureTask = nil
@@ -609,7 +692,12 @@ final class SelectionCaptureController: NSObject {
                         excludingWindowIDs: captureRequest.excluded)
                     try Task.checkCancellation()
                     captureTask = nil
-                    onScreenSelected(snapshot, captureRequest.screen, captureRequest.global)
+                    onScreenSelected(snapshot, captureRequest.screen, captureRequest.global, isolatedWindowImage)
+                    return
+                }
+                if let isolatedWindowImage {
+                    captureTask = nil
+                    onComplete(isolatedWindowImage, captureRequest.global)
                     return
                 }
                 let image = try await ScreenCaptureService.capture(screen: captureRequest.screen,
@@ -696,7 +784,7 @@ final class SelectionCaptureController: NSObject {
             return (candidate, local)
         }
 
-        var stack: [(rect: CGRect, label: String?)] = []
+        var stack: [HoverCandidate] = []
         if isElementSnapActive, let topWindow = matchingWindows.first {
             let now = ContinuousClock.now
             let movedEnough: Bool = {
@@ -717,7 +805,12 @@ final class SelectionCaptureController: NSObject {
                     screenFrame: screenFrame
                 )
                 for rect in elements {
-                    stack.append((rect, topWindow.candidate.ownerName))
+                    stack.append(HoverCandidate(
+                        rect: rect,
+                        label: topWindow.candidate.ownerName,
+                        windowID: nil,
+                        windowRect: nil
+                    ))
                 }
             } else if !hoverStack.isEmpty, hoveredScreen == screenFrame {
                 // Keep existing element candidates between throttled queries to prevent jitter.
@@ -730,7 +823,12 @@ final class SelectionCaptureController: NSObject {
         }
         for match in matchingWindows {
             if !stack.contains(where: { $0.rect == match.localRect }) {
-                stack.append((match.localRect, match.candidate.ownerName))
+                stack.append(HoverCandidate(
+                    rect: match.localRect,
+                    label: match.candidate.ownerName,
+                    windowID: match.candidate.windowNumber,
+                    windowRect: match.candidate.rect
+                ))
             }
         }
 
@@ -738,6 +836,8 @@ final class SelectionCaptureController: NSObject {
         hoverStackIndex = 0
         hoveredRect = stack.first?.rect
         hoveredOwnerName = stack.first?.label
+        hoveredWindowID = stack.first?.windowID
+        hoveredWindowRect = stack.first?.windowRect
         hoveredScreen = screenFrame
         if previousScreen != screenFrame {
             refresh(screenFrame: previousScreen)

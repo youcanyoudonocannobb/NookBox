@@ -46,6 +46,7 @@ struct SystemStatusPopoverView: View {
         }
         .padding(14)
         .frame(width: 326)
+        .frame(maxHeight: .infinity, alignment: .top)
         .tint(Palette.accent)
         .foregroundStyle(Palette.ink)
         .background(Color.clear)

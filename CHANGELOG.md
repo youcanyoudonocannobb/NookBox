@@ -2,6 +2,30 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.4] - 2026-12-25
+
+### 中文
+
+#### 修复与优化
+- **整窗吸附截图去除四角黑色残余**：
+  - 单击吸附截取单个窗口时，改用 `ScreenCaptureKit` 的 `SCContentFilter(desktopIndependentWindow:)` 独立抓取目标窗口（开启 `ignoreShadowsSingleWindow`、`ignoreGlobalClipSingleWindow`、`shouldBeOpaque = false` 与透明背景），输出干净的透明圆角画面，不再连带截入窗口圆角后方的暗色桌面与投影残余。
+  - 保留悬停候选窗口的 `windowID` 与原始边界，自动支持部分超出屏幕边缘的窗口裁剪；若目标为临时菜单或抓取超时（1.5 秒）则平滑回退到冻结画面裁剪，手动拖拽框选与 `Tab` 局部元素吸附保持不变。
+  - 移除画布绘制图片前的不透明白色矩形底衬，改为直接对图像本体应用投影，透明圆角在原位选区编辑与历史预览中显示更自然。
+- **修复菜单栏状态面板在 1x 非 Retina 屏下的圆角突出**：
+  - 新增 `RoundedVisualEffectView`，移除按 `2x` 硬编码的 9 宫格 `capInsets` 拉伸蒙版，改为根据窗口实际尺寸与当前显示器 `backingScaleFactor` 1:1 动态生成与 SwiftUI 完全一致的 `12pt` 连续圆角蒙版，解决 1x 屏下毛玻璃圆角被放大至 `24pt`、白色背景下细边框外凸露白的问题。
+  - 为状态面板内容补充 `maxHeight: .infinity` 顶部对齐，消除高度向上取整后的细微边缘偏移。
+
+### English
+
+#### Fixes & Improvements
+- **Eliminated dark corner residue on single-click window captures**:
+  - Single-click whole-window captures now isolate the target window via `ScreenCaptureKit`'s `SCContentFilter(desktopIndependentWindow:)` (`ignoreShadowsSingleWindow`, `ignoreGlobalClipSingleWindow`, `shouldBeOpaque = false`, clear background), producing crisp transparent rounded corners without dark desktop wallpaper or shadow triangles behind the corners.
+  - Preserved candidate `windowID` and full window bounds to cleanly crop partially off-screen windows, with a 1.5s watchdog fallback to the frozen display crop for transient menus; manual drag selection and `Tab` sub-element snapping remain unchanged.
+  - Removed the opaque white rectangle backdrop behind images in `ImageCanvas.draw(_:)` so shadows follow the image's alpha silhouette and transparent window corners render cleanly in both in-place editing and history previews.
+- **Fixed menu bar status panel corner protrusion on 1x displays**:
+  - Replaced the hardcoded 2x 9-slice `capInsets` mask with `RoundedVisualEffectView`, regenerating an exact-size `12pt` continuous rounded mask matching SwiftUI's path for the current window bounds and `backingScaleFactor`, fixing the doubled `24pt` backdrop mask that left the `12pt` border protruding on white backgrounds on 1x monitors.
+  - Added `.frame(maxHeight: .infinity, alignment: .top)` to `SystemStatusPopoverView` so border strokes stay flush with the rounded panel height.
+
 ## [v0.3.3] - 2026-12-24
 
 ### 中文
