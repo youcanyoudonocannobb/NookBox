@@ -588,16 +588,19 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         let rect = imageRect
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: bounds).addClip()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
-        shadow.shadowBlurRadius = inPlace ? 0 : 10
-        shadow.shadowOffset = NSSize(width: 0, height: -3)
-        shadow.set()
-        NSColor.white.setFill()
-        NSBezierPath(rect: rect).fill()
-        NSShadow().set()
-        rendered.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
-                      hints: [.interpolation: NSImageInterpolation.high])
+        if !inPlace {
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
+            shadow.shadowBlurRadius = 10
+            shadow.shadowOffset = NSSize(width: 0, height: -3)
+            shadow.set()
+            rendered.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                          hints: [.interpolation: NSImageInterpolation.high])
+            NSShadow().set()
+        } else {
+            rendered.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                          hints: [.interpolation: NSImageInterpolation.high])
+        }
         NSBezierPath(rect: rect).addClip()
         if let draft { drawDraft(draft, rect: rect) }
         if let selectedMarkID, selectedMarkID != editingTextMark?.id,

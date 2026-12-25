@@ -29,6 +29,83 @@ final class SystemStatusFloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Visual effect view masked to an exact-size continuous rounded rectangle at
+/// the current window backing scale. Avoids 9-slice `capInsets` masks whose
+/// pixel insets double on 1x displays when built from a hardcoded 2x image.
+@MainActor
+final class RoundedVisualEffectView: NSVisualEffectView {
+    let cornerRadius: CGFloat
+    private var lastMaskSize: CGSize = .zero
+    private var lastMaskScale: CGFloat = 0
+
+    init(cornerRadius: CGFloat) {
+        self.cornerRadius = cornerRadius
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateMaskIfNeeded()
+    }
+
+    override func layout() {
+        super.layout()
+        updateMaskIfNeeded()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateMaskIfNeeded()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateMaskIfNeeded()
+    }
+
+    private func updateMaskIfNeeded() {
+        let size = bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        let scale = max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        guard size != lastMaskSize || scale != lastMaskScale else { return }
+        lastMaskSize = size
+        lastMaskScale = scale
+        maskImage = Self.makeMaskImage(size: size, cornerRadius: cornerRadius, scale: scale)
+    }
+
+    private static func makeMaskImage(size: CGSize, cornerRadius: CGFloat, scale: CGFloat) -> NSImage {
+        let pixelWidth = max(1, Int(round(size.width * scale)))
+        let pixelHeight = max(1, Int(round(size.height * scale)))
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return NSImage(size: size)
+        }
+        context.scaleBy(x: CGFloat(pixelWidth) / size.width, y: CGFloat(pixelHeight) / size.height)
+        context.clear(CGRect(origin: .zero, size: size))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        let path = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .path(in: CGRect(origin: .zero, size: size))
+            .cgPath
+        context.addPath(path)
+        context.fillPath()
+        guard let cgImage = context.makeImage() else {
+            return NSImage(size: size)
+        }
+        return NSImage(cgImage: cgImage, size: size)
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let model = AppModel()
@@ -1822,42 +1899,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
     }
 
-    private static func roundedPanelMaskImage(cornerRadius: CGFloat) -> NSImage {
-        // Continuous squircle shoulders span roughly 1.53× the nominal radius,
-        // so keep the 9-slice stretchable center strictly flat beyond 1.6×.
-        let edgeInset = ceil(cornerRadius * 1.6)
-        let side = edgeInset * 2 + 2
-        let scale: CGFloat = 2
-        let pixelSide = Int(side * scale)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
-            data: nil,
-            width: pixelSide,
-            height: pixelSide,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return NSImage(size: NSSize(width: side, height: side))
-        }
-        context.scaleBy(x: scale, y: scale)
-        context.clear(CGRect(x: 0, y: 0, width: side, height: side))
-        let maskLayer = CALayer()
-        maskLayer.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        maskLayer.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
-        maskLayer.cornerRadius = cornerRadius
-        maskLayer.cornerCurve = .continuous
-        maskLayer.render(in: context)
-        guard let cgImage = context.makeImage() else {
-            return NSImage(size: NSSize(width: side, height: side))
-        }
-        let image = NSImage(cgImage: cgImage, size: NSSize(width: side, height: side))
-        image.capInsets = NSEdgeInsets(top: edgeInset, left: edgeInset, bottom: edgeInset, right: edgeInset)
-        image.resizingMode = .stretch
-        return image
-    }
-
     private func ensureStatusPanel() -> NSPanel {
         if let statusPanel { return statusPanel }
         let content = makeSystemStatusPopoverView()
@@ -1866,11 +1907,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hosting.translatesAutoresizingMaskIntoConstraints = false
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        let effect = NSVisualEffectView()
+        let effect = RoundedVisualEffectView(cornerRadius: SystemStatusPopoverView.cornerRadius)
         effect.material = .popover
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.maskImage = Self.roundedPanelMaskImage(cornerRadius: SystemStatusPopoverView.cornerRadius)
         effect.addSubview(hosting)
         NSLayoutConstraint.activate([
             hosting.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
@@ -2964,10 +3004,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         captureController = controller
         if !translate && !recognizeOnly {
-            controller.onScreenSelected = { [weak self] snapshot, screen, rect in
+            controller.onScreenSelected = { [weak self] snapshot, screen, rect, isolatedWindowImage in
                 guard let self else { return }
                 let local = rect.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-                guard let image = CaptureSelectionGeometry.crop(snapshot, rect: local, displaySize: screen.frame.size) else {
+                guard let image = isolatedWindowImage ?? CaptureSelectionGeometry.crop(snapshot, rect: local, displaySize: screen.frame.size) else {
                     restoreWindows()
                     self.model.captureFailed(CaptureFailure.invalidSelection)
                     return
