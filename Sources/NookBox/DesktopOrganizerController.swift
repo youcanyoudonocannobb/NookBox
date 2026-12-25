@@ -347,7 +347,7 @@ private struct DesktopOrganizerBoardView: View {
     }
 
     private var workspaceStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        HorizontalWheelScrollView(showsIndicators: false) {
             HStack(spacing: 6) {
                 workspacePill(id: "desktop", title: L("桌面"), symbol: "desktopcomputer", removable: nil)
                 ForEach(viewModel.mappedFolders) { folder in

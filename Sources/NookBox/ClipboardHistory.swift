@@ -405,6 +405,7 @@ final class ClipboardHistory: ObservableObject {
     private var lastPublishedChange: Int?
     private(set) var lastSelectionReadTimedOut = false
     private var timer: Timer?
+    private var lastPrunedDay: Date?
     private var storageAvailable = true
     private var previews: [UUID: NSImage] = [:]
     private var reservedMedia: Set<String> = []
@@ -529,7 +530,11 @@ final class ClipboardHistory: ObservableObject {
 
     func poll() {
         guard !readingSelection else { return }
-        pruneExpiredEntries()
+        let today = Calendar.current.startOfDay(for: Date())
+        if lastPrunedDay != today {
+            pruneExpiredEntries(now: today)
+            lastPrunedDay = today
+        }
         let current = pasteboard.changeCount
         guard current != observedChange else { return }
         guard !timedOutChangeCounts.contains(current) else {
@@ -851,6 +856,7 @@ final class ClipboardHistory: ObservableObject {
     /// Pinned entries are protected from retention expiry and the history limit.
     func togglePin(_ entry: ClipboardEntry) {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        let visibleIndex = filteredEntries.firstIndex(where: { $0.id == entry.id })
         var updated = entries
         updated[index].isPinned.toggle()
         let changed = updated.remove(at: index)
@@ -863,22 +869,43 @@ final class ClipboardHistory: ObservableObject {
         do {
             try saveIndex(updated)
             entries = updated
+            if filterPinnedOnly && !changed.isPinned {
+                let remaining = filteredEntries
+                if let visibleIndex, !remaining.isEmpty {
+                    selectedID = remaining[min(visibleIndex, remaining.count - 1)].id
+                } else {
+                    selectedID = remaining.first?.id
+                }
+            } else {
+                selectedID = changed.id
+            }
+            message = changed.isPinned ? L("已置顶，将保留在列表顶部") : L("已取消置顶")
         } catch {
             message = "置顶失败：\(error.localizedDescription)"
         }
     }
 
-    func clear() {
+    func clear(keepPinned: Bool = false) {
+        let retained = keepPinned ? entries.filter(\.isPinned) : []
+        let keptIDs = Set(retained.map(\.id))
+        let removed = entries.filter { !keptIDs.contains($0.id) }
         do {
-            try saveIndex([])
-            let old = entries
-            entries = []
-            selectedID = nil
+            try saveIndex(retained)
+            entries = retained
+            if let selectedID, !keptIDs.contains(selectedID) {
+                self.selectedID = retained.first?.id
+            } else if retained.isEmpty {
+                selectedID = nil
+            }
             storageAvailable = true
-            previews = [:]
-            for entry in old { try? FileManager.default.removeItem(at: payloadURL(entry)) }
+            for entry in removed {
+                previews[entry.id] = nil
+                try? FileManager.default.removeItem(at: payloadURL(entry))
+            }
             pruneMedia()
-            message = "剪贴板历史已清空，系统当前内容仍可粘贴。"
+            message = keepPinned && !retained.isEmpty
+                ? L("已清空未置顶历史，已保留置顶内容。")
+                : L("剪贴板历史已清空，系统当前内容仍可粘贴。")
         } catch { message = "清空失败：\(error.localizedDescription)" }
     }
 

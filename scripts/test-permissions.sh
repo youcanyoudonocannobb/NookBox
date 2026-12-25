@@ -14,6 +14,10 @@ swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0"
     "$PROJECT_DIR/Sources/NookBox/OnlineTranslationProviders.swift" \
     "$PROJECT_DIR/Sources/NookBox/LocalAIConfiguration.swift" \
     "$PROJECT_DIR/Sources/NookBox/TextToolbox.swift" \
+    "$PROJECT_DIR/Sources/NookBox/LocalNetworkInfo.swift" \
+    "$PROJECT_DIR/Sources/NookBox/FanControlService.swift" \
+    "$PROJECT_DIR/Sources/NookBox/SystemToolkitServices.swift" \
+    "$PROJECT_DIR/Sources/NookBox/SystemStatusMonitor.swift" \
     "$PROJECT_DIR/Sources/NookBox/ScreenCaptureSupport.swift" \
     "$PROJECT_DIR/Sources/NookBox/SelectedTextReader.swift" \
     "$PROJECT_DIR/Sources/NookBox/AppRelauncher.swift" \

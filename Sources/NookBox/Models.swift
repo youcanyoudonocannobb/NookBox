@@ -3,6 +3,7 @@ import CoreImage
 import CoreML
 import CoreText
 import Foundation
+import SwiftUI
 import Vision
 
 enum RecordingFormat: String, CaseIterable {
@@ -982,5 +983,213 @@ enum DemoImage {
         text("NOOKBOX   /   YOUR EVERYDAY COMPANION", x: 92, y: 85, size: 18, color: "8B8378")
         NSGraphicsContext.restoreGraphicsState()
         return NSImage(cgImage: bitmap.cgImage!, size: NSSize(width: 1440, height: 900))
+    }
+}
+
+/// Drop-in replacement for `ScrollView(.horizontal, ...)` that allows a standard
+/// vertical mouse wheel to scroll horizontally without holding Shift, while
+/// preserving native horizontal trackpad swipes, Shift+wheel, and vertical
+/// scrolling when content does not overflow horizontally.
+struct HorizontalWheelScrollView<Content: View>: View {
+    let showsIndicators: Bool
+    private let content: Content
+
+    init(showsIndicators: Bool = false, @ViewBuilder content: () -> Content) {
+        self.showsIndicators = showsIndicators
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: showsIndicators) {
+            content
+                .background(HorizontalWheelScrollBridge())
+        }
+    }
+}
+
+private struct HorizontalWheelScrollBridge: NSViewRepresentable {
+    func makeNSView(context: Context) -> HorizontalWheelAnchorView {
+        HorizontalWheelAnchorView()
+    }
+
+    func updateNSView(_ nsView: HorizontalWheelAnchorView, context: Context) {
+        nsView.configureEnclosingScrollViewIfNeeded()
+    }
+
+    static func dismantleNSView(_ nsView: HorizontalWheelAnchorView, coordinator: ()) {
+        nsView.unregister()
+    }
+}
+
+@MainActor
+private final class HorizontalWheelAnchorView: NSView {
+    private static let anchors = NSHashTable<HorizontalWheelAnchorView>.weakObjects()
+    private static var localMonitor: Any?
+    private static let minimumLineScroll: CGFloat = 24
+
+    private var isRedirectingGesture = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            configureEnclosingScrollViewIfNeeded()
+            Self.register(self)
+        } else {
+            unregister()
+        }
+    }
+
+    func configureEnclosingScrollViewIfNeeded() {
+        guard let scrollView = enclosingScrollView else { return }
+        if scrollView.horizontalLineScroll < Self.minimumLineScroll {
+            scrollView.horizontalLineScroll = Self.minimumLineScroll
+        }
+    }
+
+    func unregister() {
+        isRedirectingGesture = false
+        Self.unregister(self)
+    }
+
+    private static func register(_ anchor: HorizontalWheelAnchorView) {
+        anchors.add(anchor)
+        guard localMonitor == nil else { return }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            let handled = MainActor.assumeIsolated {
+                handleScrollWheel(event)
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private static func unregister(_ anchor: HorizontalWheelAnchorView) {
+        anchors.remove(anchor)
+        if anchors.allObjects.isEmpty, let monitor = localMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMonitor = nil
+        }
+    }
+
+    private static func handleScrollWheel(_ event: NSEvent) -> Bool {
+        guard event.type == .scrollWheel else { return false }
+        let disallowedModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
+        guard event.modifierFlags.intersection(disallowedModifiers).isEmpty else { return false }
+
+        let liveAnchors = anchors.allObjects
+        if liveAnchors.isEmpty {
+            if let monitor = localMonitor {
+                NSEvent.removeMonitor(monitor)
+                localMonitor = nil
+            }
+            return false
+        }
+
+        // Find the visible horizontally-overflowing scroll view under the cursor.
+        var matched: (anchor: HorizontalWheelAnchorView, scrollView: NSScrollView, maxX: CGFloat)?
+        for anchor in liveAnchors {
+            guard let scrollView = anchor.enclosingScrollView,
+                  let window = scrollView.window,
+                  event.window === window,
+                  window.isVisible,
+                  window.attachedSheet == nil,
+                  !scrollView.isHiddenOrHasHiddenAncestor,
+                  !scrollView.visibleRect.isEmpty else {
+                continue
+            }
+            let pointInScrollView = scrollView.convert(event.locationInWindow, from: nil)
+            guard scrollView.visibleRect.contains(pointInScrollView) else { continue }
+
+            // Avoid intercepting when an unrelated AppKit view sits on top of the scroll view.
+            if let contentView = window.contentView {
+                let pointInContent = contentView.convert(event.locationInWindow, from: nil)
+                if let hitView = contentView.hitTest(pointInContent),
+                   hitView !== scrollView,
+                   !hitView.isDescendant(of: scrollView),
+                   !scrollView.isDescendant(of: hitView) {
+                    continue
+                }
+            }
+
+            let documentWidth = scrollView.documentView?.frame.width ?? 0
+            let visibleWidth = scrollView.contentView.bounds.width
+            let maxX = max(0, documentWidth - visibleWidth)
+            guard maxX > 1 else { continue }
+
+            if let existing = matched {
+                if scrollView.isDescendant(of: existing.scrollView) {
+                    matched = (anchor, scrollView, maxX)
+                }
+            } else {
+                matched = (anchor, scrollView, maxX)
+            }
+        }
+
+        guard let (anchor, scrollView, maxX) = matched else { return false }
+
+        if scrollView.horizontalLineScroll < minimumLineScroll {
+            scrollView.horizontalLineScroll = minimumLineScroll
+        }
+
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+
+        // Complete an active redirected trackpad gesture cleanly so elastic bounce settles.
+        let isGestureEnd = event.phase == .ended || event.phase == .cancelled
+            || event.momentumPhase == .ended || event.momentumPhase == .cancelled
+        if anchor.isRedirectingGesture && isGestureEnd && abs(dx) <= 0.01 && abs(dy) <= 0.01 {
+            anchor.isRedirectingGesture = false
+            if let mapped = remapVerticalScrollToHorizontal(event) {
+                scrollView.scrollWheel(with: mapped)
+                return true
+            }
+            return false
+        }
+
+        // Preserve native horizontal scrolling (trackpad horizontal swipe, tilt wheel, Shift+wheel).
+        guard abs(dy) > 0.01, abs(dy) > abs(dx) else { return false }
+
+        // If nested inside an outer vertical scroll view and already at the horizontal boundary,
+        // let the outer scroll view handle continued vertical scrolling.
+        let currentOrigin = scrollView.contentView.bounds.origin
+        if scrollView.superview?.enclosingScrollView != nil {
+            let scrollingRight = dy < 0
+            if (scrollingRight && currentOrigin.x >= maxX - 0.5)
+                || (!scrollingRight && currentOrigin.x <= 0.5) {
+                return false
+            }
+        }
+
+        if event.phase == .began || event.phase == .changed {
+            anchor.isRedirectingGesture = true
+        } else if isGestureEnd {
+            anchor.isRedirectingGesture = false
+        }
+
+        if let mapped = remapVerticalScrollToHorizontal(event) {
+            scrollView.scrollWheel(with: mapped)
+            return true
+        }
+
+        let step = event.hasPreciseScrollingDeltas ? dy : dy * max(scrollView.horizontalLineScroll, minimumLineScroll)
+        let nextX = min(max(0, currentOrigin.x - step), maxX)
+        scrollView.contentView.scroll(to: NSPoint(x: nextX, y: currentOrigin.y))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        return true
+    }
+
+    private static func remapVerticalScrollToHorizontal(_ event: NSEvent) -> NSEvent? {
+        guard let copy = event.cgEvent?.copy() else { return nil }
+        let axis1 = copy.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+        let point1 = copy.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+        let fixed1 = copy.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+        copy.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: 0)
+        copy.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 0)
+        copy.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0)
+        copy.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: axis1)
+        copy.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: point1)
+        copy.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: fixed1)
+        return NSEvent(cgEvent: copy)
     }
 }

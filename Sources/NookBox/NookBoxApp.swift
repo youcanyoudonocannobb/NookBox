@@ -204,6 +204,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var clipboardImagePickHandler: ((NSImage, String?) -> Void)?
     private var quickToolWindow: NSPanel?
     private var quickActionsWindow: NSWindow?
+    private let pluginManager = PluginManager.shared
+    private var pluginWindows: [String: NSWindow] = [:]
+    private var pluginSessions: [String: PluginRuntimeSession] = [:]
+    private var clipboardMonitorsCancellable: AnyCancellable?
     private var quickToolTopEdge: CGFloat?
     private var quickToolPendingHeight: CGFloat?
     private var quickToolResizeScheduled = false
@@ -254,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isMovableByWindowBackground = true
         window.appearance = model.appearanceMode.nsAppearance
         window.backgroundColor = Palette.nsWindowBackground
-        window.contentMinSize = NSSize(width: 720, height: 520)
+        window.contentMinSize = NSSize(width: 740, height: 540)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentViewController = settingsContentController(
@@ -264,10 +268,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 finderActions: finderActions,
                 updater: updater,
                 systemStatus: systemStatus,
+                pluginManager: pluginManager,
                 onToggleDesktopIcons: { [weak self] in
                     guard let self else { return }
                     self.desktopOrganizer.toggleDesktopIconsVisibility()
                     self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
+                },
+                onOpenPlugin: { [weak self] plugin in
+                    self?.openPluginWindow(plugin)
                 }
             )
         )
@@ -298,6 +306,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.showClipboard = { [weak self] in self?.showClipboardWindow() }
         model.pickClipboardImage = { [weak self] onPick in self?.presentClipboardImagePicker(onPick: onPick) }
         model.showQuickActions = { [weak self] in self?.showQuickActionsWindow() }
+        model.showPlugins = { [weak self] in self?.showPluginsTab() }
+        model.openPluginByID = { [weak self] id in self?.openPluginWindow(id: id) }
+        model.openPluginSettingsByID = { [weak self] id in
+            guard let nativeID = NativePluginID(rawValue: id) else { return }
+            self?.openNativePluginSettings(nativeID)
+        }
+        pluginManager.onPluginUninstalled = { [weak self] id in self?.closePluginWindow(id: id) }
+        pluginManager.onNativePluginToggled = { [weak self] id, enabled in
+            self?.handleNativePluginToggled(id, enabled: enabled)
+        }
         model.pickScreenColor = { [weak self] in self?.startScreenColorPicker() }
         model.showQRCodes = { [weak self] payloads in self?.showQRCodeResult(payloads) }
         model.openPreferences = { [weak self] in self?.preferences() }
@@ -430,7 +448,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setupHotkeys()
         model.hotkeysChanged = { [weak self] in self?.rebindHotkeys() }
         model.hotkeyCaptureChanged = { [weak self] token, active in self?.setHotkeyCaptureActive(token: token, active: active) }
-        clipboard.start()
+        if clipboard.monitorsSystem {
+            clipboard.start()
+        }
+        syncNativePluginStatesOnLaunch()
+        clipboardMonitorsCancellable = clipboard.$monitorsSystem
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in
+                guard let self else { return }
+                self.pluginManager.syncExternalNativeState(.clipboard, enabled: enabled)
+                if enabled {
+                    self.clipboard.start()
+                } else {
+                    self.clipboard.stop()
+                }
+            }
         finderActions.publishSettings()
         updater.onBeforeRelaunchForUpdate = { [weak self] in
             self?.model.persistCurrent()
@@ -622,6 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationWillResignActive(_ notification: Notification) {
         forceEndHotkeyCapture()
         quickToolWindow?.orderOut(nil)
+        quickToolWindow?.contentView = nil
         if selectionTranslationPanel?.isVisible == true,
            CaptureSelectionGeometry.shouldDismissSelectionTranslation(
                isPinned: model.selectionTranslationPinned,
@@ -686,6 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                   let launcher = self.quickToolWindow, launcher.isVisible,
                   let key = NSApp.keyWindow, !Self.window(key, belongsTo: launcher) else { return }
             launcher.orderOut(nil)
+            launcher.contentView = nil
             self.quickToolReturnApplication = nil
             self.quickToolReturnWindow = nil
         }
@@ -777,7 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func applyAppearance() {
         let appearance = model.appearanceMode.nsAppearance
         NSApp.appearance = appearance
-        for candidate in [window, editorWindow, toolboxWindow, clipboardWindow, quickActionsWindow] {
+        for candidate in [window, editorWindow, toolboxWindow, clipboardWindow, quickActionsWindow] + Array(pluginWindows.values) {
             candidate?.appearance = appearance
             candidate?.backgroundColor = Palette.nsWindowBackground
         }
@@ -1241,9 +1276,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             created.backgroundColor = Palette.nsWindowBackground
             created.minSize = NSSize(width: 760, height: 500)
             created.contentView = NSHostingView(
-                rootView: ToolboxView(model: model, onCopySuccess: { [weak created] in
-                    created?.close()
-                })
+                rootView: ToolboxView(
+                    model: model,
+                    pluginManager: pluginManager,
+                    onCopySuccess: { [weak created] in
+                        created?.close()
+                    }
+                )
                     .environment(\.locale, model.appLanguage.locale)
             )
             created.center()
@@ -1322,6 +1361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         quickToolReturnWindow = nil
         if restoringFocus { restoreFocus(to: returnWindow, or: returnApplication) }
         quickToolWindow?.orderOut(nil)
+        quickToolWindow?.contentView = nil
         hideSettingsWindowIfUnpinned()
     }
 
@@ -1607,6 +1647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func copyGeneratedText(_ text: String) {
         do {
             try clipboard.copyText(text, successMessage: "已复制：\(String(text.prefix(48)))")
+            showCopyConfirmationToast(title: L("复制成功"), detail: String(text.prefix(48)))
         } catch {
             clipboard.reportCopyError(error)
         }
@@ -1713,6 +1754,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         file.addItem(variableName)
         file.addItem(menuItem("快捷操作", action: #selector(showQuickActionsWindow)))
         file.addItem(menuItem("工具箱", action: #selector(showToolboxWindow)))
+        file.addItem(menuItem("插件中心", action: #selector(showPluginsTab)))
         let clipboardItem = menuItem("剪贴板历史", action: #selector(showClipboardWindow))
         clipboardMenuItem = clipboardItem
         file.addItem(clipboardItem)
@@ -2135,6 +2177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             )
         )
         model.desktopOrganizerCanUndo = desktopOrganizer.canUndoLastOrganize
+        pluginManager.syncExternalNativeState(.desktopOrganizer, enabled: model.desktopOrganizerEnabled)
     }
 
     private func setupDockPreview() {
@@ -2159,6 +2202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 showWindowControls: model.dockPreviewShowControls
             )
         )
+        pluginManager.syncExternalNativeState(.dockPreview, enabled: model.dockPreviewEnabled)
     }
 
     private func setupMenuBarCollapse() {
@@ -2213,6 +2257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             autoCollapseEnabled: model.menuBarAutoCollapse,
             autoCollapseSeconds: model.menuBarAutoCollapseSeconds
         )
+        pluginManager.syncExternalNativeState(.menuBarCollapse, enabled: model.menuBarCollapseEnabled)
         if statusItem != nil {
             statusMenu = makeStatusMenu()
         }
@@ -2302,7 +2347,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             hotkeyMenuItem("快捷操作", action: #selector(showQuickActionsWindow), symbol: "bolt",
                            hotkey: model.customHotkeys[.quickActions]),
             hotkeyMenuItem("工具箱", action: #selector(showToolboxWindow), symbol: "wrench.and.screwdriver",
-                           hotkey: model.customHotkeys[.toolbox])
+                           hotkey: model.customHotkeys[.toolbox]),
+            menuItem("插件中心", action: #selector(showPluginsTab), symbol: "puzzlepiece.extension")
         ]
         menu.addItem(submenuItem("效率工具", symbol: "square.grid.2x2", items: toolItems))
 
@@ -2521,6 +2567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func refreshLocalization() {
+        AppLocalization.invalidateCache()
         finderActions.publishSettings()
         makeMenu()
         if statusItem != nil {
@@ -2537,11 +2584,337 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         dismissManagedWindow(toolboxWindow)
         toolboxWindow = nil
         quickToolWindow?.orderOut(nil)
+        quickToolWindow?.contentView = nil
         quickToolWindow = nil
         dismissManagedWindow(quickActionsWindow)
         quickActionsWindow = nil
         dismissManagedWindow(clipboardWindow)
         clipboardWindow = nil
+        if let editor = editorWindow {
+            if editor.isVisible {
+                editor.contentView = NSHostingView(
+                    rootView: CaptureEditorView(model: model)
+                        .environment(\.locale, model.appLanguage.locale)
+                )
+            } else {
+                dismissManagedWindow(editor)
+                editorWindow = nil
+            }
+        }
+        for (pluginID, win) in pluginWindows {
+            if let plugin = pluginManager.installedPlugin(id: pluginID) {
+                win.title = "NookBox · \(plugin.manifest.localizedName)"
+            } else if let nativeID = NativePluginID(rawValue: pluginID),
+                      let desc = pluginManager.nativeDescriptor(for: nativeID) {
+                win.title = "NookBox · \(desc.manifest.localizedName)"
+                if !win.isVisible {
+                    closePluginWindow(id: pluginID)
+                }
+            }
+        }
+    }
+
+    @objc private func showPluginsTab() {
+        UserDefaults.standard.set(NookBoxSettingsTab.plugins.rawValue, forKey: "settings.selectedPage")
+        showWorkspace()
+    }
+
+    private func syncNativePluginStatesOnLaunch() {
+        pluginManager.syncExternalNativeState(.dockPreview, enabled: model.dockPreviewEnabled)
+        pluginManager.syncExternalNativeState(.menuBarCollapse, enabled: model.menuBarCollapseEnabled)
+        pluginManager.syncExternalNativeState(.desktopOrganizer, enabled: model.desktopOrganizerEnabled)
+        pluginManager.syncExternalNativeState(.clipboard, enabled: clipboard.monitorsSystem)
+        if !pluginManager.isNativeEnabled(.systemMonitor), model.menuBarStatsFormat != .off {
+            model.menuBarStatsFormat = .off
+        }
+    }
+
+    private func handleNativePluginToggled(_ id: NativePluginID, enabled: Bool) {
+        switch id {
+        case .json, .markdown, .encoding, .qrcode, .pdf, .watermark, .codeConvert:
+            if !enabled {
+                closePluginWindow(id: id.rawValue)
+            }
+        case .systemMonitor:
+            if !enabled {
+                closePluginWindow(id: id.rawValue)
+                closeStatusPanel()
+                if model.menuBarStatsFormat != .off {
+                    model.menuBarStatsFormat = .off
+                }
+            }
+        case .clipboard:
+            if clipboard.monitorsSystem != enabled {
+                clipboard.monitorsSystem = enabled
+            }
+            if enabled {
+                clipboard.start()
+            } else {
+                clipboard.stop()
+                dismissManagedWindow(clipboardWindow)
+            }
+        case .quickActions:
+            if !enabled {
+                dismissManagedWindow(quickActionsWindow)
+            }
+        case .textTranslation:
+            if !enabled, model.isTextWorkspace {
+                hideEditorWindow()
+            }
+        case .colorPicker:
+            break
+        case .dockPreview:
+            if model.dockPreviewEnabled != enabled {
+                model.dockPreviewEnabled = enabled
+            }
+        case .menuBarCollapse:
+            if model.menuBarCollapseEnabled != enabled {
+                model.menuBarCollapseEnabled = enabled
+            }
+        case .desktopOrganizer:
+            if model.desktopOrganizerEnabled != enabled {
+                model.desktopOrganizerEnabled = enabled
+            }
+        }
+    }
+
+    private func openNativePluginSettings(_ id: NativePluginID) {
+        let targetPage: String
+        switch id {
+        case .clipboard:
+            targetPage = "clipboard"
+        case .textTranslation:
+            targetPage = "translation"
+        case .systemMonitor:
+            targetPage = pluginManager.isNativeEnabled(.systemMonitor)
+                ? NookBoxSettingsTab.system.rawValue
+                : NookBoxSettingsTab.plugins.rawValue
+        case .dockPreview, .menuBarCollapse, .desktopOrganizer:
+            targetPage = NookBoxSettingsTab.general.rawValue
+        default:
+            targetPage = NookBoxSettingsTab.plugins.rawValue
+        }
+        UserDefaults.standard.set(targetPage, forKey: "settings.selectedPage")
+        showWorkspace()
+    }
+
+    /// Opens a built-in native plugin in its own dedicated independent window
+    /// (or triggers its associated macOS tool/panel).
+    private func openNativePluginWindow(_ id: NativePluginID) {
+        if !pluginManager.isNativeEnabled(id) {
+            pluginManager.setNativeEnabled(id, enabled: true)
+        }
+        switch id {
+        case .json, .markdown, .encoding, .qrcode, .pdf, .watermark, .codeConvert:
+            guard let tabRaw = id.toolboxTabRawValue,
+                  let tab = ToolboxView.Tab(rawValue: tabRaw),
+                  let descriptor = pluginManager.nativeDescriptor(for: id) else { return }
+            openStandaloneToolboxPluginWindow(id: id, tab: tab, descriptor: descriptor)
+        case .systemMonitor:
+            guard let descriptor = pluginManager.nativeDescriptor(for: id) else { return }
+            openStandaloneSystemMonitorWindow(descriptor: descriptor)
+        case .clipboard:
+            showClipboardWindow()
+        case .quickActions:
+            showQuickActionsWindow()
+        case .textTranslation:
+            showTextTranslation()
+        case .colorPicker:
+            startScreenColorPicker()
+        case .desktopOrganizer:
+            desktopOrganizer.toggleBoard()
+        case .menuBarCollapse:
+            menuBarCollapse.toggle()
+        case .dockPreview:
+            openNativePluginSettings(.dockPreview)
+        }
+    }
+
+    private func openStandaloneToolboxPluginWindow(
+        id: NativePluginID,
+        tab: ToolboxView.Tab,
+        descriptor: NativePluginDescriptor
+    ) {
+        dismissActiveCaptureForPanel()
+        closeStatusPanel()
+        if let existing = pluginWindows[id.rawValue] {
+            existing.title = "NookBox · \(descriptor.manifest.localizedName)"
+            let pinned = pluginSessions[id.rawValue]?.isPinned ?? false
+            presentManagedWindow(existing, pinned: pinned)
+            return
+        }
+
+        let size = descriptor.manifest.preferredWindowSize
+        let created = ToolboxPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        created.title = "NookBox · \(descriptor.manifest.localizedName)"
+        created.titleVisibility = .hidden
+        created.titlebarAppearsTransparent = true
+        created.titlebarSeparatorStyle = .none
+        created.isReleasedWhenClosed = false
+        created.isMovableByWindowBackground = true
+        created.delegate = self
+        created.appearance = model.appearanceMode.nsAppearance
+        created.backgroundColor = Palette.nsWindowBackground
+        created.minSize = descriptor.manifest.minimumWindowSize
+
+        let session = PluginRuntimeSession()
+        pluginSessions[id.rawValue] = session
+        created.contentView = NSHostingView(
+            rootView: ToolboxView(
+                model: model,
+                pluginManager: pluginManager,
+                onCopySuccess: { [weak created] in
+                    created?.close()
+                },
+                lockedTab: tab,
+                nativeDescriptor: descriptor,
+                session: session,
+                onTogglePin: { [weak self, weak created] pinned in
+                    guard let self, let created else { return }
+                    self.applyWindowPinState(created, pinned: pinned)
+                }
+            )
+            .environment(\.locale, model.appLanguage.locale)
+        )
+        created.center()
+        cascadePluginWindow(created)
+        pluginWindows[id.rawValue] = created
+        presentManagedWindow(created, pinned: false)
+    }
+
+    private func openStandaloneSystemMonitorWindow(descriptor: NativePluginDescriptor) {
+        dismissActiveCaptureForPanel()
+        closeStatusPanel()
+        let key = descriptor.id
+        if let existing = pluginWindows[key] {
+            existing.title = "NookBox · \(descriptor.manifest.localizedName)"
+            let pinned = pluginSessions[key]?.isPinned ?? false
+            presentManagedWindow(existing, pinned: pinned)
+            return
+        }
+
+        let size = descriptor.manifest.preferredWindowSize
+        let created = PluginWindow(
+            pluginID: key,
+            contentRect: NSRect(origin: .zero, size: size)
+        )
+        created.title = "NookBox · \(descriptor.manifest.localizedName)"
+        created.delegate = self
+        created.appearance = model.appearanceMode.nsAppearance
+        created.backgroundColor = Palette.nsWindowBackground
+        created.minSize = descriptor.manifest.minimumWindowSize
+
+        let session = PluginRuntimeSession()
+        pluginSessions[key] = session
+        created.contentView = NSHostingView(
+            rootView: StandaloneSystemMonitorPluginView(
+                descriptor: descriptor,
+                status: systemStatus,
+                model: model,
+                session: session,
+                onTogglePin: { [weak self, weak created] pinned in
+                    guard let self, let created else { return }
+                    self.applyWindowPinState(created, pinned: pinned)
+                },
+                onToggleDesktopIcons: { [weak self] in
+                    guard let self else { return }
+                    self.desktopOrganizer.toggleDesktopIconsVisibility()
+                    self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
+                }
+            )
+            .environment(\.locale, model.appLanguage.locale)
+        )
+        created.center()
+        cascadePluginWindow(created)
+        pluginWindows[key] = created
+        presentManagedWindow(created, pinned: false)
+    }
+
+    private func cascadePluginWindow(_ window: NSWindow) {
+        let cascadeOffset = CGFloat((pluginWindows.count % 6) * 26)
+        guard cascadeOffset > 0 else { return }
+        var origin = window.frame.origin
+        origin.x += cascadeOffset
+        origin.y -= cascadeOffset
+        window.setFrameOrigin(origin)
+    }
+
+    private func openPluginWindow(id: String) {
+        if let nativeID = NativePluginID(rawValue: id) {
+            openNativePluginWindow(nativeID)
+            return
+        }
+        guard let plugin = pluginManager.installedPlugin(id: id) else { return }
+        openPluginWindow(plugin)
+    }
+
+    /// Opens each plugin in its own independent `NSWindow` so multiple plugins
+    /// can run side by side without interfering with one another.
+    private func openPluginWindow(_ plugin: InstalledPlugin) {
+        dismissActiveCaptureForPanel()
+        closeStatusPanel()
+        if let existing = pluginWindows[plugin.id] {
+            existing.title = "NookBox · \(plugin.manifest.localizedName)"
+            let pinned = pluginSessions[plugin.id]?.isPinned ?? false
+            presentManagedWindow(existing, pinned: pinned)
+            return
+        }
+
+        let size = plugin.manifest.preferredWindowSize
+        let created = PluginWindow(
+            pluginID: plugin.id,
+            contentRect: NSRect(origin: .zero, size: size)
+        )
+        created.title = "NookBox · \(plugin.manifest.localizedName)"
+        created.delegate = self
+        created.appearance = model.appearanceMode.nsAppearance
+        created.backgroundColor = Palette.nsWindowBackground
+        created.minSize = plugin.manifest.minimumWindowSize
+
+        let session = PluginRuntimeSession()
+        pluginSessions[plugin.id] = session
+        created.contentView = NSHostingView(
+            rootView: PluginRuntimeView(
+                plugin: plugin,
+                model: model,
+                manager: pluginManager,
+                session: session,
+                onCopyText: { [weak self] text in
+                    self?.copyGeneratedText(text)
+                },
+                onTogglePin: { [weak self, weak created] pinned in
+                    guard let self, let created else { return }
+                    self.applyWindowPinState(created, pinned: pinned)
+                },
+                onRevealInFinder: {
+                    NSWorkspace.shared.activateFileViewerSelecting([plugin.directoryURL])
+                }
+            )
+            .environment(\.locale, model.appLanguage.locale)
+        )
+        created.center()
+        let cascadeOffset = CGFloat((pluginWindows.count % 6) * 26)
+        if cascadeOffset > 0 {
+            var origin = created.frame.origin
+            origin.x += cascadeOffset
+            origin.y -= cascadeOffset
+            created.setFrameOrigin(origin)
+        }
+        pluginWindows[plugin.id] = created
+        presentManagedWindow(created, pinned: false)
+    }
+
+    private func closePluginWindow(id: String) {
+        if let win = pluginWindows.removeValue(forKey: id) {
+            pluginSessions.removeValue(forKey: id)
+            win.contentView = nil
+            dismissManagedWindow(win)
+        }
     }
 
     private func setupHotkeys() {
@@ -2763,17 +3136,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .toolbox: showToolboxWindow()
         case .screenColorPicker: model.pickScreenColor?()
         case .pdfTools:
-            model.requestedToolboxTab = "pdf"
-            showToolboxWindow()
+            openNativePluginWindow(.pdf)
         case .qrGenerator:
-            model.requestedToolboxTab = "qrcode"
-            showToolboxWindow()
+            openNativePluginWindow(.qrcode)
         case .imageWatermark:
-            model.requestedToolboxTab = "watermark"
-            showToolboxWindow()
+            openNativePluginWindow(.watermark)
         case .codeConverter:
-            model.requestedToolboxTab = "codeConvert"
-            showToolboxWindow()
+            openNativePluginWindow(.codeConvert)
         case .toggleMenuBarCollapse:
             if model.menuBarCollapseEnabled {
                 menuBarCollapse.toggle()
@@ -3091,6 +3460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             statusPanel
         ]
         candidates.append(contentsOf: pinnedWindows)
+        candidates.append(contentsOf: Array(pluginWindows.values))
         return candidates.compactMap { candidate in
             guard let candidate, candidate.isVisible else { return nil }
             return candidate
@@ -3249,19 +3619,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func beginScrollCapture(_ mode: ScrollCaptureMode, region: CGRect? = nil) {
         guard scrollCapture == nil, recordingSession == nil, recordingClipboardTask == nil else { return }
         if mode == .automatic && !CGPreflightPostEventAccess() {
+            NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
-            alert.messageText = "自动滚动需要辅助功能权限"
-            alert.informativeText = "自动长截图需要向选中窗口发送滚轮操作。手动长截图只需已有的屏幕访问权限。"
-            alert.addButton(withTitle: "使用手动长截图")
-            alert.addButton(withTitle: "请求自动滚动权限")
-            alert.addButton(withTitle: "取消")
+            alert.messageText = L("自动滚动需要辅助功能权限")
+            alert.informativeText = L("自动长截图需要向选中窗口发送滚轮操作。手动长截图只需已有的屏幕访问权限。")
+            alert.addButton(withTitle: L("使用手动长截图"))
+            alert.addButton(withTitle: L("请求自动滚动权限"))
+            alert.addButton(withTitle: L("取消"))
             switch alert.runModal() {
             case .alertFirstButtonReturn: beginScrollCapture(.manual, region: region)
             case .alertSecondButtonReturn:
                 if CGRequestPostEventAccess() { beginScrollCapture(.automatic, region: region) }
                 else {
                     PermissionDragCompanionController.shared.arm(for: .accessibility)
-                    model.notice = "请在系统提示中点击「打开系统设置」并允许 NookBox，再选择自动长截图。"
+                    model.notice = L("请在系统提示中点击「打开系统设置」并允许 NookBox，再选择自动长截图。")
                 }
             default: break
             }
@@ -3851,6 +4222,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
            NSColorPanel.sharedColorPanelExists,
            NSColorPanel.shared.isVisible {
             NSColorPanel.shared.close()
+        }
+        if let pluginWin = closed as? PluginWindow {
+            pluginWindows.removeValue(forKey: pluginWin.pluginID)
+            pluginSessions.removeValue(forKey: pluginWin.pluginID)
+            pluginWin.contentView = nil
+        } else if let closedID = pluginWindows.first(where: { $0.value === closed })?.key {
+            pluginWindows.removeValue(forKey: closedID)
+            pluginSessions.removeValue(forKey: closedID)
+            closed.contentView = nil
+            if closed is ToolboxPanel {
+                ToolboxPanel.dismissColorPanelIfVisible()
+            }
         }
         if openManagedWindows.remove(ObjectIdentifier(closed)) != nil {
             syncActivationPolicy()

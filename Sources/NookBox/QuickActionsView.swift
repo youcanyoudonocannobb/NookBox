@@ -6,13 +6,29 @@ struct QuickActionsView: View {
     @ObservedObject var model: AppModel
     let onCopyText: (String) -> Void
     let onClose: () -> Void
+    private enum SheetRoute: Identifiable {
+        case createAction
+        case editAction(CustomQuickAction)
+        case createVariable
+        case editVariable(CustomQuickActionVariable)
+
+        var id: String {
+            switch self {
+            case .createAction: return "createAction"
+            case .editAction(let a): return "editAction.\(a.id.uuidString)"
+            case .createVariable: return "createVariable"
+            case .editVariable(let v): return "editVariable.\(v.id.uuidString)"
+            }
+        }
+    }
+
     @StoredState private var generatedValues: [RandomDataType: String] = [:]
     @StoredState private var dataSearch = ""
     @StoredState private var customValues: [UUID: String] = [:]
-    @StoredState private var editing: CustomQuickAction?
-    @StoredState private var isCreating = false
-    @StoredState private var editingVariable: CustomQuickActionVariable?
-    @StoredState private var isCreatingVariable = false
+    @StoredState private var variableSamples: [UUID: String] = [:]
+    @StoredState private var copiedKey: String?
+    @StoredState private var copyFeedbackTask: Task<Void, Never>?
+    @StoredState private var activeSheet: SheetRoute?
     @FocusState private var dataSearchFocused: Bool
 
     var body: some View {
@@ -23,8 +39,7 @@ struct QuickActionsView: View {
                     Spacer(minLength: 12)
                     HStack(spacing: 8) {
                         Button {
-                            editing = nil
-                            isCreating = true
+                            activeSheet = .createAction
                         } label: {
                             Label(L("新建"), systemImage: "plus")
                                 .font(.system(size: 10.5, weight: .semibold))
@@ -78,30 +93,33 @@ struct QuickActionsView: View {
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
         .onAppear(perform: seedGeneratedValues)
         .onChange(of: model.customQuickActions) { _, _ in seedCustomValues() }
+        .onChange(of: model.customQuickActionVariables) { _, _ in seedVariableSamples() }
         .onExitCommand(perform: onClose)
-        .sheet(isPresented: $isCreating) {
-            CustomQuickActionEditor(model: model, action: nil) { saved in
-                model.addCustomQuickAction(saved)
-                seedCustomValues()
-            }
-        }
-        .sheet(item: $editing) { action in
-            CustomQuickActionEditor(model: model, action: action) { saved in
-                model.updateCustomQuickAction(saved)
-                customValues[saved.id] = nil
-                seedCustomValues()
-            }
-        }
-        .sheet(isPresented: $isCreatingVariable) {
-            CustomVariableEditor(variable: nil) { saved in
-                model.addCustomQuickActionVariable(saved)
-            }
-        }
-        .sheet(item: $editingVariable) { variable in
-            CustomVariableEditor(variable: variable) { saved in
-                model.updateCustomQuickActionVariable(saved)
-                customValues = [:]
-                seedCustomValues()
+        .sheet(item: $activeSheet) { route in
+            switch route {
+            case .createAction:
+                CustomQuickActionEditor(model: model, action: nil) { saved in
+                    model.addCustomQuickAction(saved)
+                    seedCustomValues()
+                }
+            case .editAction(let action):
+                CustomQuickActionEditor(model: model, action: action) { saved in
+                    model.updateCustomQuickAction(saved)
+                    customValues[saved.id] = nil
+                    seedCustomValues()
+                }
+            case .createVariable:
+                CustomVariableEditor(variable: nil) { saved in
+                    model.addCustomQuickActionVariable(saved)
+                    seedVariableSamples()
+                }
+            case .editVariable(let variable):
+                CustomVariableEditor(variable: variable) { saved in
+                    model.updateCustomQuickActionVariable(saved)
+                    customValues = [:]
+                    variableSamples[saved.id] = saved.generate()
+                    seedCustomValues()
+                }
             }
         }
     }
@@ -174,8 +192,7 @@ struct QuickActionsView: View {
                 sectionTitle("自定义变量", detail: "在模板里用 ${名称} 引用，所有快捷操作通用")
                 Spacer(minLength: 12)
                 Button {
-                    editingVariable = nil
-                    isCreatingVariable = true
+                    activeSheet = .createVariable
                 } label: {
                     Label("新增变量", systemImage: "plus")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -227,9 +244,13 @@ struct QuickActionsView: View {
                     .frame(height: 17)
                     .background(Palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 Spacer(minLength: 4)
-                iconButton("pencil", help: L("编辑")) { editingVariable = variable }
+                iconButton("arrow.clockwise", help: L("重新生成")) {
+                    variableSamples[variable.id] = variable.generate()
+                }
+                iconButton("pencil", help: L("编辑")) { activeSheet = .editVariable(variable) }
                 iconButton("trash", help: L("删除")) {
                     model.removeCustomQuickActionVariable(id: variable.id)
+                    variableSamples[variable.id] = nil
                     customValues = [:]
                     seedCustomValues()
                 }
@@ -239,7 +260,7 @@ struct QuickActionsView: View {
                 .foregroundStyle(Palette.muted)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text(variable.generate() ?? "无法生成")
+            Text(variableSamples[variable.id] ?? L("无法生成"))
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
@@ -272,7 +293,7 @@ struct QuickActionsView: View {
                         .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
                 Spacer(minLength: 4)
-                iconButton("pencil", help: L("编辑")) { editing = action }
+                iconButton("pencil", help: L("编辑")) { activeSheet = .editAction(action) }
                 iconButton("trash", help: L("删除")) {
                     model.removeCustomQuickAction(id: action.id)
                     customValues[action.id] = nil
@@ -336,24 +357,33 @@ struct QuickActionsView: View {
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Palette.line))
     }
 
-    private func copyButton(_ value: String) -> some View {
-        Button {
+    private func copyButton(_ value: String, key: String? = nil) -> some View {
+        let feedbackKey = key ?? value
+        let isCopied = copiedKey == feedbackKey && !value.isEmpty
+        return Button {
             guard !value.isEmpty else { return }
             onCopyText(value)
+            copiedKey = feedbackKey
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1400))
+                guard !Task.isCancelled else { return }
+                if copiedKey == feedbackKey { copiedKey = nil }
+            }
         } label: {
-            Label(L("复制"), systemImage: "doc.on.doc")
+            Label(isCopied ? L("已复制") : L("复制"), systemImage: isCopied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(value.isEmpty ? Palette.muted : .white)
                 .padding(.horizontal, 10)
                 .frame(height: 25)
-                .background(value.isEmpty ? Palette.ink.opacity(0.06) : Palette.accent,
+                .background(value.isEmpty ? Palette.ink.opacity(0.06) : (isCopied ? Palette.success : Palette.accent),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
         .disabled(value.isEmpty)
-        .help("复制当前值")
-        .accessibilityLabel("复制")
+        .help(L("复制当前值"))
+        .accessibilityLabel(L("复制"))
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -371,9 +401,9 @@ struct QuickActionsView: View {
 
     private func sectionTitle(_ title: String, detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text(title)
+            Text(L(title))
                 .font(.system(size: 12, weight: .semibold))
-            Text(detail)
+            Text(L(detail))
                 .font(.system(size: 9.5))
                 .foregroundStyle(Palette.muted)
         }
@@ -415,11 +445,20 @@ struct QuickActionsView: View {
             generatedValues[type] = RandomDataGenerator.generate(type)
         }
         seedCustomValues()
+        seedVariableSamples()
     }
 
     private func seedCustomValues() {
         for action in model.customQuickActions where customValues[action.id] == nil {
             customValues[action.id] = model.renderQuickActionTemplate(action.template)
+        }
+    }
+
+    private func seedVariableSamples() {
+        for variable in model.customQuickActionVariables where variableSamples[variable.id] == nil {
+            if let sample = variable.generate() {
+                variableSamples[variable.id] = sample
+            }
         }
     }
 }
@@ -436,6 +475,7 @@ struct CustomQuickActionEditor: View {
     @StoredState private var title: String
     @StoredState private var keyword: String
     @StoredState private var template: String
+    @StoredState private var previewText: String
     @FocusState private var focusedField: Field?
 
     init(model: AppModel, action: CustomQuickAction?,
@@ -443,9 +483,11 @@ struct CustomQuickActionEditor: View {
         self.model = model
         self.action = action
         self.onSave = onSave
+        let initialTemplate = action?.template ?? ""
         _title = StoredState(initialValue: action?.title ?? "")
         _keyword = StoredState(initialValue: action?.keyword ?? "")
-        _template = StoredState(initialValue: action?.template ?? "")
+        _template = StoredState(initialValue: initialTemplate)
+        _previewText = StoredState(initialValue: initialTemplate.isEmpty ? "" : model.renderQuickActionTemplate(initialTemplate))
     }
 
     private var draft: CustomQuickAction {
@@ -454,10 +496,6 @@ struct CustomQuickActionEditor: View {
 
     private var unknownVariables: [String] {
         model.unknownQuickActionVariables(in: template)
-    }
-
-    private var preview: String {
-        model.renderQuickActionTemplate(template)
     }
 
     var body: some View {
@@ -531,11 +569,14 @@ struct CustomQuickActionEditor: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("预览").font(.system(size: 10.5, weight: .semibold))
-                Text(template.isEmpty ? "输入模板后在这里预览" : preview)
+                Text(template.isEmpty ? "输入模板后在这里预览" : previewText)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(template.isEmpty ? Palette.muted : Palette.ink)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            }
+            .onChange(of: template) { _, next in
+                previewText = next.isEmpty ? "" : model.renderQuickActionTemplate(next)
             }
 
             HStack(spacing: 8) {
@@ -599,24 +640,34 @@ struct CustomVariableEditor: View {
     @StoredState private var kind: CustomQuickActionVariable.Kind
     @StoredState private var values: String
     @StoredState private var pattern: String
+    @StoredState private var sampleText: String?
     @FocusState private var focusedField: Field?
 
     init(variable: CustomQuickActionVariable?,
          onSave: @escaping (CustomQuickActionVariable) -> Void) {
         self.variable = variable
         self.onSave = onSave
+        let initialKind = variable?.kind ?? .list
+        let initialValues = variable?.values ?? ""
+        let initialPattern = variable?.pattern ?? ""
         _name = StoredState(initialValue: variable?.name ?? "")
-        _kind = StoredState(initialValue: variable?.kind ?? .list)
-        _values = StoredState(initialValue: variable?.values ?? "")
-        _pattern = StoredState(initialValue: variable?.pattern ?? "")
+        _kind = StoredState(initialValue: initialKind)
+        _values = StoredState(initialValue: initialValues)
+        _pattern = StoredState(initialValue: initialPattern)
+        let initialDraft = CustomQuickActionVariable(
+            id: variable?.id ?? UUID(),
+            name: variable?.name ?? "",
+            kind: initialKind,
+            values: initialValues,
+            pattern: initialPattern
+        )
+        _sampleText = StoredState(initialValue: initialDraft.generate())
     }
 
     private var draft: CustomQuickActionVariable {
         CustomQuickActionVariable(id: variable?.id ?? UUID(), name: name, kind: kind,
                                   values: values, pattern: pattern)
     }
-
-    private var sample: String? { draft.generate() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -705,9 +756,9 @@ struct CustomVariableEditor: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("预览").font(.system(size: 10.5, weight: .semibold))
-                Text(sample ?? "填写后在这里预览")
+                Text(sampleText ?? "填写后在这里预览")
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(sample == nil ? Palette.muted : Palette.ink)
+                    .foregroundStyle(sampleText == nil ? Palette.muted : Palette.ink)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
                 if draft.hasUsableName {
@@ -716,6 +767,9 @@ struct CustomVariableEditor: View {
                         .foregroundStyle(Palette.muted)
                 }
             }
+            .onChange(of: kind) { _, _ in sampleText = draft.generate() }
+            .onChange(of: values) { _, _ in sampleText = draft.generate() }
+            .onChange(of: pattern) { _, _ in sampleText = draft.generate() }
 
             HStack(spacing: 8) {
                 Spacer()

@@ -41,13 +41,40 @@ enum AppLanguage: String, CaseIterable, Codable, Identifiable {
 }
 
 enum AppLocalization {
-    static func text(_ key: String, language: AppLanguage? = nil, bundle: Bundle = .main) -> String {
-        let language = (language ?? .stored).resolved
-        guard language != .simplifiedChinese else { return key }
-        guard let path = bundle.path(forResource: language.rawValue, ofType: "lproj"),
-              let localizedBundle = Bundle(path: path) else {
-            return key
+    private static let lock = NSLock()
+    private static var cachedLanguageRaw: String?
+    private static var cachedBundles: [String: Bundle] = [:]
+
+    static func invalidateCache() {
+        lock.withLock {
+            cachedLanguageRaw = nil
+            cachedBundles.removeAll(keepingCapacity: true)
         }
+    }
+
+    static func text(_ key: String, language: AppLanguage? = nil, bundle: Bundle = .main) -> String {
+        let resolved: AppLanguage
+        if let language {
+            resolved = language.resolved
+        } else {
+            let storedRaw = UserDefaults.standard.string(forKey: "appLanguage") ?? ""
+            let lang = AppLanguage(rawValue: storedRaw) ?? .system
+            resolved = lang.resolved
+        }
+        guard resolved != .simplifiedChinese else { return key }
+        let cacheKey = "\(bundle.bundlePath)::\(resolved.rawValue)"
+        let localizedBundle: Bundle? = lock.withLock {
+            if let existing = cachedBundles[cacheKey] {
+                return existing
+            }
+            guard let path = bundle.path(forResource: resolved.rawValue, ofType: "lproj"),
+                  let loaded = Bundle(path: path) else {
+                return nil
+            }
+            cachedBundles[cacheKey] = loaded
+            return loaded
+        }
+        guard let localizedBundle else { return key }
         return localizedBundle.localizedString(forKey: key, value: key, table: "Localizable")
     }
 }

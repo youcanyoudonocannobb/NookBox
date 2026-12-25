@@ -2,6 +2,44 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.5] - 2026-12-25
+
+### 中文
+
+#### 新功能
+- **统一双运行时插件体系与插件中心**：
+  - 全新 **插件中心** 支持「内置原生插件 + Web 扩展插件」统一管理，顶部标题、操作按钮、搜索栏与分类筛选条固定悬浮，仅下方插件卡片列表滚动。
+  - **15 款内置原生插件** 纳入统一管理（工具箱 7 大工具：JSON 与文本比对、Markdown 编辑器、编解码转换、二维码生成器、PDF 转换与编辑、图片水印与去水印、代码语言转换；以及剪贴板历史、快捷操作模板、文字翻译、屏幕取色器、系统监测与进程管理、程序坞窗口预览、菜单栏图标收纳、桌面整理与浮板），支持按需启停、后台服务与顶部导航实时联动，并可各自在独立窗口中并行打开与单独置顶。
+  - **Web 扩展插件商店与自定义插件**：内置 8 款离线插件（正则实验室、Cron 表达式解析器、JWT 令牌解析器、番茄专注钟、便签草稿本、单位与进制换算、SVG 预览与优化、世界时钟与时区），支持中英文/拼音搜索、本地导入（`.nookplugin` / `.zip` / 文件夹 / 单 `.html`）、在线链接下载安装、导出分享与新建示例插件，每个插件以独立窗口运行并提供 `window.nookbox` 剪贴板/存储/主题同步桥接。
+  - **启动台全面融合**：所有已启用的原生插件与已安装的 Web 插件均可直接在启动台通过名称、关键词或拼音搜索并独立窗口打开，停用后自动从启动台隐藏。
+- **工具箱新增 Markdown 查看与编辑器**：
+  - 支持分栏 / 编辑 / 预览三种视图、格式工具栏、自动提取的大纲目录、文件拖拽与打开/保存（`⌘S`）/另存为，以及导出 HTML 与 PDF，同时可作为独立原生插件窗口单开或通过启动台 `md` / `markdown` 直达。
+- **系统监测内存页新增进程管理**：
+  - 默认展开且支持折叠，提供实时搜索、按内存 / CPU / PID / 名称升降序排序、点击表头切换排序、进程详情弹窗、一键复制 PID、优雅终止（`SIGTERM`）与强制结束（`SIGKILL`），并自动保护系统核心与 NookBox 自身进程。
+
+#### 体验优化与修复
+- **横向滚动鼠标滚轮免 Shift 优化**：新增 `HorizontalWheelScrollView`，覆盖设置顶栏、插件中心分类条、工具箱标签栏、剪贴板筛选栏、Markdown 工具栏、语言转换预设、桌面整理工作区与 Dock 窗口预览条，普通单向滚轮鼠标可直接横向滚动，同时完整保留 `Shift + 滚轮`、触控板双指横滑与系统自然滚动方向。
+- **剪贴板置顶操作优化**：分离行点击与置顶/复制按钮手势、悬停操作按钮自动收起悬浮预览避免遮挡、缓存预览内容减少闪烁、新增置顶左侧强调条与 `⌘P` 快捷键支持，并支持仅清理未置顶记录。
+- **稳定性、性能与本地化修复**：修复自定义强调色 `ColorPicker` 弹窗销毁、启动台隐藏后键盘监听释放、截图编辑窗口切换语言刷新、快捷操作随机值抖动与复制反馈、应用展示名跟随语言、长截图弹窗激活与本地化、`AppLocalization` 资源包缓存、剪贴板每日清理节流，以及独立测试脚本与英文文案补全。
+
+### English
+
+#### New Features
+- **Unified Dual-Runtime Plugin System & Plugin Center**:
+  - Added the **Plugin Center** combining **Built-in Native Plugins** and **Web Extension Plugins**, with a sticky non-scrolling header (title, import/download actions, search bar, and filter chips) above the scrollable plugin grid.
+  - Registered **15 built-in native plugins** (all 7 Toolbox tools — JSON & Diff Studio, Markdown Studio, Codec Converter, QR Code Studio, PDF Studio, Image Watermark, Code Converter — plus Clipboard History, Quick Actions, Text Translation, Screen Color Picker, System Monitor, Dock Window Preview, Menu Bar Collapse, and Desktop Organizer) with live on/off toggles synced to background services and navigation, plus independent pinnable windows for concurrent multi-window use.
+  - Added **8 offline built-in Web plugins** (Regex Lab, Cron Studio, JWT Inspector, Focus Timer, Sticky Notes, Unit & Base Converter, SVG Studio, World Clock) with Chinese/English/Pinyin search, local import (`.nookplugin` / `.zip` / folder / standalone `.html`), remote URL download & install, export, starter template generator, and independent `WKWebView` windows with the `window.nookbox` clipboard/storage/theme bridge.
+  - **Launcher integration**: All enabled native plugins and installed Web extensions are searchable in Launcher by name, keyword, or Pinyin and open directly in independent windows; disabled native plugins automatically disappear from Launcher.
+- **Markdown Editor & Viewer in Toolbox**:
+  - Split / Edit / Preview modes, formatting toolbar, auto-generated outline TOC, file open/drag-drop/save (`⌘S`)/Save As, and HTML/PDF export, launchable as a standalone native plugin window or via `md` / `markdown` in Launcher.
+- **Process Manager in System Monitor (Memory tab)**:
+  - Collapsible (expanded by default) process list with live search, sorting by Memory / CPU / PID / Name (ascending/descending with clickable headers), process detail sheet, one-click Copy PID, graceful Terminate (`SIGTERM`), and Force Quit (`SIGKILL`) with system/self protection.
+
+#### Improvements & Fixes
+- **Direct mouse-wheel horizontal scrolling (no Shift needed)**: Added `HorizontalWheelScrollView` across horizontal strips (Settings narrow header, Plugin Center filter chips, Toolbox tab bar, Clipboard filter bars, Markdown toolbar, Code Converter presets, Desktop Organizer workspaces, and Dock window preview) so standard mouse wheels scroll horizontally directly while preserving `Shift + wheel`, horizontal trackpad swipes, and Natural Scrolling direction.
+- **Improved clipboard pinning ergonomics**: Separated row tap gestures from pin/copy button clicks, auto-dismissed hover previews over action buttons, cached preview payloads, added pinned accent indicators and `⌘P` support, and allowed clearing unpinned entries only.
+- **Stability, performance & localization fixes**: Fixed custom accent `ColorPicker` popover lifecycle, Launcher key-monitor cleanup on hide, capture editor locale refresh, Quick Actions random-value flicker and copy feedback, localized app display names, scroll-capture alert activation/i18n, `AppLocalization` bundle caching, daily clipboard pruning throttling, standalone test scripts, and complete English localization.
+
 ## [v0.3.4] - 2026-12-25
 
 ### 中文

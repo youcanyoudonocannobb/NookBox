@@ -9,6 +9,7 @@ struct ClipboardView: View {
     @StoredState private var confirmsClear = false
     @StoredState private var generatedValues: [RandomDataType: String] = [:]
     @StoredState private var customValues: [UUID: String] = [:]
+    @StoredState private var hoveredEntryID: UUID?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -42,9 +43,26 @@ struct ClipboardView: View {
         .onChange(of: history.filter) { _, _ in history.selectedID = history.filteredEntries.first?.id }
         .onChange(of: history.filterPinnedOnly) { _, _ in history.selectedID = history.filteredEntries.first?.id }
         .confirmationDialog("清空剪贴板历史？", isPresented: $confirmsClear) {
-            Button("清空历史", role: .destructive) { history.clear() }
+            if history.entries.contains(where: \.isPinned) {
+                Button(L("仅清空未置顶历史"), role: .destructive) { history.clear(keepPinned: true) }
+                Button(L("清空全部（含置顶）"), role: .destructive) { history.clear(keepPinned: false) }
+            } else {
+                Button("清空历史", role: .destructive) { history.clear(keepPinned: false) }
+            }
         } message: {
             Text("系统剪贴板当前内容仍可粘贴。")
+        }
+        .background {
+            Button("") {
+                if history.section == .history,
+                   let id = history.selectedID,
+                   let entry = history.entries.first(where: { $0.id == id }) {
+                    history.togglePin(entry)
+                }
+            }
+            .keyboardShortcut("p", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
         }
     }
 
@@ -167,7 +185,7 @@ struct ClipboardView: View {
     }
 
     private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        HorizontalWheelScrollView(showsIndicators: false) {
             HStack(spacing: 5) {
                 filterButton("全部", kind: nil, pinnedOnly: false, symbol: "square.grid.2x2")
                 filterButton("置顶", kind: nil, pinnedOnly: true, symbol: "pin.fill")
@@ -181,14 +199,20 @@ struct ClipboardView: View {
     @ViewBuilder
     private var content: some View {
         if history.filteredEntries.isEmpty {
+            let isFiltered = !history.search.isEmpty || history.filter != nil || history.filterPinnedOnly
             VStack(spacing: 10) {
-                Image(systemName: history.search.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+                Image(systemName: history.filterPinnedOnly
+                      ? "pin.slash"
+                      : (isFiltered ? "magnifyingglass" : "doc.on.clipboard"))
                     .font(.system(size: 24, weight: .light))
                     .foregroundStyle(Palette.muted)
-                Text(history.search.isEmpty ? "复制后，在这里找回内容" : "没有匹配的内容")
+                Text(history.filterPinnedOnly
+                     ? L("还没有置顶内容")
+                     : (isFiltered ? L("没有匹配的内容") : L("复制后，在这里找回内容")))
                     .font(.system(size: 13, weight: .medium))
-                Text(history.search.isEmpty ? "文字、图片、GIF、视频和文件都会保存在本机" :
-                        "试试其他关键词或切换内容类型")
+                Text(history.filterPinnedOnly
+                     ? L("点击条目右侧图钉或选中后按 ⌘P 即可置顶")
+                     : (isFiltered ? L("试试其他关键词或切换内容类型") : L("文字、图片、GIF、视频和文件都会保存在本机")))
                     .font(.system(size: 10.5))
                     .foregroundStyle(Palette.muted)
             }
@@ -370,9 +394,10 @@ struct ClipboardView: View {
         VStack(spacing: 6) {
             if history.section == .history {
                 HStack(spacing: 7) {
-                    keyHint("↑ ↓", label: "选择")
-                    keyHint("↩", label: "复制")
-                    keyHint("Esc", label: "关闭")
+                    keyHint("↑ ↓", label: L("选择"))
+                    keyHint("↩", label: L("复制"))
+                    keyHint("⌘P", label: L("置顶"))
+                    keyHint("Esc", label: L("关闭"))
                     Spacer()
                     if !history.monitorsSystem {
                         Label("记录已暂停", systemImage: "pause.circle")
@@ -434,74 +459,116 @@ struct ClipboardView: View {
 
     private func row(_ entry: ClipboardEntry) -> some View {
         let selected = history.selectedID == entry.id
+        let hovered = hoveredEntryID == entry.id
+        let pinTint: Color = entry.isPinned ? .white
+            : (hovered ? Palette.ink : Palette.muted)
+        let pinBackground: Color = entry.isPinned ? Palette.accent
+            : (hovered ? Palette.controlHover : Palette.panel)
+        let pinBorder: Color = entry.isPinned ? Palette.accent : Palette.line
         return HStack(spacing: 10) {
-            Group {
-                if let image = history.preview(entry) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(3)
-                } else {
-                    Image(systemName: entry.kind.symbol)
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Palette.muted)
+            HStack(spacing: 10) {
+                Group {
+                    if let image = history.preview(entry) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(3)
+                    } else {
+                        Image(systemName: entry.kind.symbol)
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(Palette.muted)
+                    }
                 }
-            }
-            .frame(width: 64, height: 48)
-            .background(Palette.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Palette.line.opacity(0.9)))
+                .frame(width: 64, height: 48)
+                .background(Palette.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Palette.line.opacity(0.9)))
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Text(entry.kind.title)
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
-                    Spacer()
-                    Text(entry.createdAt.formatted(.dateTime.month().day().hour().minute().locale(AppLanguage.stored.locale)))
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(entry.kind.title)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                        if entry.isPinned {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                Text(L("已置顶"))
+                                    .font(.system(size: 8.5, weight: .semibold))
+                            }
+                            .foregroundStyle(Palette.accent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Palette.accentSoft, in: Capsule())
+                        }
+                        Spacer()
+                        Text(entry.createdAt.formatted(.dateTime.month().day().hour().minute().locale(AppLanguage.stored.locale)))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(Palette.muted)
+                    }
+                    Text(entry.summary)
+                        .font(.system(size: 12))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Text(entry.summary)
-                    .font(.system(size: 12))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button { history.togglePin(entry) } label: {
-                Image(systemName: entry.isPinned ? "pin.fill" : "pin")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(entry.isPinned ? Palette.accent : Palette.muted)
-                    .frame(width: 30, height: 30)
-                    .background(entry.isPinned ? Palette.accentSoft : Palette.panel, in: Circle())
-                    .overlay(Circle().stroke(entry.isPinned ? Palette.accent.opacity(0.45) : Palette.line))
-                    .contentShape(Circle())
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { onCopy(entry) }
+            .onTapGesture { history.selectedID = entry.id }
+
+            HStack(spacing: 6) {
+                Button { history.togglePin(entry) } label: {
+                    Image(systemName: entry.isPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(pinTint)
+                        .frame(width: 32, height: 32)
+                        .background(pinBackground, in: Circle())
+                        .overlay(Circle().stroke(pinBorder, lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 16))
+                .help(entry.isPinned ? "\(L("取消置顶")) (⌘P)" : "\(L("置顶")) (⌘P)")
+                .accessibilityLabel(Text(entry.isPinned ? L("取消置顶") : L("置顶")))
+
+                Button { onCopy(entry) } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selected ? Palette.accent : Palette.muted)
+                        .frame(width: 32, height: 32)
+                        .background(hovered ? Palette.controlHover : Palette.panel, in: Circle())
+                        .overlay(Circle().stroke(selected ? Palette.accent.opacity(0.4) : Palette.line))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 16))
+                .help("复制此内容")
+                .accessibilityLabel("复制\(entry.kind.title)")
             }
-            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 15))
-            .help(entry.isPinned ? L("取消置顶") : L("置顶"))
-            .accessibilityLabel(Text(entry.isPinned ? L("取消置顶") : L("置顶")))
-            Button { onCopy(entry) } label: {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(selected ? Palette.accent : Palette.muted)
-                    .frame(width: 30, height: 30)
-                    .background(Palette.panel, in: Circle())
-                    .overlay(Circle().stroke(selected ? Palette.accent.opacity(0.4) : Palette.line))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 15))
-            .help("复制此内容")
-            .accessibilityLabel("复制\(entry.kind.title)")
         }
-        .padding(8)
-        .contentShape(RoundedRectangle(cornerRadius: 9))
-        .background(selected ? Palette.accentSoft : Palette.panel,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.vertical, 8)
+        .padding(.trailing, 8)
+        .padding(.leading, entry.isPinned ? 11 : 8)
+        .background(
+            selected
+                ? Palette.accentSoft
+                : (hovered ? Palette.hoverSoft : Palette.panel),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(alignment: .leading) {
+            if entry.isPinned {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Palette.accent)
+                    .frame(width: 3)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 3)
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .stroke(selected ? Palette.accent.opacity(0.45) : Palette.line,
+            .stroke(selected ? Palette.accent.opacity(0.45) : (entry.isPinned ? Palette.accent.opacity(0.24) : Palette.line),
                     lineWidth: selected ? 1.2 : 1))
-        .onTapGesture(count: 2) { onCopy(entry) }
-        .onTapGesture { history.selectedID = entry.id }
+        .onHover { hovering in
+            hoveredEntryID = hovering ? entry.id : (hoveredEntryID == entry.id ? nil : hoveredEntryID)
+        }
         .contextMenu {
             Button(L("复制")) { onCopy(entry) }
             Button(entry.isPinned ? L("取消置顶") : L("置顶")) { history.togglePin(entry) }
