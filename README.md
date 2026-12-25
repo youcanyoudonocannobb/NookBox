@@ -1,9 +1,9 @@
 <div align="center">
   <img src="docs/brand/nookbox.png" alt="NookBox logo" width="104">
   <h1>NookBox</h1>
-  <p><strong>One native macOS menu bar toolkit for screenshots &amp; annotation, screen recording with audio &amp; live drawing, OCR, multi-engine translation, clipboard history, smart launching, live system monitoring with fan control, PDF &amp; watermark tools, Dock window previews, desktop organizing, and Finder super context menus.</strong></p>
+  <p><strong>一站式原生 macOS 菜单栏工具箱：截图与标注、带声音与实时涂鸦的录屏、本地 OCR 与多引擎翻译、剪贴板历史、智能启动台、双运行时插件中心、实时系统监测与进程/风扇/设备控制、PDF / Markdown / 水印工具、Dock 窗口预览、桌面整理，以及访达（Finder）超级右键菜单。</strong></p>
   <p>
-    <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+    <strong>简体中文</strong> · <a href="README.en.md">English</a>
   </p>
   <p>
     <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><img src="https://img.shields.io/github/v/release/youcanyoudonocannobb/NookBox?style=flat-square&color=0C6EF3" alt="Latest release"></a>
@@ -12,208 +12,210 @@
     <img src="https://img.shields.io/badge/Dependencies-Zero%203rd%20Party-10B981?style=flat-square" alt="Zero third-party dependencies">
   </p>
   <p>
-    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><strong>Download Latest DMG</strong></a> ·
-    <a href="#visual-tour">Visual Tour</a> ·
-    <a href="#default-global-shortcuts">Shortcuts</a> ·
-    <a href="docs/BUILDING.md">Build from Source</a>
+    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><strong>下载最新 DMG</strong></a> ·
+    <a href="#功能截图与动图">功能截图与动图</a> ·
+    <a href="#默认全局快捷键">快捷键</a> ·
+    <a href="docs/BUILDING.md">从源码构建</a>
   </p>
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/demo-recording.gif" alt="NookBox recording demo: live pen, arrow, rectangle, and ellipse annotations drawn over a screen recording while the floating control bar shows audio toggles and a ticking timer" width="860">
+  <img src="docs/screenshots/demo-recording.gif" alt="NookBox 录屏演示：在录屏区域上实时绘制画笔、箭头、矩形和椭圆标注，悬浮控制条显示音频开关与计时器" width="860">
 </p>
 
-> Earlier releases were named **PawShot** and used a legacy internal identifier. NookBox migrates the existing settings directory and preferences automatically on first launch, so your configuration carries over. macOS may ask you to re-grant Screen Recording or Accessibility access after the identity change.
+> 早期版本曾命名为 **PawShot**，并使用了旧版内部标识符。NookBox 会在首次启动时自动迁移原有设置目录与偏好，配置不会丢失；身份变更后 macOS 可能会要求重新授予屏幕录制或辅助功能权限。
 >
-> *Screenshots and animations below reflect NookBox 0.3.6.*
+> *当前文档与功能说明对应 **NookBox v0.3.6**。*
 
-## Why NookBox
+## 为什么选择 NookBox
 
-Built purely with **SwiftUI and AppKit** (zero third-party Swift dependencies), NookBox stays lightweight in your menu bar and replaces half a dozen single-purpose utilities:
+完全使用 **SwiftUI 与 AppKit** 构建（零第三方 Swift 依赖），常驻菜单栏、占用轻量，一个应用替代多个单一功能小工具：
 
-| Module | What it does |
+| 模块 | 功能说明 |
 | --- | --- |
-| **Menu Bar System Status & System Monitor** | Left-click the menu bar icon for a frosted-glass status panel (compact 12pt continuous corners, capturable like any window): live CPU, memory, disk, CPU/GPU/SSD temperatures, fan RPM, upload/download rates, uptime, Low Power Mode, and click-to-copy LAN IP. Built-in **Keep Awake** (30 min / 1 hour / 2 hours / indefinite with live countdown), **Optimize Memory** (optional auto-release at 75/80/85/90% with a 60s cooldown), **One-Click Cleanup** (scans user caches, app logs, and temp files with a result banner), and quick controls for **Lid-Closed Awake**, **Auto-Hide Menu Bar**, Dark/Light Mode, Desktop Icons, Dock, Lock Screen, Screen Saver, and Empty Trash. An optional menu bar readout shows Off / CPU + Temp / CPU + Memory / Network Speed / Compact Overview. The main window **System Monitor** tab has 10 modules — Overview, Memory, CPU, GPU, Power, Fans, Keep Awake, Uninstaller (finds related caches/configs), Space Cleanup, and Disk Analyzer — plus **AppleSMC fan control** (Auto / Quiet 18% / Balanced 48% / Performance 82% / Custom) that asks for administrator authorization only when you click **Apply Mode**. Sampling runs only while visible, with zero idle overhead. |
-| **Capture & Annotate** | Region drag or single-click window capture (Stage Manager friendly, can capture NookBox Settings and its status panel too). Whole-window snapping by default, `Tab` toggles sub-element snapping with an on-screen hint, and a frozen-screen mode keeps external right-click menus capturable. Rectangle, Ellipse, Line, Single/Double Arrow, Pen, Highlighter, Numbered Callouts, Text (Plain / Outlined / Highlighted), Blur & Pixel Mosaic, Eyedropper. Click any mark to move, resize, or adjust exact `pt` size. Selection superpowers: `Space` pans while dragging, `Shift` locks a 1:1 square, `Option` resizes from center, `D` recalls the last region, `⌘A`/`F` selects the full display, scroll-wheel cycles overlapping windows, arrow keys nudge (and `⌥+Arrows` fine-tunes after selection), double-click outside copies, right-click outside cancels, and GPU-layer handles keep resizing smooth. The selection frame follows your accent color. Pin captures to desktop with scroll-to-zoom, hover opacity, and double-click/`Esc` dismiss. |
-| **Screen Recording & Live Drawing** | Record any region as **MP4 with audio** or **GIF**. For MP4, **system audio** is on by default (NookBox's own sounds are automatically excluded) and the floating bar offers independent **System Audio** and **Microphone** toggles — switch them before recording, while paused, or mid-recording with seamless audio/video concatenation and A/V sync. **Live drawing** lets you draw directly over the recording region while capturing: Pen, Arrow, Rectangle, Ellipse (`Shift` locks aspect ratio or 45° angles), 6 preset colors, 3 stroke widths, Undo/Redo, and Clear. Strokes are recorded straight into the MP4/GIF without stealing focus; click the active tool again or press `Esc` to return to click-through mode. Streamlined draggable control bar with pause/resume, cancel, and finish & copy. |
-| **Scrolling Long Screenshots** | Capture long content automatically, manually, or by **holding `S` to scroll**, with a live stitched preview. 30 FPS streaming capture with a bridge buffer keeps fast flicks continuous; stitching tolerates overlay scrollbars, thin fixed headers, and flashing borders, and a dedicated remote-desktop mode supports Windows App, ToDesk, UU Remote, Screen Sharing/VNC, Parsec, RustDesk, AnyDesk, TeamViewer, Sunlogin, Citrix, and Horizon. |
-| **On-Device OCR & QR** | Local Vision-powered **Text OCR**, **Table OCR** (Markdown copy + CSV export), **Formula OCR** (LaTeX), and **QR Code** detection with a draggable result popover and one-click browser open. Press `⌥S` for **silent OCR**: recognized text goes straight to the clipboard while a compact non-activating HUD shows progress and character count. A 3-stage fallback pipeline keeps recognition reliable on small or unusual captures. |
-| **Multi-Engine Translation** | Pick from **Google → Youdao → Baidu → Tencent → AI Translation → Apple on-device** per translation. AI providers cover `OpenAI Chat`, `OpenAI Responses`, `Claude Messages`, `Claude Messages Bearer`, and `Gemini`, with one-click config import from **Magpie** / **Claude Code (CC Switch)** and automatic model fetching. Youdao, Baidu, and Tencent credentials are stored encrypted in local `ai-keys.json`. Auto language detection, 8 target languages (default follows system), line-break merging, **in-place image translation** with progressive batch rendering, screenshot/clipboard/text translation, and a pinnable **selection translation popup** (works across native and Electron apps). |
-| **Smart Launcher (`⇧Space`)** | Draggable, pinnable Spotlight-style launcher that follows the display under your pointer, with **Space-triggered Mode Tags**. Search apps (English / Chinese / Pinyin / initials like `wx` → WeChat) with live discovery of newly installed or downloaded `.app` bundles; search local files with `/` (Spotlight + directory scan) or jump to a path; **open any URL, domain, or `localhost:3000` directly in your default browser** (with a dedicated `web` mode and saved Quick URL bookmarks); generate 5 variable-naming styles (`xt`/`dt`/`snake`/`kebab`/`const`, Chinese → English automatic); convert colors (`#HEX`/`rgb`/`hsl`) or open the pixel-grid **screen color picker** (`color` / `取色` / `qs`); convert Unix timestamps (`ts`); encode/decode (`b64`/`url`/`uni`/`hex`); generate random test data (`random`, 12 generators); check local `ip`; **search macOS System Settings** (Wi-Fi, Bluetooth, Network, VPN, Battery, Displays, Appearance/Dark Mode, Keyboard, Trackpad, Sound, Accessibility, Login Items & Extensions, Time Machine…) plus Privacy & Security deep links (Screen Recording, Accessibility, Automation, Full Disk Access, Firewall…) and third-party `.prefPane` extensions using Chinese, English, Pinyin, initials, or synonyms (prefixes `系统设置 …` / `settings …`, `⌘1`–`⌘9` jumps straight there); run power/session actions (Sleep, Lock Screen, Turn Off Display, Shut Down, Restart, Log Out, Screen Saver, Empty Trash); and auto-paste results into the active cursor. |
-| **Developer Toolbox: JSON, Markdown, Diff, Encoding, QR & Code Convert** | **JSON Editor** with syntax highlighting, format, minify, sort keys (asc/desc), strip comments, escape/unescape, and `⌘F`/`⌘G` incremental search (full-width/half-width punctuation & case-insensitive). **Native folding** for `{…}` objects and `[…]` arrays via gutter chevrons, clickable `⋯ N items / N fields` pills, collapse/expand all, and auto-unfold on search hit or edit. **One-click desensitization** masks phone numbers, ID numbers, emails, bank cards, IPv4 addresses, tokens/secrets/passwords, names, and addresses, plus **AI JSON repair**. **Markdown Studio** with split live preview, formatting toolbar, outline TOC, local `.md` open/save (`⌘S`), and HTML/PDF export. **Code / Text Diff** supports 2-way and 3-way full-width side-by-side views, character-level inline highlights, diff summaries, **Prev / Next** navigation, click-to-focus rows, a **Diffs Only** filter, and 3-way conflict detection. **Encoding** covers Base64 (incl. URL-safe & JWT), URL, Unicode, and Hex; **QR Code** generator with customizable styles; **Code Convert** handles JS ↔ TS, Java ↔ Go, Python, Swift, and JSON data models. |
-| **Dual-Runtime Plugin Center (Native + Web)** | Unified **Plugin Center** managing **15 built-in native plugins** (all 7 Toolbox tools, Clipboard, Quick Actions, Text Translation, Color Picker, System Monitor with Process Manager, Dock Preview, Menu Bar Collapse, Desktop Organizer) and **8 offline built-in Web plugins** (Regex Lab, Cron Studio, JWT Inspector, Focus Timer, Sticky Notes, Unit & Base Converter, SVG Studio, World Clock) plus local `.nookplugin`/`.zip`/`.html` import and remote URL install. Toggle native modules on demand with live background-service sync, search any active plugin in Launcher, and run multiple plugins side by side in independent pinnable windows. |
-| **PDF & Image Watermark Toolbox** | **PDF**: convert files and images to PDF; rotate, reorder, delete, merge, extract pages, add text annotations and watermarks, and edit metadata. **PDF content editing**: click any detected text line to edit content, size, color, bold, or italic; click any image to replace, drag to move, proportionally resize, switch aspect-fit / fill-crop, or delete; insert new text and images on any page with live canvas preview, right-hand inspector, synced thumbnails, and unified undo snapshots. **Image Watermark**: add custom text watermarks (tiled, centered, corners) or logo watermarks with font size, rotation, color, opacity, and tile spacing; remove watermarks with **Smart Lossless** or **Inpaint Patch** modes across the full image or a brushed region; paste images directly or pick from clipboard images. |
-| **Quick Actions & Clipboard History** | **Quick Actions** with 12 built-in random data generators and custom `${var}` templates (including regex variables) that can auto-paste into the active app. **Clipboard History (`⌥V`)** with text/type filters, search, a dedicated **Pinned** tab with live counts, cursor auto-paste, and 45-day default retention (1/3/7/15/30/45 days). Hover a row to preview the full text or an image/video/GIF preview, and pin entries (`⌘P`, row button, or context menu) to keep them on top and protected from automatic cleanup and history limits. |
-| **Dock Window Preview** | Hover any Dock icon (bottom, left, right, or auto-hidden Dock) for live ScreenCaptureKit window thumbnails. Click a thumbnail to switch to or restore a minimized window, use the card’s hover controls to close, minimize, or fullscreen, or quit the app from the card header — with configurable hover delay, thumbnail size, minimized-window visibility, and control display. |
-| **Desktop Organizer** | A non-destructive 8-category board for desktop files: filter, collapse groups, double-click to open, reveal in Finder, or move to Trash. Map external folders as workspaces, archive loose desktop items into categorized subfolders with one-click **Undo**, toggle system desktop icons, and park a draggable translucent orb on screen edge that remembers its position; the board follows the orb live. |
-| **Menu Bar Icon Collapse** | Dual-engine menu bar collapsing for macOS ≤ 26 and macOS 27+: macOS 27+ pairs a `<` / `>` arrow control with the NookBox icon (click to collapse or expand icons to its left, right-click for options, auto re-collapse after a chosen delay); macOS ≤ 26 uses a native separator item. While collapsed, NookBox watches hidden messaging apps (WeChat, Feishu/Lark, QQ, DingTalk, WeCom, Slack, Telegram, Discord, Teams, Mail, Messages) via a 3-source unread check and shows a red dot on the arrow with app names and counts in the tooltip and menu. |
-| **Finder Super Context Menu** | Native Finder extension (`PawShotFinder`) with colorful tile icons, 1- or 2-level menu depth, **17 new-file templates** (`.txt`, `.md`, `.rtf`, valid `.docx`/`.xlsx`/`.pptx`, `.json`, `.yaml`, `.xml`, `.csv`, `.sql`, `.html`, `.css`, `.js`, `.ts`, `.py`, `.sh`), **new file with a custom extension**, **6 archive formats** (`ZIP`, `TAR.GZ`, `7Z`, `TAR.XZ`, `TAR.BZ2`, `TAR`) + safe extract, Copy To / Move To favorite folders, Permanent Delete (with protected-path guard), Open With custom apps, Copy Path/Name, Open in Terminal, and Show/Hide Hidden Files. |
-| **Preferences, Accent Colors, Languages & Self-Updater** | Six settings tabs (General, Shortcuts, OCR & Translate, Capture & History, Tools, System Monitor). **7 accent presets** (Blue, Teal, Emerald, Amber, Coral, Rose, Purple) plus a custom color wheel and Hex input, applied live to the main window, menu bar panel, pickers, and selection frame. Light / Dark / System appearance, **4 interface languages** (English, 简体中文, 日本語, 한국어; language, appearance, and default translation target follow the system by default), custom menu bar icon, Always-on-Top panels, JSON configuration backup import/export (excluding API keys, history, and macOS permissions), and an in-app self-updater with 4-way parallel HTTP Range downloads, mirror racing, GitHub API SHA-256 digest verification, 30-minute ETag background checks (plus startup retry, wake, and menu-open checks), and a menu bar red dot when an update is available. |
+| **菜单栏系统状态面板与系统监测** | 左键点击菜单栏图标弹出毛玻璃状态面板（紧凑的 12pt 连续圆角，可像普通窗口一样被截图）：实时 CPU、内存、磁盘、CPU/GPU/SSD 温度、风扇转速、上传/下载速率、运行时长、低电量模式与电池供电状态，局域网 IP 点击即可复制。内置**保持唤醒**（30 分钟 / 1 小时 / 2 小时 / 无限，带实时倒计时）、**优化内存**（可选在 75/80/85/90% 自动释放，60 秒冷却）、**一键清理**（扫描用户缓存、应用日志与临时文件并显示结果横幅）。内置原生**快捷设备与系统控制**：独立一行的**系统音量滑块**（点击喇叭一键静音/恢复，可切换 CoreAudio 音频输出设备）、**Wi-Fi**（开关/查看连接与复制本机 IP）、**蓝牙**（开关电源、一键重启蓝牙模块、直连/断开已配对设备）、**输入法**（一键切换系统与第三方输入法），以及**合盖不休眠、自动隐藏菜单栏、深色/浅色模式、桌面图标、Dock、锁屏、屏保、清空废纸篓**等快捷按钮。菜单栏可选显示 关闭 / CPU+温度 / CPU+内存 / 网速 / 紧凑概览。主窗口**系统监测**页包含 10 个模块——概览、内存（内置**进程管理**：可折叠且默认展开，支持实时搜索、按内存/CPU/PID/名称排序、查看详情、复制 PID 以及带系统进程保护的终止/强制结束）、CPU、GPU、电源、风扇、保持唤醒、卸载器（查找关联缓存与配置）、空间清理、磁盘分析，并支持 **AppleSMC 风扇控制**（自动 / 安静 18% / 均衡 48% / 性能 82% / 自定义），仅在点击**应用模式**时请求管理员授权。采样仅在界面可见时运行，空闲零开销。 |
+| **截图与标注** | 区域拖拽或单击窗口截图（兼容台前调度，也能截取 NookBox 设置窗口与状态面板）。默认整窗吸附，按 `Tab` 切换子元素吸附并显示提示，冻结画面模式让外部右键菜单也能被截取。支持矩形、椭圆、直线、单/双箭头、画笔、荧光笔、编号标注、文字（普通 / 描边 / 高亮）、模糊与马赛克、取色器；点击任意标注可移动、缩放或精确调整 `pt` 大小。选区交互：拖动中按 `Space` 平移、`Shift` 锁定 1:1 正方形、`Option` 以中心缩放、`D` 回忆上一次区域、`⌘A`/`F` 选择整个屏幕、滚轮切换重叠窗口、方向键微移（选中后 `⌥+方向键` 精细移动）、双击外部复制、右键外部取消；GPU 图层句柄保证缩放流畅。选区边框跟随主题强调色。截图可钉在桌面，支持滚轮缩放、悬停调透明度、双击或 `Esc` 关闭。 |
+| **录屏与实时涂鸦** | 录制任意区域为**带声音的 MP4** 或 **GIF**。MP4 默认开启**系统声音**（自动排除 NookBox 自身提示音），悬浮条提供独立的**系统声音**与**麦克风**开关——可在录制前、暂停时或录制中随时切换，并自动无缝拼接音视频、保持音画同步。**实时涂鸦**让你在录制过程中直接在录屏区域上绘制：画笔、箭头、矩形、椭圆（`Shift` 锁定比例或 45° 角）、6 种预设颜色、3 种线宽、撤销/重做、清空。笔迹直接写入 MP4/GIF，不抢焦点；再次点击当前工具或按 `Esc` 切回鼠标穿透模式。精简可拖动控制条支持暂停/继续、取消、完成并复制。 |
+| **滚动长截图** | 支持自动、手动或**按住 `S` 滚动**的方式截取长图，并提供实时拼接预览。30 FPS 流式捕获配合桥接缓冲，快速滑动也不断帧；拼接兼容悬浮滚动条、固定细标题栏与闪烁边框，专门的远程桌面模式支持 Windows App、ToDesk、UU 远程、屏幕共享/VNC、Parsec、RustDesk、AnyDesk、TeamViewer、向日葵、Citrix、Horizon。 |
+| **本地 OCR 与二维码** | 基于本地 Vision 的**文字 OCR**、**表格 OCR**（复制 Markdown + 导出 CSV）、**公式 OCR**（LaTeX）与**二维码**识别，结果浮窗可拖动、一键在浏览器打开。按 `⌥S` 进入**静默 OCR**：识别文字直接写入剪贴板，同时以紧凑的非激活 HUD 显示进度与字数。三级回退管线让细小或不规则截图也能稳定识别。 |
+| **多引擎翻译** | 每次翻译可在 **Google → 有道 → 百度 → 腾讯 → AI 翻译 → Apple 本地**之间切换。AI 提供 `OpenAI Chat`、`OpenAI Responses`、`Claude Messages`、`Claude Messages Bearer`、`Gemini`，支持从 **Magpie** / **Claude Code (CC Switch)** 一键导入配置并自动拉取模型列表。有道、百度、腾讯密钥加密保存在本地 `ai-keys.json`。支持自动检测语言、8 种目标语言（默认跟随系统）、合并换行、**图片原位翻译**（渐进式批量渲染）、截图/剪贴板/文本翻译，以及可钉住的**划词翻译浮窗**（兼容原生与 Electron 应用）。 |
+| **智能启动台（`⇧Space`）** | 可拖动、可钉住的 Spotlight 风格启动台，跟随鼠标所在屏幕，支持**空格触发模式标签**。搜索应用（英文 / 中文 / 拼音 / 首字母，如 `wx` → 微信），实时发现新安装或刚下载的 `.app`；搜索并直接以独立窗口打开任意已启用的**内置原生插件**与已安装的 **Web 扩展插件**（如 `md`、`json`、`xtjc`、`正则`、`番茄`）；用 `/` 搜索本地文件（Spotlight + 目录扫描）或直接跳转路径；**直接把任意 URL、域名或 `localhost:3000` 交给默认浏览器打开**（含 `web` 模式与保存的快捷网址书签）；生成 5 种变量命名（`xt`/`dt`/`snake`/`kebab`/`const`，中文自动转英文）；转换颜色（`#HEX`/`rgb`/`hsl`）或打开像素网格**屏幕取色器**（`color` / `取色` / `qs`）；转换 Unix 时间戳（`ts`）；编码解码（`b64`/`url`/`uni`/`hex`）；生成随机测试数据（`random`，12 种生成器）；查看本机 `ip`；**搜索 macOS 系统设置**（Wi-Fi、蓝牙、网络、VPN、电池、显示器、外观/深色模式、键盘、触控板、声音、辅助功能、登录项与扩展、时间机器……）以及隐私与安全深层链接（屏幕录制、辅助功能、自动化、完全磁盘访问、防火墙……）和第三方 `.prefPane` 扩展，支持中文、英文、拼音、首字母或同义词（前缀 `系统设置 …` / `settings …`，`⌘1`–`⌘9` 直接跳转）；执行电源/会话操作（睡眠、锁屏、关闭显示器、关机、重启、退出登录、屏保、清空废纸篓）；结果可自动粘贴到光标处。 |
+| **开发者工具箱：JSON、Markdown、对比、编码、二维码与代码转换** | **JSON 编辑器**支持语法高亮、格式化、压缩、键排序（升/降序）、去注释、转义/反转义，以及 `⌘F`/`⌘G` 增量搜索（全角/半角标点与大小写不敏感）。以行号栏箭头实现 `{…}` 对象与 `[…]` 数组的**原生折叠**，可点击 `⋯ N 项 / N 个字段` 胶囊、全部折叠/展开，搜索命中或编辑时自动展开。**一键脱敏**覆盖手机号、身份证号、邮箱、银行卡、IPv4、Token/密钥/密码、姓名与地址，并支持 **AI JSON 修复**。**Markdown 编辑器**支持分栏实时预览、格式工具栏、大纲目录、本地 `.md` 打开/保存（`⌘S`）与导出 HTML/PDF。**代码 / 文本对比**支持 2 路与 3 路全宽对照视图、字符级行内高亮、差异摘要、**上一个/下一个**跳转、点击聚焦行、**仅显示差异**过滤，以及 3 路冲突检测。**编码**覆盖 Base64（含 URL-safe 与 JWT）、URL、Unicode、Hex；**二维码**生成器可自定义样式；**代码转换**支持 JS ↔ TS、Java ↔ Go、Python、Swift 与 JSON 数据模型。 |
+| **双运行时插件中心（内置原生 + Web 扩展）** | 统一管理 **15 款内置原生插件**（工具箱 7 大工具、剪贴板历史、快捷操作、文字翻译、屏幕取色、系统监测与进程管理、Dock 预览、菜单栏收纳、桌面整理）与 **8 款内置离线 Web 插件**（正则实验室、Cron 解析器、JWT 解析器、番茄专注钟、便签草稿本、单位进制换算、SVG 预览优化、世界时钟），支持本地导入 `.nookplugin`/`.zip`/`.html` 与在线链接下载安装。原生插件按需启停并实时联动后台服务，所有已启用插件均可在启动台搜索并在独立可置顶窗口中并行运行。 |
+| **PDF 与图片水印工具箱** | **PDF**：文件与图片转 PDF；旋转、重排、删除、合并、提取页面、添加文字注释与水印、编辑元数据。**PDF 内容编辑**：点击任意识别出的文本行即可修改内容、字号、颜色、粗体或斜体；点击任意图片可替换、拖动、等比缩放、切换适应/填充裁切或删除；可在任意页插入新文字与图片，提供实时画布预览、右侧检查器、同步缩略图与统一撤销快照。**图片水印**：添加自定义文字水印（平铺、居中、四角）或 Logo 水印，可调字号、旋转、颜色、透明度与平铺间距；使用**智能无损**或**修补**模式对整图或刷选区域去除水印；可直接粘贴图片或从剪贴板图片选择。 |
+| **快捷操作与剪贴板历史** | **快捷操作**内置 12 种随机数据生成器与自定义 `${var}` 模板（支持正则变量），可自动粘贴到当前应用。**剪贴板历史（`⌥V`）**支持文本/类型筛选、搜索、专属**置顶**标签页与实时计数、光标处自动粘贴，默认保留 45 天（1/3/7/15/30/45 天）。悬停条目可预览完整文本或图片/视频/GIF，置顶条目（`⌘P`、行内按钮或右键菜单）会固定在顶部，并免受自动清理与历史上限影响。 |
+| **Dock 窗口预览** | 悬停任意 Dock 图标（底部、左侧、右侧或自动隐藏 Dock），以 ScreenCaptureKit 实时显示窗口缩略图。点击缩略图切换或恢复最小化窗口；卡片悬停控件可关闭、最小化、全屏，卡片标题可退出应用；可配置悬停延迟、缩略图大小、是否显示最小化窗口与控件。 |
+| **桌面整理** | 非破坏性的 8 分类桌面文件看板：筛选、折叠分组、双击打开、在访达中显示或移到废纸篓。可把外部文件夹映射为工作区，将散落的桌面文件一键归档到分类子文件夹并支持**一键撤销**，切换系统桌面图标显示，并在屏幕边缘停放可拖动的半透明悬浮球（记住位置），看板随悬浮球实时跟随。 |
+| **菜单栏图标折叠** | 双引擎菜单栏折叠，兼容 macOS ≤ 26 与 macOS 27+：macOS 27+ 在 NookBox 图标旁提供 `<` / `>` 箭头控件（点击折叠/展开其左侧图标，右键显示选项，可按设定延迟自动重新折叠）；macOS ≤ 26 使用原生分隔项。折叠状态下，NookBox 通过 3 路未读检查监听隐藏的通讯应用（微信、飞书、QQ、钉钉、企业微信、Slack、Telegram、Discord、Teams、邮件、信息），在箭头上显示红点，并在悬停提示与菜单中列出应用名与数量。 |
+| **访达（Finder）超级右键菜单** | 原生 Finder 扩展（`PawShotFinder`），彩色磁贴图标，1 或 2 级菜单深度：**17 种新建文件模板**（`.txt`、`.md`、`.rtf`、有效的 `.docx`/`.xlsx`/`.pptx`、`.json`、`.yaml`、`.xml`、`.csv`、`.sql`、`.html`、`.css`、`.js`、`.ts`、`.py`、`.sh`）与**自定义扩展名新建文件**；**6 种压缩格式**（`ZIP`、`TAR.GZ`、`7Z`、`TAR.XZ`、`TAR.BZ2`、`TAR`）与安全解压；复制到/移动到常用文件夹、**剪切与粘贴已剪切项目**、**发送快捷方式（替身）到桌面**、**隔空投送（AirDrop）**、**使用文件名新建文件夹**；**文件信息面板**（含 MD5 / SHA-256 哈希实时计算与一键复制）、**文件(夹)图标定制**（7 色预设、自定义图片/图标与恢复默认）、**授予写入权限**（递归解除只读与锁定）、**单文件隐藏/取消隐藏**、**隐藏/显示文件扩展名**、**智能修复乱码文件名**（自动检测 GB18030/GBK/UTF-8/Shift-JIS/Big5 并预览确认）；以及彻底删除（含受保护路径保护）、用自定义应用打开、复制路径/文件名、在终端中打开、显示/隐藏隐藏文件。 |
+| **偏好设置、强调色、多语言与自更新** | **7 个设置标签页**（通用、快捷键、识字与翻译、截图与历史、效率工具、**插件**、系统监测——其中系统监测页会在关闭对应插件时自动隐藏）。全应用所有横向滚动栏均支持普通鼠标滚轮直接横向滚动（无需按住 `Shift`）。**7 种强调色预设**（蓝、青、翠绿、琥珀、珊瑚、玫红、紫）外加自定义色轮与 Hex 输入，实时应用到主窗口、菜单栏面板、选择器与选区边框。浅色/深色/跟随系统外观，**4 种界面语言**（简体中文、English、日本語、한국어；语言、外观与默认翻译目标默认跟随系统），自定义菜单栏图标，面板置顶，JSON 配置备份导入导出（不含 API 密钥、历史与 macOS 权限），以及内置自更新器：4 路并行 HTTP Range 下载、镜像竞速、GitHub API SHA-256 摘要校验、30 分钟 ETag 后台检查（外加启动重试、唤醒与打开菜单时检查），有可用更新时菜单栏图标（兼容 macOS 27）、状态面板横幅与设置「通用」标签同步显示红点提示。 |
 
-## Visual tour
+## 功能截图与动图
 
-### Live Recording with Audio & Live Drawing
+### 带声音录屏与实时涂鸦
 
-Hit record on any region and annotate in real time while recording. The floating control bar shows the timer, System Audio and Microphone toggles, Pause/Resume, Cancel, and Finish & Copy; the drawing tray switches between Pen, Arrow, Rectangle, and Ellipse with 6 colors, 3 widths, Undo/Redo, and Clear. Hold `Shift` to lock square/ellipse proportions or 45° arrow angles, and press `Esc` (or click the active tool) to hand the mouse back to the app you are recording.
+在任意区域开始录制，并在录制过程中实时标注。悬浮控制条显示计时器、系统声音与麦克风开关、暂停/继续、取消、完成并复制；涂鸦工具盘可切换画笔、箭头、矩形、椭圆，提供 6 种颜色、3 种线宽、撤销/重做与清空。按住 `Shift` 锁定正方形/正圆比例或 45° 箭头角度；按 `Esc`（或再次点击当前工具）把鼠标交还给正在录制的应用。
 
 <p align="center">
-  <img src="docs/screenshots/demo-recording.gif" alt="Animated demo of NookBox live drawing during recording: pen underline, ellipse, arrow, rectangle, ellipse, and check mark appear over a recorded page as the timer ticks" width="860">
+  <img src="docs/screenshots/demo-recording.gif" alt="NookBox 录屏实时涂鸦演示：画笔下划线、椭圆、箭头、矩形、椭圆与对勾出现在录制的页面上，计时器同步跳动" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/recording.jpg" alt="NookBox recording in progress: annotated article area with the floating control bar below showing MP4 timer, system audio, microphone, and live drawing tools" width="900">
+  <img src="docs/screenshots/recording.jpg" alt="NookBox 录制中：已标注的文章区域与下方悬浮控制条，显示 MP4 计时、系统声音、麦克风与实时涂鸦工具" width="900">
 </p>
 
-### System Status Panel & System Monitor
+### 系统状态面板、快捷设备控制与进程管理
 
-Click the menu bar icon for a live status panel, or open the **System Monitor** tab for a full hardware dashboard. The status panel stays out of the way but is capturable like any window; the monitor covers Overview, Memory, CPU, GPU, Power, Fans, Keep Awake, Uninstaller, Space Cleanup, and Disk Analyzer. Fan modes use AppleSMC and only request administrator authorization when you apply a mode.
+点击菜单栏图标即可展开实时状态面板，随时调节系统音量与输出设备、切换 Wi-Fi / 蓝牙（支持一键重启与已配对设备直连）/ 输入法，以及执行保持唤醒、内存优化与一键清理；或打开**系统监测**查看完整硬件仪表盘与**内存页进程管理**（搜索、多维排序、查看详情、复制 PID、终止与强制结束）。风扇模式基于 AppleSMC，仅在点击应用模式时请求管理员授权。
 
 <p align="center">
-  <img src="docs/screenshots/demo-system-monitor.gif" alt="Animated demo of NookBox System Monitor cycling through Overview, CPU, Memory, Fans, Power, and GPU sections" width="860">
+  <img src="docs/screenshots/zh/demo-system-monitor.gif" alt="NookBox 系统监测动图演示：依次切换概览、CPU、内存、风扇、电源与 GPU 模块" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/system-status.jpg" alt="NookBox menu bar System Status panel showing CPU, memory, disk, temperatures, fan speed, network rates, uptime, Keep Awake, Optimize Memory, One-Click Cleanup, and quick system controls" width="360">
+  <img src="docs/screenshots/zh/system-status.jpg" alt="NookBox 菜单栏系统状态面板：显示 CPU、内存、磁盘、温度、风扇转速、网络速率、运行时长、保持唤醒、优化内存、一键清理与系统快捷控制" width="360">
   <br>
-  <img src="docs/screenshots/system-monitor.jpg" alt="NookBox System Monitor Overview with sidebar modules, live metric cards, Quick System Controls, live network rates, and menu bar readout selector" width="900">
+  <img src="docs/screenshots/zh/system-monitor.jpg" alt="NookBox 系统监测概览：侧边栏模块、实时指标卡片、快捷系统控制、实时网络速率与菜单栏读数选择" width="900">
   <br>
-  <img src="docs/screenshots/fan-control.jpg" alt="NookBox Fans module with RPM gauge, Control Mode picker (Auto, Quiet, Balanced, Performance, Custom), Apply Mode button, and core temperature sensor grid" width="900">
+  <img src="docs/screenshots/zh/fan-control.jpg" alt="NookBox 风扇模块：转速仪表、控制模式选择（自动、安静、均衡、性能、自定义）、应用模式按钮与核心温度传感器网格" width="900">
 </p>
 
-### Capture & Annotate
+### 截图与标注
 
-From region selection to a finished, annotated screenshot: selection interactions stay out of your way, and any annotation can be re-selected, moved, resized, or fine-tuned in `pt`.
-
-<p align="center">
-  <img src="docs/screenshots/demo-annotate.gif" alt="NookBox annotation demo: highlight, rectangle, arrow, numbered callouts, text label, and blur mosaic added to a capture" width="860">
-</p>
+从区域选区到完成标注：选区交互不打断节奏，任意标注都可重新选中、移动、缩放或以 `pt` 精细调整。
 
 <p align="center">
-  <img src="docs/screenshots/annotation-editor.jpg" alt="NookBox annotation editor with numbered callouts, arrow, rectangle highlight, text label, blur mosaic, and annotation toolbar" width="900">
-</p>
-
-### Clipboard History: Previews & Pinned Tab
-
-Open the clipboard panel with `⌥V` to search, filter by type, and preview entries before pasting. The **Pinned** tab keeps important items at the top with live counts; hover for full-text or media previews, press `⌘P` to pin, and double-click to auto-paste at your cursor.
-
-<p align="center">
-  <img src="docs/screenshots/clipboard.jpg" alt="NookBox Clipboard panel with All, Pin, Text, Image, GIF, Video, and File filter tabs, search field, pinned items, image entry with thumbnail, and hover previews" width="720">
-</p>
-
-### Smart Launcher: Mode Tags, Variable Naming, Quick URLs & System Settings Search
-
-Press `⇧Space`, type a trigger followed by `Space` to lock a Mode Tag, then press `Return` (or `⌘1`–`⌘9`) to copy and auto-paste at your cursor. Type a URL or domain to open it straight in your browser.
-
-<p align="center">
-  <img src="docs/screenshots/demo-launcher.gif" alt="NookBox Smart Launcher animated demo cycling through variable naming, color conversion, Base64 encode/decode, and timestamp conversion" width="860">
+  <img src="docs/screenshots/zh/demo-annotate.gif" alt="NookBox 标注演示：在截图上依次添加高亮、矩形、箭头、编号标注、文字标签与模糊马赛克" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/launcher.jpg" alt="NookBox Smart Launcher generating five variable naming styles for coastal trail" width="900">
+  <img src="docs/screenshots/zh/annotation-editor.jpg" alt="NookBox 标注编辑器：编号标注、箭头、矩形高亮、文字标签、模糊马赛克与标注工具栏" width="900">
+</p>
+
+### 剪贴板历史：悬停预览与置顶标签页
+
+按 `⌥V` 打开剪贴板面板，搜索、按类型筛选并在粘贴前预览条目。**置顶**标签页让重要内容常驻顶部并显示实时计数；悬停即可预览完整文本或媒体，按 `⌘P` 置顶，双击自动粘贴到光标处。
+
+<p align="center">
+  <img src="docs/screenshots/zh/clipboard.jpg" alt="NookBox 剪贴板面板：全部、置顶、文本、图片、GIF、视频、文件筛选标签，搜索框，置顶条目，带缩略图的图片条目与悬停预览" width="720">
+</p>
+
+### 智能启动台：模式标签、插件启动、变量命名与系统设置搜索
+
+按 `⇧Space`，输入触发词后按 `Space` 锁定模式标签，再按 `Return`（或 `⌘1`–`⌘9`）复制并自动粘贴到光标处。除了应用、文件、网址和系统设置外，还能直接搜索并独立窗口启动任意已启用的原生或 Web 插件。
+
+<p align="center">
+  <img src="docs/screenshots/zh/demo-launcher.gif" alt="NookBox 智能启动台动图演示：依次展示变量命名、颜色转换、Base64 编解码与时间戳转换" width="860">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/zh/launcher.jpg" alt="NookBox 智能启动台为 coastal trail 生成五种变量命名样式" width="900">
   <br>
-  <img src="docs/screenshots/launcher-settings.jpg" alt="NookBox Smart Launcher searching macOS System Settings for privacy, listing Privacy & Security panes with ⌘1–⌘5 shortcuts" width="900">
+  <img src="docs/screenshots/zh/launcher-settings.jpg" alt="NookBox 智能启动台搜索 macOS 系统设置的隐私相关页面，列出隐私与安全各面板及 ⌘1–⌘5 快捷键" width="900">
 </p>
 
-| Input | What happens |
+| 输入 | 效果 |
 | --- | --- |
-| `xt ` + `coastal trail` | Generates `coastalTrail`, `CoastalTrail`, `coastal_trail`, `coastal-trail`, `COASTAL_TRAIL` (translates Chinese to English automatically) |
-| `#0C6EF3` or `color ` / `取色` / `qs` | Live color swatch + instant `HEX` / `RGB` / `HSL` conversion; the color commands open a pixel-grid screen picker that copies `#HEX` |
-| `github.com` / `localhost:3000` | Opens the URL or local dev server in your default browser (`web` mode includes saved Quick URLs) |
-| `b64 ` / `url ` / `uni ` / `hex ` | Live encode & decode in place |
-| `ts ` + timestamp or date | Converts 10/13-digit Unix timestamps, ISO 8601 (UTC), and local time |
-| `random ` / `ip` | Generates names, emails, phones, addresses, IDs, UUIDs, passwords, or reads local IPv4/IPv6 |
-| `/ ` + keyword or path | Searches local files via Spotlight + directory scan, or jumps directly to a path in Finder |
-| App name / Pinyin / initials | Launches apps directly (e.g., `wx` → WeChat), including apps installed or downloaded while NookBox is running |
-| `settings wifi` / `系统设置 键盘` / `隐私` | Searches macOS System Settings panes, Privacy & Security deep links, and third-party `.prefPane`s by Chinese, English, Pinyin, initials, or synonyms; `⌘1`–`⌘9` jumps straight there |
-| Power & session actions | Sleep, Lock Screen, Turn Off Display, Shut Down, Restart, Log Out, Screen Saver, and Empty Trash |
+| `xt ` + `coastal trail` | 生成 `coastalTrail`、`CoastalTrail`、`coastal_trail`、`coastal-trail`、`COASTAL_TRAIL`（中文自动翻译为英文） |
+| `md` / `json` / `xtjc` / `正则` / `番茄` | 搜索并独立窗口打开已启用的内置原生插件或已安装的 Web 扩展插件 |
+| `#0C6EF3` 或 `color ` / `取色` / `qs` | 实时色块 + 即时 `HEX` / `RGB` / `HSL` 转换；取色命令会打开像素网格屏幕取色器并复制 `#HEX` |
+| `github.com` / `localhost:3000` | 在默认浏览器中打开网址或本地开发服务（`web` 模式包含已保存的快捷网址） |
+| `b64 ` / `url ` / `uni ` / `hex ` | 原地实时编码与解码 |
+| `ts ` + 时间戳或日期 | 转换 10/13 位 Unix 时间戳、ISO 8601（UTC）与本地时间 |
+| `random ` / `ip` | 生成姓名、邮箱、手机号、地址、证件号、UUID、密码，或读取本机 IPv4/IPv6 |
+| `/ ` + 关键词或路径 | 通过 Spotlight + 目录扫描搜索本地文件，或在访达中直接跳转路径 |
+| 应用名 / 拼音 / 首字母 | 直接启动应用（如 `wx` → 微信），包括 NookBox 运行期间新安装或下载的应用 |
+| `settings wifi` / `系统设置 键盘` / `隐私` | 按中文、英文、拼音、首字母或同义词搜索 macOS 系统设置面板、隐私与安全深层链接与第三方 `.prefPane`；`⌘1`–`⌘9` 直接跳转 |
+| 电源与会话操作 | 睡眠、锁屏、关闭显示器、关机、重启、退出登录、屏保、清空废纸篓 |
 
-### PDF Conversion & Content Editing
+### PDF 转换与内容编辑
 
-Convert files and images into PDF, rearrange pages, and edit content in place. Click text to change its wording, size, color, bold, or italic; click an image to replace, move, proportionally scale, switch fit/fill crop, or delete; and insert new text or images anywhere on the page.
+把文件与图片转换为 PDF、重排页面，并原地编辑内容。点击文字可修改措辞、字号、颜色、粗体或斜体；点击图片可替换、移动、等比缩放、切换适应/填充裁切或删除；还能在页面上任意位置插入新文字或图片。
 
 <p align="center">
-  <img src="docs/screenshots/pdf-editor.jpg" alt="NookBox PDF content editor showing a coastal field-notes page with an edited highlighted text line, right inspector, and page thumbnails" width="900">
+  <img src="docs/screenshots/zh/pdf-editor.jpg" alt="NookBox PDF 内容编辑器：海岸考察笔记页面，已编辑的高亮文字行、右侧检查器与页面缩略图" width="900">
 </p>
 
-> Text and image edits are rendered by covering the original area with the sampled background color and drawing the new content on top. Exported PDFs may retain legacy text in the underlying text layer, while on-screen rendering and printing reflect the edited content.
+> 文字与图片编辑通过采样背景色遮盖原区域再绘制新内容实现。导出的 PDF 底层文本层可能仍保留旧文字，但屏幕显示与打印效果与编辑结果一致。
 
-### Image Watermark: Add & Remove
+### 图片水印：添加与去除
 
-Add tiled, centered, or corner text watermarks and logo watermarks with adjustable font size, rotation, color, opacity, and spacing. Remove watermarks from the full image or a brushed region using **Smart Lossless** restoration or **Inpaint Patch** for opaque overlays.
+添加平铺、居中或四角文字水印与 Logo 水印，可调字号、旋转、颜色、透明度与间距。使用**智能无损**还原或**修补**模式对整图或刷选区域去除水印（修补适用于不透明覆盖）。
 
 <p align="center">
-  <img src="docs/screenshots/watermark.jpg" alt="NookBox Image Watermark toolbox showing a tiled red watermark preview and controls for type, text, color, font size, rotation, position, opacity, and tile spacing" width="900">
+  <img src="docs/screenshots/zh/watermark.jpg" alt="NookBox 图片水印工具箱：平铺红色水印预览与类型、文字、颜色、字号、旋转、位置、透明度、平铺间距控件" width="900">
 </p>
 
-### Developer Toolbox: JSON, Folding, Desensitization, Diff, Encoding & More
+### 开发者工具箱与双运行时插件中心
 
-The JSON editor now folds objects and arrays into clickable pills, jumps to `⌘F` matches, and desensitizes sensitive fields in one click. The Code / Text Diff view handles 2-way and 3-way comparisons with character-level highlights and conflict detection; Encoding, QR Code generator, and Code Convert round out the tabs.
+工具箱集成 **JSON 编辑器**（对象/数组折叠胶囊、`⌘F` 增量跳转、一键脱敏、AI 修复）、**Markdown 编辑器**（分栏实时预览、格式工具栏、大纲目录、导出 HTML/PDF）、**2/3 路代码与文本对比**、**编码转换**、**二维码生成**、**代码转换**与 **PDF / 水印工具**。所有功能均纳入统一**插件中心**管理，并额外内置 **8 款离线 Web 插件**，支持导入本地 `.nookplugin`/`.zip`/`.html` 或在线链接安装，在独立可置顶窗口中多开并行使用。
 
 <p align="center">
-  <img src="docs/screenshots/toolbox.jpg" alt="NookBox JSON Editor with syntax highlighting, folding pills, search matches for NookBox, and AI Repair JSON" width="900">
+  <img src="docs/screenshots/zh/toolbox.jpg" alt="NookBox JSON 编辑器：语法高亮、折叠胶囊、NookBox 搜索命中与 AI 修复 JSON" width="900">
   <br>
-  <img src="docs/screenshots/diff.jpg" alt="NookBox 3-way code and text diff showing Left, Middle Base, and Right panes with inline highlights, diff results, and Prev/Next navigation" width="900">
+  <img src="docs/screenshots/zh/diff.jpg" alt="NookBox 三路代码与文本对比：左、中间基准、右三个窗格，行内高亮、差异结果与上一个/下一个跳转" width="900">
 </p>
 
-### On-Device Table, Formula & Text OCR
+### 本地表格、公式与文字 OCR
 
-Keep the source capture on the left while NookBox reconstructs structured tables on the right. Switch between **Text**, **Table**, and **Formula** modes, copy Markdown, or export CSV. For a quick grab, `⌥S` runs silent OCR straight into your clipboard and shows a small HUD instead of opening the workspace.
+左侧保留原始截图，右侧由 NookBox 重建结构化表格。可在**文字**、**表格**、**公式**模式间切换，复制 Markdown 或导出 CSV。临时取字可按 `⌥S` 静默 OCR，结果直接进入剪贴板并弹出小 HUD，无需打开工作区。
 
 <p align="center">
-  <img src="docs/screenshots/table-ocr.jpg" alt="NookBox Table OCR with the source capture on the left and reconstructed 3-column table on the right" width="900">
+  <img src="docs/screenshots/zh/table-ocr.jpg" alt="NookBox 表格 OCR：左侧为原始截图，右侧为重建的 3 列表格" width="900">
 </p>
 
-### Multi-Engine & In-Place Translation
+### 多引擎与图片原位翻译
 
-Switch between **Google Translate**, **Youdao**, **Baidu**, **Tencent**, custom **AI providers**, and **Apple Translation** on the fly. Supports auto language detection, 8 target languages, line-break merging, in-place image translation, and a floating selection-translation popup.
+可在 **Google 翻译**、**有道**、**百度**、**腾讯**、自定义 **AI 服务商**与 **Apple 翻译**之间即时切换。支持自动语言检测、8 种目标语言、合并换行、图片原位翻译与划词翻译浮窗。
 
 <p align="center">
-  <img src="docs/screenshots/translate.jpg" alt="NookBox Translation workspace showing Google, Apple, and AI engines side by side" width="900">
+  <img src="docs/screenshots/zh/translate.jpg" alt="NookBox 翻译工作区：Google、Apple 与 AI 引擎并排对比" width="900">
 </p>
 
-### Accent Colors, Preferences & In-App Self-Updater
+### 强调色、偏好设置与内置自更新
 
-Recolor NookBox live with 7 accent presets or a custom color wheel and Hex input. Settings covers General, Shortcuts, OCR & Translate, Capture & History, Tools, and System Monitor; pin any panel on top, switch between Light / Dark / System themes, choose from **4 interface languages**, pick a custom menu bar icon, back up settings as JSON, and check for signed GitHub Releases updates right inside Settings — downloads are SHA-256 verified, and all preferences are preserved.
+用 7 种强调色预设或自定义色轮与 Hex 输入实时换色。设置包含通用、快捷键、识字与翻译、截图与历史、效率工具、插件、系统监测七个标签页；可把任意面板钉在顶层、在浅色 / 深色 / 跟随系统之间切换、从 **4 种界面语言**中选择、挑选自定义菜单栏图标、把设置备份为 JSON，并在设置内直接检查带签名的 GitHub Releases 更新——下载经过 SHA-256 校验，有新版本时菜单栏图标、状态面板横幅与设置标签页均会亮起红点提示，升级后所有偏好都会保留。
 
 <p align="center">
-  <img src="docs/screenshots/demo-accent.gif" alt="Animated demo of NookBox accent colors cycling through Blue, Teal, Emerald, Amber, Coral, Rose, and Purple across the Settings window" width="860">
+  <img src="docs/screenshots/zh/demo-accent.gif" alt="NookBox 强调色动图演示：设置窗口依次切换蓝、青、翠绿、琥珀、珊瑚、玫红与紫色" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/settings.jpg" alt="NookBox General preferences showing permissions, appearance, interface language, accent color picker, menu bar icon options, menu bar icon collapse settings, and configuration backup" width="900">
+  <img src="docs/screenshots/zh/settings.jpg" alt="NookBox 通用偏好设置：权限、外观、界面语言、强调色选择器、菜单栏图标选项、菜单栏图标折叠设置与配置备份" width="900">
 </p>
 
-## Install & get started
+## 安装与快速上手
 
-1. Download the DMG from the [latest release](https://github.com/youcanyoudonocannobb/NookBox/releases/latest) and drag **NookBox.app** into `/Applications`.
-2. Launch NookBox and click its menu bar icon (or press `⌥A`) to capture. Grant **Screen Recording** permission when macOS prompts you.
-3. Grant **Accessibility** permission if you use selection translation, automatic scrolling screenshots, auto-paste at cursor, or collapsed-app unread badges.
-4. For Finder context menu actions, open **Settings → Tools → Finder Actions**, click **System Settings**, and enable NookBox's Finder Sync extension. Grant **Full Disk Access** only if you want actions inside protected folders across your disk.
+1. 从[最新发布](https://github.com/youcanyoudonocannobb/NookBox/releases/latest)下载 DMG，把 **NookBox.app** 拖入 `/Applications`。
+2. 启动 NookBox，点击菜单栏图标（或按 `⌥A`）开始截图；macOS 提示时授予**屏幕录制**权限。
+3. 如需划词翻译、自动滚动截图、光标处自动粘贴或折叠图标未读红点，请授予**辅助功能**权限。
+4. 如需使用访达超级右键菜单，打开 **设置 → 效率工具 → 右键增强**，点击**系统设置**并启用 NookBox 的访达同步扩展。仅当希望在受保护文件夹中执行操作时才需要授予**完全磁盘访问**权限。
+5. 如需在状态面板中一键开关蓝牙或直连已配对蓝牙设备，在首次使用时按系统提示授予**蓝牙**权限即可。
 
-> Left-click the menu bar icon for the System Status panel; right-click (or Ctrl-click) for the classic tools menu. Fan modes, **Lid-Closed Awake**, and **Auto-Hide Menu Bar** request administrator authorization only when you apply them.
+> 左键点击菜单栏图标打开系统状态面板；右键（或 Ctrl+点击）打开经典工具菜单。风扇模式、**合盖不休眠**与**自动隐藏菜单栏**仅在应用设置时请求管理员授权。
 
-## Default global shortcuts
+## 默认全局快捷键
 
-| Action | Default Shortcut |
+| 操作 | 默认快捷键 |
 | --- | --- |
-| Capture region / window | `⌥A` |
-| Silent OCR to clipboard | `⌥S` |
-| Capture & translate | `⌥T` |
-| Clipboard history | `⌥V` |
-| Translate clipboard | `⌥C` |
-| Translate selected text | `⌥D` |
-| Smart Launcher | `⇧Space` |
+| 截图（区域 / 窗口） | `⌥A` |
+| 静默 OCR 到剪贴板 | `⌥S` |
+| 截图并翻译 | `⌥T` |
+| 剪贴板历史 | `⌥V` |
+| 翻译剪贴板 | `⌥C` |
+| 翻译选中文本 | `⌥D` |
+| 智能启动台 | `⇧Space` |
 
-Every shortcut can be recorded or typed manually (including `Shift+Space`), and **21 additional actions** (scroll capture, MP4/GIF recording, screen color picker, PDF tools, QR generator, image watermark, code converter, menu bar collapse toggle, Dock preview toggle, Desktop Organizer, and more) can be assigned in **Settings → Shortcuts** through the searchable Add Shortcut picker. Press `Esc` to cancel a capture, leave recording drawing mode, or dismiss pinned images and floating panels.
+所有快捷键均可录制或手动输入（包括 `Shift+Space`），另有 **21 个扩展操作**（滚动截图、MP4/GIF 录屏、屏幕取色、Markdown 编辑器、PDF 工具、二维码生成、图片水印、代码转换、切换菜单栏折叠、切换 Dock 预览、桌面整理等）可在 **设置 → 快捷键** 中通过可搜索的“添加快捷键”选择器分配。按 `Esc` 可取消截图、退出录屏涂鸦模式，或关闭钉图与浮窗。
 
-## Privacy, storage & backups
+## 隐私、存储与备份
 
-- **Local by default**: OCR, QR scanning, clipboard history, screenshot history, screen recording, audio capture, and system monitoring run and stay on your Mac.
-- **Automatic cleanup**: Screenshot history, recording drafts, and temporary caches automatically prune after **3 days** by default (configurable 1–365 days). Clipboard history keeps **45 days** by default (1/3/7/15/30/45 days); pinned entries are never auto-cleaned.
-- **External translation**: Google, Youdao, Baidu, Tencent, and optional AI Translation receive only the text you explicitly translate to their endpoints. Apple Translation runs on device.
-- **Safe backups**: Export or import JSON settings under **Settings → General → Configuration backup**. Backups intentionally exclude API keys, history, and macOS permissions.
+- **默认本地**：OCR、二维码扫描、剪贴板历史、截图历史、录屏、音频采集、离线插件与系统监测均在本地运行并保存在你的 Mac 上。
+- **自动清理**：截图历史、录屏草稿与临时缓存默认在 **3 天**后自动清理（可在 1–365 天间调整）。剪贴板历史默认保留 **45 天**（1/3/7/15/30/45 天）；置顶条目永远不会被自动清理。
+- **外部翻译**：Google、有道、百度、腾讯与可选的 AI 翻译只会把你主动翻译的文本发送到对应接口；Apple 翻译在设备端运行。
+- **安全备份**：在 **设置 → 通用 → 配置备份** 中导出或导入 JSON 设置。备份有意不包含 API 密钥、历史记录与 macOS 权限。
 
-## Development & feedback
+## 开发与反馈
 
-Built with Swift 6, SwiftUI, and AppKit — zero third-party packages.
-[Build, test & release guide](docs/BUILDING.md) · [Report an issue](https://github.com/youcanyoudonocannobb/NookBox/issues)
+使用 Swift 6、SwiftUI 与 AppKit 构建，零第三方依赖。
+[构建、测试与发布指南](docs/BUILDING.md) · [反馈问题](https://github.com/youcanyoudonocannobb/NookBox/issues) · [English README](README.en.md)
