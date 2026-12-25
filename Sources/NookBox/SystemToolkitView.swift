@@ -546,6 +546,8 @@ struct SystemToolkitView: View {
                 }
             }
 
+            deviceQuickControlsCard
+
             HStack(spacing: 12) {
                 card {
                     HStack {
@@ -617,6 +619,475 @@ struct SystemToolkitView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+    }
+
+    // MARK: - Device & Connectivity Quick Controls Card
+
+    private var deviceQuickControlsCard: some View {
+        let qc = status.quickControls
+        let battery = status.snapshot.battery
+        return card {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(L("设备与连接控制"))
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Button {
+                        status.refreshQuickControls()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+                    .help(L("刷新设备与连接状态"))
+                }
+                .padding(.bottom, 8)
+
+                // 1. Battery / Power row
+                batteryControlRow(battery)
+                quickControlDivider
+
+                // 2. Wi-Fi row
+                wifiControlRow(qc.wifi)
+                quickControlDivider
+
+                // 3. Bluetooth row
+                bluetoothControlRow(qc.bluetooth)
+                quickControlDivider
+
+                // 4. Volume row
+                volumeControlRow(qc.audio)
+                quickControlDivider
+
+                // 5. Input Source row
+                inputSourceControlRow(qc.inputSource)
+            }
+        }
+    }
+
+    private var quickControlDivider: some View {
+        Rectangle()
+            .fill(Palette.line.opacity(0.65))
+            .frame(height: 0.75)
+            .padding(.vertical, 7)
+    }
+
+    private func quickControlSettingsButton(_ urlString: String, help: String) -> some View {
+        Button {
+            status.openSystemSettings(urlString)
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Palette.secondaryInk)
+                .frame(width: 26, height: 26)
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+        .help(help)
+    }
+
+    private func batteryControlRow(_ battery: SystemBatteryInfo) -> some View {
+        let iconName: String = {
+            guard battery.hasBattery else { return "powerplug.fill" }
+            if battery.isCharging || battery.isOnAC { return "battery.100.bolt" }
+            if battery.percent >= 75 { return "battery.100" }
+            if battery.percent >= 50 { return "battery.75" }
+            if battery.percent >= 25 { return "battery.50" }
+            return "battery.25"
+        }()
+        let iconColor: Color = {
+            if !battery.hasBattery { return SystemThermalStatus.normal.badgeColor }
+            if battery.isCharging || battery.percent >= 30 { return SystemThermalStatus.normal.badgeColor }
+            return SystemThermalStatus.hot.badgeColor
+        }()
+        let titleText: String = battery.hasBattery
+            ? "\(L("电池")) · \(battery.percent)%"
+            : L("电源 · 交流供电")
+        let subtitleText: String = {
+            var parts: [String] = []
+            if battery.hasBattery {
+                if battery.isCharging {
+                    parts.append(L("正在充电"))
+                } else if battery.isOnAC {
+                    parts.append(L("已连接电源"))
+                } else {
+                    parts.append(L("使用电池"))
+                }
+                if let health = battery.healthPercent {
+                    parts.append("\(L("健康度")) \(health)%")
+                }
+            } else {
+                parts.append(L("已连接电源"))
+            }
+            if status.snapshot.isLowPowerMode {
+                parts.append(L("低电量模式"))
+            }
+            return parts.joined(separator: " · ")
+        }()
+        return HStack(spacing: 10) {
+            Image(systemName: iconName)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(iconColor)
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(titleText)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .monospacedDigit()
+                Text(subtitleText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            Button {
+                viewModel.selectedSection = .power
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: 24, height: 26)
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+            .help(L("查看功耗与电池详情"))
+
+            quickControlSettingsButton(SystemSettingsDeepLinks.battery, help: L("打开电池与电源设置"))
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func wifiControlRow(_ wifi: SystemWiFiSnapshot) -> some View {
+        let subtitle: String = {
+            if !wifi.isAvailable { return L("无可用无线网卡") }
+            if !wifi.isPoweredOn { return L("已关闭") }
+            if let ssid = wifi.ssid { return ssid }
+            if wifi.isConnected {
+                return wifi.rssi != 0
+                    ? String(format: L("已连接 (%d dBm)"), wifi.rssi)
+                    : L("已连接")
+            }
+            return L("已开启 · 未连接")
+        }()
+        return HStack(spacing: 10) {
+            Image(systemName: wifi.isPoweredOn ? "wifi" : "wifi.slash")
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(wifi.isConnected ? Palette.accent : (wifi.isPoweredOn ? Palette.ink : Palette.muted))
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Wi-Fi")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            Menu {
+                Button(wifi.isPoweredOn ? L("关闭 Wi-Fi") : L("开启 Wi-Fi")) {
+                    status.toggleWiFi()
+                }
+                .disabled(!wifi.isAvailable || status.isUpdatingWiFi)
+                if let ip = status.snapshot.localIP {
+                    Button("\(L("复制局域网 IP")) (\(ip))") {
+                        status.copyLocalIP()
+                    }
+                }
+                Divider()
+                Button(L("打开 Wi-Fi 设置…")) {
+                    status.openSystemSettings(SystemSettingsDeepLinks.wifi)
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("Wi-Fi 快捷操作"))
+
+            Button {
+                status.toggleWiFi()
+            } label: {
+                Image(systemName: "power")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(wifi.isPoweredOn ? Palette.accent : Palette.muted)
+                    .frame(width: 26, height: 26)
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+            .disabled(!wifi.isAvailable || status.isUpdatingWiFi)
+            .help(wifi.isPoweredOn ? L("关闭 Wi-Fi") : L("开启 Wi-Fi"))
+
+            quickControlSettingsButton(SystemSettingsDeepLinks.wifi, help: L("打开 Wi-Fi 设置"))
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func bluetoothControlRow(_ bt: SystemBluetoothSnapshot) -> some View {
+        let subtitle: String = {
+            if !bt.isAvailable { return L("无可用蓝牙设备") }
+            if !bt.isPoweredOn { return L("已关闭") }
+            let connected = bt.connectedDevices
+            if connected.isEmpty {
+                return bt.pairedDevices.isEmpty
+                    ? L("已开启")
+                    : String(format: L("已开启 · %d 台已配对"), bt.pairedDevices.count)
+            }
+            if connected.count == 1 {
+                return "\(L("已连接")) · \(connected[0].name)"
+            }
+            return String(format: L("已连接 %d 台设备"), connected.count)
+        }()
+        return HStack(spacing: 10) {
+            BluetoothGlyphShape()
+                .stroke(
+                    bt.isPoweredOn ? Palette.accent : Palette.muted,
+                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: 11, height: 15)
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("蓝牙"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            Menu {
+                if bt.pairedDevices.isEmpty {
+                    Text(L("暂无已配对蓝牙设备"))
+                } else {
+                    ForEach(bt.pairedDevices) { device in
+                        Button {
+                            status.toggleBluetoothDevice(device.id)
+                        } label: {
+                            HStack {
+                                Text(device.name)
+                                if device.isConnected {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        .disabled(!bt.isPoweredOn)
+                    }
+                }
+                Divider()
+                Button(bt.isPoweredOn ? L("关闭蓝牙") : L("开启蓝牙")) {
+                    status.toggleBluetooth()
+                }
+                Button(L("重启蓝牙")) {
+                    status.restartBluetooth()
+                }
+                Divider()
+                Button(L("打开蓝牙设置…")) {
+                    status.openSystemSettings(SystemSettingsDeepLinks.bluetooth)
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(status.isUpdatingBluetooth)
+            .help(L("已配对蓝牙设备"))
+
+            Button {
+                status.toggleBluetooth()
+            } label: {
+                Image(systemName: "power")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(bt.isPoweredOn ? Palette.accent : Palette.muted)
+                    .frame(width: 26, height: 26)
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+            .disabled(!bt.isAvailable || status.isUpdatingBluetooth)
+            .help(bt.isPoweredOn ? L("关闭蓝牙") : L("开启蓝牙"))
+
+            Button {
+                status.restartBluetooth()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: 26, height: 26)
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+            .disabled(!bt.isAvailable || status.isUpdatingBluetooth)
+            .help(L("重启蓝牙"))
+
+            quickControlSettingsButton(SystemSettingsDeepLinks.bluetooth, help: L("打开蓝牙设置"))
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func volumeControlRow(_ audio: SystemAudioSnapshot) -> some View {
+        let effectiveVol = audio.isMuted ? 0 : audio.volume
+        let speakerSymbol: String = {
+            if audio.isMuted || effectiveVol <= 0.001 { return "speaker.slash.fill" }
+            if effectiveVol < 0.34 { return "speaker.wave.1.fill" }
+            if effectiveVol < 0.67 { return "speaker.wave.2.fill" }
+            return "speaker.wave.3.fill"
+        }()
+        return HStack(spacing: 10) {
+            Button {
+                status.toggleOutputMute()
+            } label: {
+                Image(systemName: speakerSymbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(audio.isMuted ? Palette.muted : Palette.ink)
+                    .frame(width: 24, height: 26)
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
+            .help(audio.isMuted ? L("取消静音") : L("静音"))
+
+            Slider(
+                value: Binding(
+                    get: { audio.isMuted ? 0 : audio.volume },
+                    set: { status.setOutputVolume($0) }
+                ),
+                in: 0...1
+            )
+            .tint(Palette.accent)
+            .disabled(!audio.canControlVolume)
+
+            Text("\(audio.effectivePercent)%")
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Palette.secondaryInk)
+                .frame(width: 36, alignment: .trailing)
+
+            Menu {
+                if audio.outputDevices.isEmpty {
+                    Text(L("未检测到音频输出设备"))
+                } else {
+                    ForEach(audio.outputDevices) { dev in
+                        Button {
+                            status.selectAudioOutputDevice(dev.id)
+                        } label: {
+                            HStack {
+                                Text(dev.name)
+                                if dev.isDefault {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button(audio.isMuted ? L("取消静音") : L("静音")) {
+                    status.toggleOutputMute()
+                }
+                Button(L("打开声音设置…")) {
+                    status.openSystemSettings(SystemSettingsDeepLinks.sound)
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(audio.defaultDeviceName.isEmpty ? L("切换音频输出设备") : "\(L("当前输出"))：\(audio.defaultDeviceName)")
+
+            quickControlSettingsButton(SystemSettingsDeepLinks.sound, help: L("打开声音设置"))
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func inputSourceControlRow(_ input: SystemInputSourceSnapshot) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                status.cycleInputSource()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 24)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("输入法"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                        Text(input.currentName.isEmpty ? L("未知输入法") : input.currentName)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("点击切换下一个输入法"))
+
+            Spacer(minLength: 6)
+
+            Menu {
+                if input.sources.isEmpty {
+                    Text(L("未检测到可用输入法"))
+                } else {
+                    ForEach(input.sources) { source in
+                        Button {
+                            status.selectInputSource(source.id)
+                        } label: {
+                            HStack {
+                                Text(source.name)
+                                if source.isSelected {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button(L("打开输入法设置…")) {
+                    status.openSystemSettings(SystemSettingsDeepLinks.keyboard)
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("选择输入法"))
+
+            quickControlSettingsButton(SystemSettingsDeepLinks.keyboard, help: L("打开输入法设置"))
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: - 2. Memory

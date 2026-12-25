@@ -12,8 +12,10 @@ struct SystemStatusPopoverView: View {
 
     @ObservedObject var status: SystemStatusController
     @ObservedObject var model: AppModel
+    @ObservedObject var updater: AppUpdater
 
     var onOpenApp: () -> Void
+    var onOpenUpdate: () -> Void
     var onOpenToolsMenu: (NSView?) -> Void
     var onToggleDesktopIcons: () -> Void
     var onLockScreen: () -> Void
@@ -30,6 +32,9 @@ struct SystemStatusPopoverView: View {
     var body: some View {
         VStack(spacing: 11) {
             headerRow
+            if let release = updater.availableRelease {
+                updateAvailableBanner(release)
+            }
             primaryMetricsRow
             thermalMetricsRow
             fanCard
@@ -40,6 +45,7 @@ struct SystemStatusPopoverView: View {
             if let banner = status.statusBanner {
                 resultBanner(banner)
             }
+            volumeControlCard
             quickActionsRow
             Divider().opacity(0.45)
             footerRow
@@ -112,6 +118,41 @@ struct SystemStatusPopoverView: View {
             .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
             .help(L("刷新状态"))
         }
+    }
+
+    private func updateAvailableBanner(_ release: AppUpdateRelease) -> some View {
+        Button(action: onOpenUpdate) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(Color(nsColor: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0)))
+                    .frame(width: 7, height: 7)
+                Text("\(L("发现新版本")) v\(release.version)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text(L("立即更新"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                Color(nsColor: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 0.10)),
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        Color(nsColor: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 0.28)),
+                        lineWidth: 0.75
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private var primaryMetricsRow: some View {
@@ -574,8 +615,246 @@ struct SystemStatusPopoverView: View {
         )
     }
 
+    private var volumeControlCard: some View {
+        let audio = status.quickControls.audio
+        let effectiveVol = audio.isMuted ? 0 : audio.volume
+        let speakerSymbol: String = {
+            if audio.isMuted || effectiveVol <= 0.001 { return "speaker.slash.fill" }
+            if effectiveVol < 0.34 { return "speaker.wave.1.fill" }
+            if effectiveVol < 0.67 { return "speaker.wave.2.fill" }
+            return "speaker.wave.3.fill"
+        }()
+
+        return HStack(spacing: 7) {
+            Button {
+                status.toggleOutputMute()
+            } label: {
+                Image(systemName: speakerSymbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(audio.isMuted ? .secondary : .primary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
+            .help(audio.isMuted ? L("取消静音") : L("静音"))
+
+            Slider(
+                value: Binding(
+                    get: { audio.isMuted ? 0 : audio.volume },
+                    set: { status.setOutputVolume($0) }
+                ),
+                in: 0...1
+            )
+            .controlSize(.small)
+            .tint(Palette.accent)
+            .disabled(!audio.canControlVolume)
+
+            Text("\(audio.effectivePercent)%")
+                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 30, alignment: .trailing)
+
+            Menu {
+                if audio.outputDevices.isEmpty {
+                    Text(L("未检测到音频输出设备"))
+                } else {
+                    ForEach(audio.outputDevices) { dev in
+                        Button {
+                            status.selectAudioOutputDevice(dev.id)
+                        } label: {
+                            HStack {
+                                Text(dev.name)
+                                if dev.isDefault {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button(L("打开声音设置…")) {
+                    status.openSystemSettings(SystemSettingsDeepLinks.sound)
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(audio.defaultDeviceName.isEmpty ? L("切换音频输出设备") : "\(L("当前输出"))：\(audio.defaultDeviceName)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6.5)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+        )
+    }
+
+    private func popoverWiFiMenu(_ wifi: SystemWiFiSnapshot) -> some View {
+        let active = wifi.isPoweredOn
+        return QuickPopupMenuChip(
+            title: "Wi-Fi",
+            active: active,
+            tint: Palette.accent,
+            cardSurface: cardSurface,
+            help: wifi.ssid ?? (wifi.isConnected ? L("Wi-Fi 已连接") : (active ? L("Wi-Fi 已开启") : L("Wi-Fi 已关闭"))),
+            buildMenu: { buildWiFiNSMenu(wifi) }
+        ) {
+            Image(systemName: active ? "wifi" : "wifi.slash")
+                .font(.system(size: 11.5, weight: .medium))
+                .frame(height: 13)
+        }
+    }
+
+    private func popoverBluetoothMenu(_ bt: SystemBluetoothSnapshot) -> some View {
+        let active = bt.isPoweredOn
+        return QuickPopupMenuChip(
+            title: bt.connectedDevices.isEmpty ? L("蓝牙") : "\(L("蓝牙")) \(bt.connectedDevices.count)",
+            active: active,
+            tint: Palette.accent,
+            cardSurface: cardSurface,
+            help: active ? L("管理或重启蓝牙") : L("蓝牙已关闭"),
+            buildMenu: { buildBluetoothNSMenu(bt) }
+        ) {
+            BluetoothGlyphShape()
+                .stroke(
+                    active ? Color.white : Color.primary.opacity(0.88),
+                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: 9, height: 12)
+                .frame(height: 13)
+        }
+    }
+
+    private func popoverInputMenu(_ input: SystemInputSourceSnapshot) -> some View {
+        let shortLabel: String = {
+            let raw = input.currentName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.isEmpty { return L("输入法") }
+            if raw.count <= 5 { return raw }
+            return String(raw.prefix(4)) + "…"
+        }()
+        return QuickPopupMenuChip(
+            title: shortLabel,
+            active: false,
+            tint: Palette.accent,
+            cardSurface: cardSurface,
+            help: input.currentName.isEmpty ? L("切换输入法") : "\(L("当前输入法"))：\(input.currentName)",
+            buildMenu: { buildInputSourceNSMenu(input) }
+        ) {
+            Image(systemName: "keyboard")
+                .font(.system(size: 11.5, weight: .medium))
+                .frame(height: 13)
+        }
+    }
+
+    private func buildWiFiNSMenu(_ wifi: SystemWiFiSnapshot) -> NSMenu {
+        let menu = NSMenu()
+        let toggleItem = QuickClosureMenuItem(
+            title: wifi.isPoweredOn ? L("关闭 Wi-Fi") : L("开启 Wi-Fi"),
+            symbol: wifi.isPoweredOn ? "wifi.slash" : "wifi",
+            enabled: wifi.isAvailable && !status.isUpdatingWiFi
+        ) {
+            status.toggleWiFi()
+        }
+        menu.addItem(toggleItem)
+        if let ssid = wifi.ssid {
+            let infoItem = NSMenuItem(title: "\(L("当前网络"))：\(ssid)", action: nil, keyEquivalent: "")
+            infoItem.isEnabled = false
+            menu.addItem(infoItem)
+        } else if wifi.isConnected {
+            let infoItem = NSMenuItem(title: L("Wi-Fi 已连接"), action: nil, keyEquivalent: "")
+            infoItem.isEnabled = false
+            menu.addItem(infoItem)
+        }
+        if let ip = status.snapshot.localIP {
+            menu.addItem(QuickClosureMenuItem(title: "\(L("复制局域网 IP")) (\(ip))", symbol: "doc.on.doc") {
+                status.copyLocalIP()
+            })
+        }
+        menu.addItem(.separator())
+        menu.addItem(QuickClosureMenuItem(title: L("打开 Wi-Fi 设置…"), symbol: "gearshape") {
+            status.openSystemSettings(SystemSettingsDeepLinks.wifi)
+        })
+        return menu
+    }
+
+    private func buildBluetoothNSMenu(_ bt: SystemBluetoothSnapshot) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(QuickClosureMenuItem(
+            title: bt.isPoweredOn ? L("关闭蓝牙") : L("开启蓝牙"),
+            symbol: "power",
+            enabled: bt.isAvailable && !status.isUpdatingBluetooth
+        ) {
+            status.toggleBluetooth()
+        })
+        menu.addItem(QuickClosureMenuItem(
+            title: L("重启蓝牙"),
+            symbol: "arrow.clockwise",
+            enabled: bt.isAvailable && !status.isUpdatingBluetooth
+        ) {
+            status.restartBluetooth()
+        })
+        if !bt.pairedDevices.isEmpty {
+            menu.addItem(.separator())
+            for dev in bt.pairedDevices.prefix(10) {
+                let item = QuickClosureMenuItem(
+                    title: dev.name,
+                    symbol: nil,
+                    checked: dev.isConnected,
+                    enabled: bt.isPoweredOn && !status.isUpdatingBluetooth
+                ) {
+                    status.toggleBluetoothDevice(dev.id)
+                }
+                menu.addItem(item)
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(QuickClosureMenuItem(title: L("打开蓝牙设置…"), symbol: "gearshape") {
+            status.openSystemSettings(SystemSettingsDeepLinks.bluetooth)
+        })
+        return menu
+    }
+
+    private func buildInputSourceNSMenu(_ input: SystemInputSourceSnapshot) -> NSMenu {
+        let menu = NSMenu()
+        if input.sources.isEmpty {
+            let empty = NSMenuItem(title: L("未检测到可用输入法"), action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for source in input.sources {
+                let item = QuickClosureMenuItem(
+                    title: source.name,
+                    symbol: nil,
+                    checked: source.isSelected
+                ) {
+                    status.selectInputSource(source.id)
+                }
+                menu.addItem(item)
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(QuickClosureMenuItem(title: L("打开输入法设置…"), symbol: "gearshape") {
+            status.openSystemSettings(SystemSettingsDeepLinks.keyboard)
+        })
+        return menu
+    }
+
     private var quickActionsRow: some View {
-        VStack(spacing: 6) {
+        let qc = status.quickControls
+        return VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                popoverWiFiMenu(qc.wifi)
+                popoverBluetoothMenu(qc.bluetooth)
+                popoverInputMenu(qc.inputSource)
+            }
             HStack(spacing: 6) {
                 quickChip(
                     symbol: status.isLidSleepDisabled ? "laptopcomputer.slash" : "laptopcomputer",
@@ -714,6 +993,80 @@ private final class MenuAnchorBox {
     weak var view: NSView?
 }
 
+@MainActor
+private final class QuickClosureMenuItem: NSMenuItem {
+    private let handler: @MainActor () -> Void
+
+    init(
+        title: String,
+        symbol: String? = nil,
+        checked: Bool = false,
+        enabled: Bool = true,
+        handler: @escaping @MainActor () -> Void
+    ) {
+        self.handler = handler
+        super.init(title: title, action: #selector(invokeAction), keyEquivalent: "")
+        self.target = self
+        self.isEnabled = enabled
+        self.state = checked ? .on : .off
+        if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            img.isTemplate = true
+            self.image = img
+        }
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func invokeAction() {
+        handler()
+    }
+}
+
+/// Real clickable SwiftUI `Button` styled identically to `quickChip` that pops up
+/// a native AppKit `NSMenu` anchored directly below the card on every click.
+private struct QuickPopupMenuChip<Icon: View>: View {
+    let title: String
+    let active: Bool
+    let tint: Color
+    let cardSurface: Color
+    let help: String
+    let buildMenu: @MainActor () -> NSMenu
+    @ViewBuilder let icon: () -> Icon
+
+    @StoredState private var anchorBox = MenuAnchorBox()
+
+    var body: some View {
+        Button {
+            let menu = buildMenu()
+            if let anchor = anchorBox.view, anchor.window != nil {
+                let y = anchor.isFlipped ? anchor.bounds.maxY + 4 : -4
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
+            }
+        } label: {
+            VStack(spacing: 3) {
+                icon()
+                    .foregroundStyle(active ? Color.white : .primary.opacity(0.88))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(active ? Color.white.opacity(0.95) : .secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(active ? tint : cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(active ? Color.clear : Color.primary.opacity(0.07), lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .background(MenuAnchorProbe { anchorBox.view = $0 })
+        .help(help)
+    }
+}
+
 private struct MenuAnchorProbe: NSViewRepresentable {
     let onResolve: (NSView) -> Void
 
@@ -725,5 +1078,27 @@ private struct MenuAnchorProbe: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async { onResolve(nsView) }
+    }
+}
+
+/// Crisp geometric Bluetooth rune (`ᛒ`) matching macOS Control Center iconography.
+struct BluetoothGlyphShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let cx = rect.midX
+        let top = rect.minY
+        let bot = rect.maxY
+        let left = rect.minX
+        let right = rect.maxX
+        let upperY = rect.minY + rect.height * 0.27
+        let lowerY = rect.minY + rect.height * 0.73
+
+        p.move(to: CGPoint(x: left, y: upperY))
+        p.addLine(to: CGPoint(x: right, y: lowerY))
+        p.addLine(to: CGPoint(x: cx, y: bot))
+        p.addLine(to: CGPoint(x: cx, y: top))
+        p.addLine(to: CGPoint(x: right, y: upperY))
+        p.addLine(to: CGPoint(x: left, y: lowerY))
+        return p
     }
 }

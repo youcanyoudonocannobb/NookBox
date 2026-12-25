@@ -11,6 +11,7 @@ final class PawShotFinderSync: FIFinderSync {
     private var depth: FinderMenuDepth = .two
     private var favorites: [FinderMenuFavorite] = []
     private var apps: [FinderMenuApp] = []
+    private var cutItemCount = 0
     private var appIcons: [UUID: NSImage] = [:]
     private var menuTags: [UUID: Int] = [:]
     private var nextMenuTag = 1
@@ -48,6 +49,7 @@ final class PawShotFinderSync: FIFinderSync {
         depth = settings?.depth ?? .two
         favorites = settings?.favorites ?? []
         apps = settings?.apps ?? []
+        cutItemCount = settings?.cutItemCount ?? 0
         appIcons = Dictionary(apps.compactMap { app in
             app.icon.flatMap(NSImage.init(data:)).map { icon -> (UUID, NSImage) in
                 icon.size = NSSize(width: 16, height: 16)
@@ -58,9 +60,14 @@ final class PawShotFinderSync: FIFinderSync {
         menuTags = menuTags.filter { menuIDs.contains($0.key) }
         let keys = ["新建文件", "自定义后缀名…", "新建自定义后缀文件…", "显示隐藏文件", "隐藏隐藏文件",
                     "复制路径", "复制文件名", "在终端中打开", "复制到", "复制到…", "移动到", "移动到…",
-                    "选择文件夹…", "常用目录", "打开「%@」", "压缩为", "解压到此处", "用应用打开", "用「%@」打开", "彻底删除"] +
+                    "选择文件夹…", "常用目录", "打开「%@」", "压缩为", "解压到此处", "用应用打开", "用「%@」打开", "彻底删除",
+                    "剪切", "粘贴已剪切项目（%d 项）", "发送快捷方式到桌面", "隔空投送", "使用文件名新建文件夹",
+                    "文件信息", "文件(夹)图标", "从图片自定义图标…", "恢复默认图标",
+                    "文件属性与修复", "授予写入权限", "隐藏已选文件", "取消隐藏已选文件",
+                    "隐藏/显示文件扩展名", "修复乱码文件名"] +
             FinderFileFormat.allCases.flatMap { [$0.menuTitle, $0.windowTitle] } +
-            FinderArchiveFormat.allCases.flatMap { [$0.menuTitle, $0.flatTitle] }
+            FinderArchiveFormat.allCases.flatMap { [$0.menuTitle, $0.flatTitle] } +
+            FinderFolderIconPreset.allCases.map(\.menuTitle)
         let bundle = Bundle(for: PawShotFinderSync.self)
         titles = Dictionary(uniqueKeysWithValues: keys.map {
             ($0, AppLocalization.text($0, language: settings?.language ?? .simplifiedChinese, bundle: bundle))
@@ -92,6 +99,11 @@ final class PawShotFinderSync: FIFinderSync {
         case .contextualMenuForContainer:
             guard let folder = controller.targetedURL(), scope.relativePath(to: folder) != nil else { return nil }
             addNewFiles(to: actions)
+            if cutItemCount > 0 {
+                let title = String(format: label("粘贴已剪切项目（%d 项）"), cutItemCount)
+                let item = actions.addItem(withTitle: title, action: #selector(pasteCutItems(_:)), keyEquivalent: "")
+                setImage("paste.cut", on: item)
+            }
             addApps(to: actions, action: #selector(openFolderWithApp(_:)))
             add("复制路径", icon: "link", #selector(copyFolderPath(_:)), to: actions)
             add("在终端中打开", icon: "terminal", #selector(openFolderTerminal(_:)), to: actions)
@@ -109,14 +121,25 @@ final class PawShotFinderSync: FIFinderSync {
             if canTransfer, request.paths.allSatisfy({ $0.parent == request.paths.first?.parent }) {
                 addCompress(to: actions)
             }
+            if canTransfer {
+                add("剪切", icon: "scissors", #selector(cutSelection(_:)), to: actions)
+                addTransfer(.copy, to: actions)
+                addTransfer(.move, to: actions)
+                if request.paths.allSatisfy({ $0.parent == request.paths.first?.parent }) {
+                    add("使用文件名新建文件夹", icon: "folder.badge.plus", #selector(newFolderFromName(_:)), to: actions)
+                }
+                add("发送快捷方式到桌面", icon: "arrow.up.right.square", #selector(sendShortcutToDesktop(_:)), to: actions)
+            }
+            add("隔空投送", icon: "airdrop", #selector(airDropSelection(_:)), to: actions)
             add("复制路径", icon: "link", #selector(copySelectedPaths(_:)), to: actions)
             add("复制文件名", icon: "textformat", #selector(copySelectedNames(_:)), to: actions)
             if selected.count == 1 {
+                add("文件信息", icon: "info.circle", #selector(showFileInfo(_:)), to: actions)
                 add("在终端中打开", icon: "terminal", #selector(openSelectedTerminal(_:)), to: actions)
             }
             if canTransfer {
-                addTransfer(.copy, to: actions)
-                addTransfer(.move, to: actions)
+                addFolderIcons(to: actions)
+                addFileAttributesAndRepair(to: actions)
                 actions.addItem(.separator())
                 add("彻底删除", icon: "trash.fill", #selector(permanentDelete(_:)), to: actions)
             }
@@ -128,6 +151,33 @@ final class PawShotFinderSync: FIFinderSync {
     }
 
     private static let fileFormatTagBase = 10_000
+    private static let iconPresetTagBase = 20_000
+
+    private func addFolderIcons(to menu: NSMenu) {
+        let group = actionGroup("文件(夹)图标", icon: "folder.icon", in: menu)
+        for (index, preset) in FinderFolderIconPreset.allCases.enumerated() {
+            let item = group.addItem(withTitle: label(preset.menuTitle), action: #selector(applyIconPreset(_:)), keyEquivalent: "")
+            item.tag = Self.iconPresetTagBase + index
+            setImage(preset.iconKey, on: item)
+        }
+        if depth == .two {
+            group.addItem(.separator())
+        }
+        add("从图片自定义图标…", icon: "photo.badge.plus", #selector(setCustomIcon(_:)), to: group)
+        add("恢复默认图标", icon: "arrow.uturn.backward", #selector(resetIcon(_:)), to: group)
+    }
+
+    private func addFileAttributesAndRepair(to menu: NSMenu) {
+        let group = actionGroup("文件属性与修复", icon: "wrench.and.screwdriver", in: menu)
+        add("授予写入权限", icon: "lock.open", #selector(grantWritePermission(_:)), to: group)
+        add("隐藏已选文件", icon: "eye.slash", #selector(hideSelectedItems(_:)), to: group)
+        add("取消隐藏已选文件", icon: "eye", #selector(unhideSelectedItems(_:)), to: group)
+        add("隐藏/显示文件扩展名", icon: "ext.badge", #selector(toggleExtensionHidden(_:)), to: group)
+        if depth == .two {
+            group.addItem(.separator())
+        }
+        add("修复乱码文件名", icon: "repair.garbled", #selector(fixGarbledNames(_:)), to: group)
+    }
 
     private func addNewFiles(to menu: NSMenu) {
         let formats = actionGroup("新建文件", icon: "doc.badge.plus", in: menu)
@@ -369,6 +419,46 @@ final class PawShotFinderSync: FIFinderSync {
             return BadgeStyle("arrow.up.forward", top: (0.99, 0.34, 0.50), bottom: (0.87, 0.19, 0.36))
         case "app.dashed":
             return BadgeStyle("app.dashed", top: (0.56, 0.60, 0.68), bottom: (0.42, 0.46, 0.54))
+        case "scissors":
+            return BadgeStyle("scissors", top: (0.19, 0.63, 0.98), bottom: (0.08, 0.46, 0.90))
+        case "paste.cut":
+            return BadgeStyle("doc.on.clipboard.fill", top: (0.18, 0.78, 0.48), bottom: (0.08, 0.60, 0.34))
+        case "arrow.up.right.square":
+            return BadgeStyle("arrowshape.turn.up.right.fill", top: (0.28, 0.32, 0.38), bottom: (0.16, 0.19, 0.25))
+        case "airdrop":
+            return BadgeStyle("dot.radiowaves.left.and.right", top: (0.16, 0.54, 0.99), bottom: (0.06, 0.39, 0.91))
+        case "folder.badge.plus":
+            return BadgeStyle("folder.fill.badge.plus", top: (0.24, 0.66, 0.99), bottom: (0.10, 0.50, 0.92))
+        case "info.circle":
+            return BadgeStyle("info.circle.fill", top: (0.18, 0.56, 0.99), bottom: (0.07, 0.41, 0.91))
+        case "folder.icon":
+            return BadgeStyle("folder.fill", top: (0.99, 0.62, 0.16), bottom: (0.90, 0.45, 0.04))
+        case "photo.badge.plus":
+            return BadgeStyle("photo.fill", top: (0.64, 0.39, 0.99), bottom: (0.49, 0.24, 0.88))
+        case "arrow.uturn.backward":
+            return BadgeStyle("arrow.uturn.backward", top: (0.52, 0.56, 0.64), bottom: (0.38, 0.42, 0.50))
+        case "wrench.and.screwdriver":
+            return BadgeStyle("wrench.and.screwdriver.fill", top: (0.16, 0.66, 0.86), bottom: (0.07, 0.50, 0.72))
+        case "lock.open":
+            return BadgeStyle("lock.open.fill", top: (0.98, 0.72, 0.12), bottom: (0.87, 0.54, 0.02))
+        case "ext.badge":
+            return BadgeStyle("tag.fill", top: (0.22, 0.62, 0.98), bottom: (0.10, 0.46, 0.90))
+        case "repair.garbled":
+            return BadgeStyle("wand.and.stars", top: (0.20, 0.64, 0.98), bottom: (0.08, 0.47, 0.90))
+        case "folder-preset.blue":
+            return BadgeStyle("folder.fill", top: (0.28, 0.68, 0.99), bottom: (0.10, 0.47, 0.91))
+        case "folder-preset.green":
+            return BadgeStyle("folder.fill", top: (0.22, 0.80, 0.48), bottom: (0.10, 0.62, 0.33))
+        case "folder-preset.orange":
+            return BadgeStyle("folder.fill", top: (0.99, 0.62, 0.18), bottom: (0.89, 0.44, 0.05))
+        case "folder-preset.red":
+            return BadgeStyle("folder.fill", top: (0.97, 0.34, 0.32), bottom: (0.82, 0.16, 0.18))
+        case "folder-preset.purple":
+            return BadgeStyle("folder.fill", top: (0.68, 0.42, 0.98), bottom: (0.50, 0.24, 0.86))
+        case "folder-preset.pink":
+            return BadgeStyle("folder.fill", top: (0.98, 0.38, 0.64), bottom: (0.85, 0.20, 0.48))
+        case "folder-preset.gray":
+            return BadgeStyle("folder.fill", top: (0.56, 0.60, 0.67), bottom: (0.39, 0.43, 0.50))
         default:
             return BadgeStyle(key, top: (0.25, 0.64, 0.99), bottom: (0.11, 0.49, 0.91))
         }
@@ -455,6 +545,26 @@ final class PawShotFinderSync: FIFinderSync {
     @objc func compressTarBz2(_ sender: Any?) { send(.archive(.compress(.tarBz2)), for: selection()) }
     @objc func compressTar(_ sender: Any?) { send(.archive(.compress(.tar)), for: selection()) }
     @objc func extract(_ sender: Any?) { send(.archive(.extract), for: selection()) }
+    @objc func cutSelection(_ sender: Any?) { send(.cut, for: selection()) }
+    @objc func pasteCutItems(_ sender: Any?) { send(.pasteCut, for: targetedFolder()) }
+    @objc func sendShortcutToDesktop(_ sender: Any?) { send(.sendShortcutToDesktop, for: selection()) }
+    @objc func airDropSelection(_ sender: Any?) { send(.airDrop, for: selection()) }
+    @objc func newFolderFromName(_ sender: Any?) { send(.newFolderFromName, for: selection()) }
+    @objc func showFileInfo(_ sender: Any?) { send(.showFileInfo, for: selection()) }
+    @objc func applyIconPreset(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem else { return }
+        let index = item.tag - Self.iconPresetTagBase
+        let all = FinderFolderIconPreset.allCases
+        guard all.indices.contains(index) else { return }
+        send(.setIconPreset(all[index]), for: selection())
+    }
+    @objc func setCustomIcon(_ sender: Any?) { send(.setCustomIcon, for: selection()) }
+    @objc func resetIcon(_ sender: Any?) { send(.resetIcon, for: selection()) }
+    @objc func grantWritePermission(_ sender: Any?) { send(.grantWritePermission, for: selection()) }
+    @objc func hideSelectedItems(_ sender: Any?) { send(.hideItems, for: selection()) }
+    @objc func unhideSelectedItems(_ sender: Any?) { send(.unhideItems, for: selection()) }
+    @objc func toggleExtensionHidden(_ sender: Any?) { send(.toggleExtensionHidden, for: selection()) }
+    @objc func fixGarbledNames(_ sender: Any?) { send(.fixGarbledNames, for: selection()) }
 
     private func transferToFavorite(_ operation: FinderTransfer, sender: Any?) {
         guard let id = menuID(for: sender), favorites.contains(where: { $0.id == id }) else { return }

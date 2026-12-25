@@ -154,7 +154,12 @@ struct SettingsView: View {
 
     private var tabOptions: [MSnipSegmentOption<NookBoxSettingsTab>] {
         visibleTabs.map {
-            MSnipSegmentOption(id: $0, title: $0.title, symbol: $0.symbol)
+            MSnipSegmentOption(
+                id: $0,
+                title: $0.title,
+                symbol: $0.symbol,
+                showsBadge: $0 == .general && updater.availableRelease != nil
+            )
         }
     }
 

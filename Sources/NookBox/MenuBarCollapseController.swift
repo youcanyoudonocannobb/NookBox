@@ -498,6 +498,51 @@ struct MenuBarCollapseState: Equatable {
         return image
     }
 
+    /// Standalone menu bar icon with the update red dot rendered directly into
+    /// the `NSImage` so macOS 27 `MenuBarAgent` can never clip or drop subviews.
+    static func badgedStatusImage(
+        baseImage: NSImage,
+        foregroundColor: NSColor? = nil
+    ) -> NSImage {
+        let size = NSSize(width: 22, height: 22)
+        let iconTint = foregroundColor ?? .labelColor
+        let image = NSImage(size: size, flipped: false) { rect in
+            let baseSize = baseImage.size
+            let maxSide: CGFloat = 18
+            let scale = (baseSize.width > 0 && baseSize.height > 0)
+                ? min(maxSide / baseSize.width, maxSide / baseSize.height, 1)
+                : 1
+            let drawSize = NSSize(width: baseSize.width * scale, height: baseSize.height * scale)
+            let drawRect = NSRect(
+                x: (rect.width - drawSize.width) / 2,
+                y: (rect.height - drawSize.height) / 2,
+                width: drawSize.width,
+                height: drawSize.height
+            )
+            if baseImage.isTemplate {
+                let tintedIcon = NSImage(size: drawSize, flipped: false) { iRect in
+                    baseImage.draw(in: iRect)
+                    iconTint.setFill()
+                    iRect.fill(using: .sourceAtop)
+                    return true
+                }
+                tintedIcon.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+            } else {
+                baseImage.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+            }
+
+            let dotRect = NSRect(x: rect.width - 7.5, y: rect.height - 7.5, width: 7.0, height: 7.0)
+            NSColor.white.withAlphaComponent(0.95).setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+            NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).setFill()
+            NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.9, dy: 0.9)).fill()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "NookBox"
+        return image
+    }
+
     var separatorLength: CGFloat {
         isCollapsed ? Self.collapsedSeparatorLength : Self.expandedSeparatorLength
     }

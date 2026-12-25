@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -66,7 +67,7 @@ struct FinderDestination {
     let identity: FinderItemIdentity
 }
 
-struct FinderSelectedItem: Sendable {
+struct FinderSelectedItem: Equatable, Sendable {
     let path: FinderRelativePath
     let url: URL
     let identity: FinderItemIdentity
@@ -706,5 +707,434 @@ extension FinderFiles {
             setxattr(file.path, quarantineAttribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
         }
         guard result == 0 else { throw FinderFileError(errno: errno) }
+    }
+
+    // MARK: - Extended Finder Actions
+
+    private static var protectedSystemPaths: Set<String> {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        return ["/", "/System", "/Applications", "/Library", "/Users", "/Volumes", "/private", home]
+    }
+
+    /// Creates native macOS Finder aliases (falling back to symlinks) on Desktop.
+    static func sendShortcutsToDesktop(
+        items: [FinderSelectedItem],
+        in grant: FinderFolderGrant,
+        desktopURL explicitDesktop: URL? = nil
+    ) throws -> [URL] {
+        guard let desktop = explicitDesktop ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else {
+            throw FinderFileError.unavailableFolder
+        }
+        let fm = FileManager.default
+        var created: [URL] = []
+        for item in items {
+            let verified = try self.item(at: item.path, in: grant)
+            guard verified.identity == item.identity else {
+                throw FinderFileError.changedSelection
+            }
+            let baseName = verified.url.lastPathComponent
+            let candidateURL = uniqueAliasURL(baseName: baseName, in: desktop, fileManager: fm)
+            do {
+                let bookmark = try verified.url.bookmarkData(
+                    options: .suitableForBookmarkFile,
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+                try URL.writeBookmarkData(bookmark, to: candidateURL)
+            } catch {
+                try fm.createSymbolicLink(at: candidateURL, withDestinationURL: verified.url)
+            }
+            created.append(candidateURL)
+        }
+        return created
+    }
+
+    private static func uniqueAliasURL(baseName: String, in directory: URL, fileManager: FileManager) -> URL {
+        let aliasSuffix = L("替身")
+        let first = directory.appendingPathComponent("\(baseName) \(aliasSuffix)")
+        if !fileManager.fileExists(atPath: first.path) { return first }
+        for index in 2...999 {
+            let candidate = directory.appendingPathComponent("\(baseName) \(aliasSuffix) \(index)")
+            if !fileManager.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return directory.appendingPathComponent("\(baseName) \(UUID().uuidString.prefix(6))")
+    }
+
+    /// Creates a folder named after the first selected file's stem (without extension)
+    /// in the same directory and moves all selected items into it.
+    static func newFolderFromName(items: [FinderSelectedItem], in grant: FinderFolderGrant) throws -> URL {
+        guard let first = items.first, let parentPath = first.path.parent else {
+            throw FinderFileError.changedSelection
+        }
+        guard items.allSatisfy({ $0.path.parent == parentPath }) else {
+            throw FinderFileError.invalidDestination
+        }
+        let parentDir = try destination(at: parentPath, in: grant)
+        let rawName = first.url.lastPathComponent
+        let baseStem: String
+        if first.isDirectory {
+            baseStem = "\(rawName) \(L("文件夹"))"
+        } else if let archiveSuffix = FinderArchiveOperation.suffix(for: rawName) {
+            baseStem = String(rawName.dropLast(archiveSuffix.count))
+        } else {
+            let stem = first.url.deletingPathExtension().lastPathComponent
+            baseStem = (stem.isEmpty || stem == rawName) ? "\(rawName) \(L("文件夹"))" : stem
+        }
+
+        let fm = FileManager.default
+        let selectedNames = Set(items.map { $0.url.lastPathComponent.lowercased() })
+        var folderName = baseStem
+        if fm.fileExists(atPath: parentDir.url.appendingPathComponent(folderName).path)
+            || selectedNames.contains(folderName.lowercased()) {
+            var resolved = "\(baseStem) 2"
+            for i in 2...999 {
+                let candidate = "\(baseStem) \(i)"
+                if !fm.fileExists(atPath: parentDir.url.appendingPathComponent(candidate).path)
+                    && !selectedNames.contains(candidate.lowercased()) {
+                    resolved = candidate
+                    break
+                }
+            }
+            folderName = resolved
+        }
+
+        let folderURL = parentDir.url.appendingPathComponent(folderName, isDirectory: true)
+        try fm.createDirectory(at: folderURL, withIntermediateDirectories: false)
+
+        let targetGrant = try Self.grant(for: folderURL, localVolumeOnly: !grant.scope.coversAllFolders)
+        do {
+            _ = try transfer(.move, items: items, from: grant, to: targetGrant)
+        } catch {
+            if (try? fm.contentsOfDirectory(atPath: folderURL.path).isEmpty) == true {
+                try? fm.removeItem(at: folderURL)
+            }
+            throw error
+        }
+        return folderURL
+    }
+
+    /// Grants user read/write (and execute for directories) permissions and clears `UF_IMMUTABLE`.
+    static func grantWritePermission(items: [FinderSelectedItem], in grant: FinderFolderGrant) throws -> Int {
+        var updatedCount = 0
+        let protected = protectedSystemPaths
+        for item in items {
+            let verified = try self.item(at: item.path, in: grant)
+            guard verified.identity == item.identity else {
+                throw FinderFileError.changedSelection
+            }
+            let resolvedPath = verified.url.resolvingSymlinksInPath().standardizedFileURL.path
+            if protected.contains(resolvedPath) {
+                throw FinderFileError.permissionDenied
+            }
+            try makeWritable(at: verified.url)
+            updatedCount += 1
+
+            if verified.isDirectory {
+                let fm = FileManager.default
+                if let enumerator = fm.enumerator(
+                    at: verified.url,
+                    includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey],
+                    options: []
+                ) {
+                    var visited = 0
+                    for case let child as URL in enumerator {
+                        visited += 1
+                        if visited > 5_000 { break }
+                        let values = try? child.resourceValues(forKeys: [.isSymbolicLinkKey])
+                        if values?.isSymbolicLink == true { continue }
+                        try? makeWritable(at: child)
+                        updatedCount += 1
+                    }
+                }
+            }
+        }
+        return updatedCount
+    }
+
+    private static func makeWritable(at url: URL) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw FinderFileError(errno: errno) }
+        if (info.st_flags & UInt32(UF_IMMUTABLE)) != 0 {
+            _ = chflags(url.path, info.st_flags & ~UInt32(UF_IMMUTABLE))
+        }
+        let isDir = (info.st_mode & S_IFMT) == S_IFDIR
+        let desiredBits: mode_t = isDir ? (S_IRUSR | S_IWUSR | S_IXUSR) : (S_IRUSR | S_IWUSR)
+        let nextMode = (info.st_mode & 0o7777) | desiredBits
+        if nextMode != (info.st_mode & 0o7777) {
+            guard chmod(url.path, nextMode) == 0 else {
+                throw FinderFileError(errno: errno)
+            }
+        }
+    }
+
+    /// Sets or clears the per-item macOS hidden flag (`UF_HIDDEN`).
+    static func setItemsHidden(_ hidden: Bool, items: [FinderSelectedItem], in grant: FinderFolderGrant) throws -> [URL] {
+        var updated: [URL] = []
+        for item in items {
+            let verified = try self.item(at: item.path, in: grant)
+            guard verified.identity == item.identity else {
+                throw FinderFileError.changedSelection
+            }
+            var targetURL = verified.url
+            var values = URLResourceValues()
+            values.isHidden = hidden
+            try targetURL.setResourceValues(values)
+            updated.append(targetURL)
+        }
+        return updated
+    }
+
+    /// Toggles `hasHiddenExtension` across selected items (flips to the opposite of the first item's state).
+    static func toggleExtensionsHidden(items: [FinderSelectedItem], in grant: FinderFolderGrant) throws -> (hidden: Bool, count: Int) {
+        var verifiedURLs: [URL] = []
+        for item in items {
+            let verified = try self.item(at: item.path, in: grant)
+            guard verified.identity == item.identity else {
+                throw FinderFileError.changedSelection
+            }
+            if !verified.isDirectory {
+                verifiedURLs.append(verified.url)
+            }
+        }
+        guard !verifiedURLs.isEmpty else { return (false, 0) }
+        let currentlyHidden = (try? verifiedURLs[0].resourceValues(forKeys: [.hasHiddenExtensionKey]).hasHiddenExtension) ?? false
+        let nextHidden = !currentlyHidden
+        for var url in verifiedURLs {
+            var values = URLResourceValues()
+            values.hasHiddenExtension = nextHidden
+            try url.setResourceValues(values)
+        }
+        return (nextHidden, verifiedURLs.count)
+    }
+
+    // MARK: - Garbled Filename Detection & Repair
+
+    struct GarbledNameSuggestion: Identifiable, Equatable, Sendable {
+        let item: FinderSelectedItem
+        let originalName: String
+        let suggestedName: String
+        let encodingLabel: String
+
+        var id: String { item.url.path }
+    }
+
+    static func suggestGarbledNameFix(for rawName: String) -> (fixed: String, encoding: String)? {
+        guard !rawName.isEmpty, !rawName.allSatisfy(\.isASCII) else { return nil }
+        // Already clean CJK without suspicious Latin-1/MacRoman mojibake characters.
+        if containsCJK(rawName) && !containsMojibakeHint(rawName) {
+            return nil
+        }
+
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+        ))
+        let big5 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.big5_HKSCS_1999.rawValue)
+        ))
+
+        let sourceEncodings: [String.Encoding] = [.isoLatin1, .windowsCP1252, .macOSRoman]
+        let targetEncodings: [(String.Encoding, String)] = [
+            (.utf8, "UTF-8"),
+            (gb18030, "GB18030 / GBK"),
+            (.shiftJIS, "Shift-JIS"),
+            (big5, "Big5")
+        ]
+
+        for source in sourceEncodings {
+            guard let bytes = rawName.data(using: source, allowLossyConversion: false) else { continue }
+            for (target, label) in targetEncodings {
+                guard let decoded = String(data: bytes, encoding: target),
+                      decoded != rawName,
+                      isValidFilename(decoded),
+                      containsCJK(decoded),
+                      !decoded.contains("\u{FFFD}") else { continue }
+                return (decoded, label)
+            }
+        }
+        return nil
+    }
+
+    static func findGarbledNames(in items: [FinderSelectedItem], grant: FinderFolderGrant) throws -> [GarbledNameSuggestion] {
+        var suggestions: [GarbledNameSuggestion] = []
+        for item in items {
+            let verified = try self.item(at: item.path, in: grant)
+            guard verified.identity == item.identity else { continue }
+            let original = verified.url.lastPathComponent
+            if let (fixed, encoding) = suggestGarbledNameFix(for: original) {
+                suggestions.append(GarbledNameSuggestion(
+                    item: verified,
+                    originalName: original,
+                    suggestedName: fixed,
+                    encodingLabel: encoding
+                ))
+            }
+        }
+        return suggestions
+    }
+
+    static func applyGarbledNameFixes(_ suggestions: [GarbledNameSuggestion], in grant: FinderFolderGrant) throws -> [URL] {
+        var renamed: [URL] = []
+        for suggestion in suggestions {
+            guard let parentPath = suggestion.item.path.parent,
+                  let originalName = suggestion.item.path.name else { continue }
+            try withDirectory(at: parentPath, in: grant) { descriptor, folder in
+                try validateItem(originalName, in: descriptor, expected: suggestion.item.identity)
+                try renameExclusive(originalName, in: descriptor, to: suggestion.suggestedName, in: descriptor)
+                renamed.append(folder.appendingPathComponent(suggestion.suggestedName, isDirectory: suggestion.item.isDirectory))
+            }
+        }
+        return renamed
+    }
+
+    private static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (0x4E00...0x9FFF).contains(v)
+                || (0x3400...0x4DBF).contains(v)
+                || (0x3040...0x30FF).contains(v)
+        }
+    }
+
+    private static func containsMojibakeHint(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (0x0080...0x00FF).contains(v)
+        }
+    }
+
+    private static func isValidFilename(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != "..",
+              !name.contains("/"), !name.contains(":"),
+              !name.utf8.contains(0), name.utf8.count <= 255 else {
+            return false
+        }
+        return !name.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
+    }
+
+    // MARK: - File Info & Checksums
+
+    struct FileInfoSnapshot: Sendable {
+        let url: URL
+        let name: String
+        let path: String
+        let isDirectory: Bool
+        let kindDescription: String
+        let totalBytes: UInt64
+        let childCount: Int?
+        let permissionsOctal: String
+        let permissionsText: String
+        let isWritable: Bool
+        let isHidden: Bool
+        let isExtensionHidden: Bool
+        let createdAt: Date?
+        let modifiedAt: Date?
+        let md5Hex: String?
+        let sha256Hex: String?
+        let hashSkippedTooLarge: Bool
+    }
+
+    static func inspectFileInfo(item: FinderSelectedItem, in grant: FinderFolderGrant) throws -> FileInfoSnapshot {
+        let verified = try self.item(at: item.path, in: grant)
+        let url = verified.url
+        let keys: Set<URLResourceKey> = [
+            .localizedTypeDescriptionKey, .fileSizeKey, .creationDateKey,
+            .contentModificationDateKey, .isHiddenKey, .hasHiddenExtensionKey, .isWritableKey
+        ]
+        let rv = try? url.resourceValues(forKeys: keys)
+        var st = stat()
+        _ = lstat(url.path, &st)
+        let perms = st.st_mode & 0o777
+        let octal = String(format: "%04o", perms)
+        let permText = formatPOSIXPermissions(perms)
+
+        var totalBytes: UInt64 = UInt64(max(0, rv?.fileSize ?? Int(st.st_size)))
+        var childCount: Int?
+        var md5Hex: String?
+        var sha256Hex: String?
+        var hashSkipped = false
+
+        if verified.isDirectory {
+            let (bytes, count) = directorySizeSummary(url: url, limit: 20_000)
+            totalBytes = bytes
+            childCount = count
+        } else {
+            let maxHashBytes: UInt64 = 256 * 1024 * 1024
+            if totalBytes <= maxHashBytes {
+                if let hashes = computeChecksums(at: url) {
+                    md5Hex = hashes.md5
+                    sha256Hex = hashes.sha256
+                }
+            } else {
+                hashSkipped = true
+            }
+        }
+
+        return FileInfoSnapshot(
+            url: url,
+            name: url.lastPathComponent,
+            path: url.path,
+            isDirectory: verified.isDirectory,
+            kindDescription: rv?.localizedTypeDescription ?? (verified.isDirectory ? L("文件夹") : L("文稿")),
+            totalBytes: totalBytes,
+            childCount: childCount,
+            permissionsOctal: octal,
+            permissionsText: permText,
+            isWritable: rv?.isWritable ?? (access(url.path, W_OK) == 0),
+            isHidden: rv?.isHidden ?? false,
+            isExtensionHidden: rv?.hasHiddenExtension ?? false,
+            createdAt: rv?.creationDate,
+            modifiedAt: rv?.contentModificationDate,
+            md5Hex: md5Hex,
+            sha256Hex: sha256Hex,
+            hashSkippedTooLarge: hashSkipped
+        )
+    }
+
+    private static func formatPOSIXPermissions(_ mode: mode_t) -> String {
+        let bits: [(mode_t, Character)] = [
+            (S_IRUSR, "r"), (S_IWUSR, "w"), (S_IXUSR, "x"),
+            (S_IRGRP, "r"), (S_IWGRP, "w"), (S_IXGRP, "x"),
+            (S_IROTH, "r"), (S_IWOTH, "w"), (S_IXOTH, "x")
+        ]
+        return String(bits.map { (mode & $0.0) != 0 ? $0.1 : "-" })
+    }
+
+    private static func directorySizeSummary(url: URL, limit: Int) -> (UInt64, Int) {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: []
+        ) else { return (0, 0) }
+        var total: UInt64 = 0
+        var count = 0
+        for case let child as URL in enumerator {
+            count += 1
+            if count > limit { break }
+            if let rv = try? child.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+               rv.isRegularFile == true, let size = rv.fileSize {
+                total += UInt64(max(0, size))
+            }
+        }
+        return (total, count)
+    }
+
+    private static func computeChecksums(at url: URL) -> (md5: String, sha256: String)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var sha = SHA256()
+        var md5 = Insecure.MD5()
+        while true {
+            let chunk = autoreleasepool { () -> Data? in
+                try? handle.read(upToCount: 512 * 1024)
+            }
+            guard let chunk, !chunk.isEmpty else { break }
+            sha.update(data: chunk)
+            md5.update(data: chunk)
+        }
+        let shaHex = sha.finalize().map { String(format: "%02x", $0) }.joined()
+        let md5Hex = md5.finalize().map { String(format: "%02x", $0) }.joined()
+        return (md5Hex, shaHex)
     }
 }

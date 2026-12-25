@@ -208,11 +208,71 @@ enum FinderArchiveOperation: Equatable, Sendable {
     }
 }
 
+enum FinderFolderIconPreset: String, CaseIterable, Sendable {
+    case blue
+    case green
+    case orange
+    case red
+    case purple
+    case pink
+    case gray
+
+    var menuTitle: String {
+        switch self {
+        case .blue: return "蓝色文件夹"
+        case .green: return "绿色文件夹"
+        case .orange: return "橙色文件夹"
+        case .red: return "红色文件夹"
+        case .purple: return "紫色文件夹"
+        case .pink: return "粉色文件夹"
+        case .gray: return "灰色文件夹"
+        }
+    }
+
+    var iconKey: String { "folder-preset.\(rawValue)" }
+
+    var rgbTop: (Double, Double, Double) {
+        switch self {
+        case .blue: return (0.28, 0.68, 0.99)
+        case .green: return (0.22, 0.80, 0.48)
+        case .orange: return (0.99, 0.62, 0.18)
+        case .red: return (0.97, 0.34, 0.32)
+        case .purple: return (0.68, 0.42, 0.98)
+        case .pink: return (0.98, 0.38, 0.64)
+        case .gray: return (0.56, 0.60, 0.67)
+        }
+    }
+
+    var rgbBottom: (Double, Double, Double) {
+        switch self {
+        case .blue: return (0.10, 0.47, 0.91)
+        case .green: return (0.10, 0.62, 0.33)
+        case .orange: return (0.89, 0.44, 0.05)
+        case .red: return (0.82, 0.16, 0.18)
+        case .purple: return (0.50, 0.24, 0.86)
+        case .pink: return (0.85, 0.20, 0.48)
+        case .gray: return (0.39, 0.43, 0.50)
+        }
+    }
+}
+
 enum FinderAction: Equatable {
     case create(FinderFileFormat)
     case createCustom
     case toggleHiddenFiles
     case copyPaths, copyNames, openTerminal
+    case cut, pasteCut
+    case sendShortcutToDesktop
+    case airDrop
+    case newFolderFromName
+    case showFileInfo
+    case setIconPreset(FinderFolderIconPreset)
+    case setCustomIcon
+    case resetIcon
+    case grantWritePermission
+    case hideItems, unhideItems
+    case toggleExtensionHidden
+    case fixGarbledNames
     case transfer(FinderTransfer)
     /// Copies or moves the selection directly into a user-configured favorite folder.
     case transferToFavorite(FinderTransfer, UUID)
@@ -224,8 +284,11 @@ enum FinderAction: Equatable {
 
     var needsInteraction: Bool {
         switch self {
-        case .create, .createCustom, .transfer, .permanentDelete: return true
-        default: return false
+        case .create, .createCustom, .transfer, .permanentDelete,
+             .airDrop, .showFileInfo, .setCustomIcon, .fixGarbledNames:
+            return true
+        default:
+            return false
         }
     }
 
@@ -237,6 +300,20 @@ enum FinderAction: Equatable {
         case .copyPaths: return "copy-paths"
         case .copyNames: return "copy-names"
         case .openTerminal: return "open-terminal"
+        case .cut: return "cut-items"
+        case .pasteCut: return "paste-cut-items"
+        case .sendShortcutToDesktop: return "shortcut-to-desktop"
+        case .airDrop: return "airdrop"
+        case .newFolderFromName: return "new-folder-from-name"
+        case .showFileInfo: return "file-info"
+        case .setIconPreset(let preset): return "set-icon-" + preset.rawValue
+        case .setCustomIcon: return "set-icon-custom"
+        case .resetIcon: return "reset-icon"
+        case .grantWritePermission: return "grant-write-permission"
+        case .hideItems: return "hide-items"
+        case .unhideItems: return "unhide-items"
+        case .toggleExtensionHidden: return "toggle-extension-hidden"
+        case .fixGarbledNames: return "fix-garbled-names"
         case .transfer(let operation): return operation.rawValue + "-into"
         case .transferToFavorite(let operation, let id):
             return operation.rawValue + "-to-favorite-" + id.uuidString.lowercased()
@@ -255,11 +332,27 @@ enum FinderAction: Equatable {
         case "copy-paths": self = .copyPaths
         case "copy-names": self = .copyNames
         case "open-terminal": self = .openTerminal
+        case "cut-items": self = .cut
+        case "paste-cut-items": self = .pasteCut
+        case "shortcut-to-desktop": self = .sendShortcutToDesktop
+        case "airdrop": self = .airDrop
+        case "new-folder-from-name": self = .newFolderFromName
+        case "file-info": self = .showFileInfo
+        case "set-icon-custom": self = .setCustomIcon
+        case "reset-icon": self = .resetIcon
+        case "grant-write-permission": self = .grantWritePermission
+        case "hide-items": self = .hideItems
+        case "unhide-items": self = .unhideItems
+        case "toggle-extension-hidden": self = .toggleExtensionHidden
+        case "fix-garbled-names": self = .fixGarbledNames
         case "copy-into": self = .transfer(.copy)
         case "move-into": self = .transfer(.move)
         case "permanent-delete": self = .permanentDelete
         default:
-            if let operation = FinderArchiveOperation(route: route) {
+            if route.hasPrefix("set-icon-"),
+               let preset = FinderFolderIconPreset(rawValue: String(route.dropFirst(9))) {
+                self = .setIconPreset(preset)
+            } else if let operation = FinderArchiveOperation(route: route) {
                 self = .archive(operation)
             } else if let id = Self.id(in: route, after: "copy-to-favorite-") {
                 self = .transferToFavorite(.copy, id)
@@ -344,9 +437,11 @@ struct FinderActionRequest: Equatable {
     fileprivate init?(scopeID: UUID, action: FinderAction, paths: [FinderRelativePath]) {
         guard !paths.isEmpty, paths.count <= 512, Set(paths).count == paths.count else { return nil }
         switch action {
-        case .create, .openTerminal, .openFavorite:
+        case .create, .createCustom, .openTerminal, .openFavorite, .pasteCut:
             guard paths.count == 1 else { return nil }
-        case .transfer, .transferToFavorite, .archive, .permanentDelete:
+        case .transfer, .transferToFavorite, .archive, .permanentDelete,
+             .cut, .sendShortcutToDesktop, .newFolderFromName, .fixGarbledNames,
+             .hideItems, .unhideItems, .toggleExtensionHidden, .grantWritePermission:
             guard !paths.contains(.root) else { return nil }
         default: break
         }
@@ -418,14 +513,16 @@ struct FinderMenuSettings: Codable {
     let depth: FinderMenuDepth
     let favorites: [FinderMenuFavorite]
     let apps: [FinderMenuApp]
+    let cutItemCount: Int
 
     init(scope: FinderScope?, language: AppLanguage, depth: FinderMenuDepth, favorites: [FinderMenuFavorite],
-         apps: [FinderMenuApp] = []) {
+         apps: [FinderMenuApp] = [], cutItemCount: Int = 0) {
         self.scope = scope
         self.language = language
         self.depth = depth
         self.favorites = favorites
         self.apps = apps
+        self.cutItemCount = cutItemCount
     }
 
     init(from decoder: Decoder) throws {
@@ -436,6 +533,7 @@ struct FinderMenuSettings: Codable {
         depth = storedDepth.flatMap(FinderMenuDepth.init(rawValue:)) ?? .two
         favorites = try values.decodeIfPresent([FinderMenuFavorite].self, forKey: .favorites) ?? []
         apps = try values.decodeIfPresent([FinderMenuApp].self, forKey: .apps) ?? []
+        cutItemCount = try values.decodeIfPresent(Int.self, forKey: .cutItemCount) ?? 0
     }
 
     static func load() -> Self? {

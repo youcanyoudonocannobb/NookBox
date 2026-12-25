@@ -64,11 +64,20 @@ struct SystemAndMarkdownChecks {
         let html = MarkdownDocumentTools.standaloneExportHTML(markdown: md, title: "Test", dark: true, accentHex: "#2563EB")
         precondition(html.contains("<title>Test</title>") && html.contains("window.__setMarkdown"), "HTML export shell invalid")
 
+        // 6. Quick system controls (Audio, Input Source, Wi-Fi, Bluetooth)
+        let audio = SystemAudioControls.read()
+        precondition(audio.effectivePercent >= 0 && audio.effectivePercent <= 100, "Audio percent out of range")
+        let input = SystemInputSourceControls.read()
+        precondition(!input.sources.isEmpty, "Should detect at least one enabled macOS keyboard input source")
+        _ = SystemWiFiControls.read()
+        _ = SystemBluetoothControls.read()
+
         print("PASS process_ps_parsing_and_protection")
         print("PASS process_sorting_memory_cpu_pid_name")
         print("PASS process_search_filtering")
         print("PASS markdown_heading_extraction")
         print("PASS markdown_stats_and_html_export")
-        print("5/5 System & Markdown checks passed")
+        print("PASS quick_system_controls_audio_input_wifi_bt")
+        print("6/6 System & Markdown checks passed")
     }
 }

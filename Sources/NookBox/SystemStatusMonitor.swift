@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreAudio
 import Darwin
 import Foundation
 import IOKit
@@ -856,6 +857,9 @@ final class SystemStatusController: ObservableObject {
     @Published var customFanRPM: Double = 2_400
     @Published private(set) var isApplyingFanMode: Bool = false
     @Published private(set) var fanControlBanner: SystemStatusBanner?
+    @Published private(set) var quickControls = SystemQuickControlsSnapshot()
+    @Published private(set) var isUpdatingWiFi: Bool = false
+    @Published private(set) var isUpdatingBluetooth: Bool = false
 
     private let sensors = SystemHardwareSensors()
     private var monitorReasons = Set<String>()
@@ -865,6 +869,7 @@ final class SystemStatusController: ObservableObject {
     private var sleepAssertionID: IOPMAssertionID = 0
     private var lastScanAt: Date = .distantPast
     private var lastAutoReleaseAt: Date = .distantPast
+    private var lastVolumeEditAt: Date = .distantPast
 
     init() {
         syncAppearanceAndDesktopState()
@@ -899,6 +904,7 @@ final class SystemStatusController: ObservableObject {
     func refreshNow() {
         sampleOnce()
         syncAppearanceAndDesktopState()
+        refreshQuickControls()
         if !isScanningCleanup && !isCleaning {
             scanCleanup()
         }
@@ -906,8 +912,13 @@ final class SystemStatusController: ObservableObject {
 
     func sampleOnce() {
         let sensors = self.sensors
+        let inputSource = SystemInputSourceControls.read()
+        let keepRecentVolume = Date().timeIntervalSince(lastVolumeEditAt) < 0.8
         Task.detached(priority: .utility) {
             let next = sensors.sample()
+            let wifi = SystemWiFiControls.read()
+            let bt = SystemBluetoothControls.read()
+            let audio = SystemAudioControls.read()
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.snapshot = next
@@ -915,9 +926,160 @@ final class SystemStatusController: ObservableObject {
                 if self.cpuHistory.count > 30 {
                     self.cpuHistory.removeFirst(self.cpuHistory.count - 30)
                 }
+                var updatedControls = SystemQuickControlsSnapshot(
+                    wifi: wifi,
+                    bluetooth: bt,
+                    audio: audio,
+                    inputSource: inputSource
+                )
+                if keepRecentVolume {
+                    updatedControls.audio.volume = self.quickControls.audio.volume
+                    updatedControls.audio.isMuted = self.quickControls.audio.isMuted
+                }
+                self.quickControls = updatedControls
                 self.checkAutoReleaseMemoryIfNeeded(next)
             }
         }
+    }
+
+    func refreshQuickControls() {
+        let inputSource = SystemInputSourceControls.read()
+        let keepRecentVolume = Date().timeIntervalSince(lastVolumeEditAt) < 0.8
+        Task.detached(priority: .userInitiated) {
+            let wifi = SystemWiFiControls.read()
+            let bt = SystemBluetoothControls.read()
+            let audio = SystemAudioControls.read()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                var updated = SystemQuickControlsSnapshot(
+                    wifi: wifi,
+                    bluetooth: bt,
+                    audio: audio,
+                    inputSource: inputSource
+                )
+                if keepRecentVolume {
+                    updated.audio.volume = self.quickControls.audio.volume
+                    updated.audio.isMuted = self.quickControls.audio.isMuted
+                }
+                self.quickControls = updated
+            }
+        }
+    }
+
+    // MARK: - Device & Connectivity Quick Controls
+
+    func setOutputVolume(_ volume: Double) {
+        let clamped = min(max(volume, 0), 1)
+        lastVolumeEditAt = Date()
+        quickControls.audio.volume = clamped
+        if clamped > 0.001 {
+            quickControls.audio.isMuted = false
+        }
+        _ = SystemAudioControls.setVolume(clamped)
+    }
+
+    func toggleOutputMute() {
+        let target = !quickControls.audio.isMuted
+        lastVolumeEditAt = Date()
+        quickControls.audio.isMuted = target
+        _ = SystemAudioControls.setMuted(target)
+    }
+
+    func selectAudioOutputDevice(_ deviceID: AudioObjectID) {
+        if SystemAudioControls.setDefaultOutputDevice(deviceID) {
+            lastVolumeEditAt = .distantPast
+            refreshQuickControls()
+        }
+    }
+
+    func toggleWiFi() {
+        guard !isUpdatingWiFi else { return }
+        let target = !quickControls.wifi.isPoweredOn
+        isUpdatingWiFi = true
+        Task.detached(priority: .userInitiated) {
+            let ok = SystemWiFiControls.setPower(target)
+            try? await Task.sleep(for: .milliseconds(450))
+            let wifi = SystemWiFiControls.read()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isUpdatingWiFi = false
+                self.quickControls.wifi = wifi
+                if !ok {
+                    self.showBanner(L("无法切换 Wi-Fi 状态，请在系统设置中调整"), tone: .warning)
+                }
+            }
+        }
+    }
+
+    func toggleBluetooth() {
+        guard !isUpdatingBluetooth else { return }
+        let target = !quickControls.bluetooth.isPoweredOn
+        isUpdatingBluetooth = true
+        Task.detached(priority: .userInitiated) {
+            let ok = SystemBluetoothControls.setPower(target)
+            try? await Task.sleep(for: .milliseconds(700))
+            let bt = SystemBluetoothControls.read()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isUpdatingBluetooth = false
+                self.quickControls.bluetooth = bt
+                if !ok || bt.isPoweredOn != target {
+                    self.showBanner(L("无法直接切换蓝牙，正在打开系统蓝牙设置"), tone: .info)
+                    SystemSettingsDeepLinks.open(SystemSettingsDeepLinks.bluetooth)
+                }
+            }
+        }
+    }
+
+    func restartBluetooth() {
+        guard !isUpdatingBluetooth else { return }
+        isUpdatingBluetooth = true
+        Task.detached(priority: .userInitiated) {
+            let offOK = SystemBluetoothControls.setPower(false)
+            try? await Task.sleep(for: .milliseconds(700))
+            let onOK = SystemBluetoothControls.setPower(true)
+            try? await Task.sleep(for: .milliseconds(900))
+            let bt = SystemBluetoothControls.read()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isUpdatingBluetooth = false
+                self.quickControls.bluetooth = bt
+                if offOK && onOK && bt.isPoweredOn {
+                    self.showBanner(L("已重启蓝牙服务"), tone: .success)
+                } else {
+                    self.showBanner(L("无法直接重启蓝牙，请在系统设置中操作"), tone: .warning)
+                }
+            }
+        }
+    }
+
+    func toggleBluetoothDevice(_ address: String) {
+        guard !isUpdatingBluetooth else { return }
+        isUpdatingBluetooth = true
+        Task.detached(priority: .userInitiated) {
+            _ = SystemBluetoothControls.toggleDeviceConnection(address: address)
+            try? await Task.sleep(for: .milliseconds(600))
+            let bt = SystemBluetoothControls.read()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isUpdatingBluetooth = false
+                self.quickControls.bluetooth = bt
+            }
+        }
+    }
+
+    func selectInputSource(_ id: String) {
+        _ = SystemInputSourceControls.select(id: id)
+        quickControls.inputSource = SystemInputSourceControls.read()
+    }
+
+    func cycleInputSource() {
+        _ = SystemInputSourceControls.cycleNext()
+        quickControls.inputSource = SystemInputSourceControls.read()
+    }
+
+    func openSystemSettings(_ urlString: String) {
+        SystemSettingsDeepLinks.open(urlString)
     }
 
     private func checkAutoReleaseMemoryIfNeeded(_ snap: SystemStatusSnapshot) {
