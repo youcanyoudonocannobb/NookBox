@@ -2148,7 +2148,7 @@ enum ImageWatermarkEngine {
             watermark: (finalW[0], finalW[1], finalW[2]),
             background: (bgR, bgG, bgB),
             backgroundIsFlat: bgFlat,
-            snapTolerance: noise < 0.35 ? 0 : min(9, 2.5 + noise * 2.5)
+            snapTolerance: noise < 0.35 ? 2.5 : min(14.0, 3.5 + noise * 3.0)
         )
         return true
     }
@@ -2282,16 +2282,79 @@ enum ImageWatermarkEngine {
         }
 
         // Rounding and compression leave a few levels of residue on flat areas; snap it away.
+        // Also polish 1px outer anti-aliasing tails right outside the ring so faint ghost
+        // contours around glyphs do not remain on flat backgrounds.
+        var outerCleaned = [Bool](repeating: false, count: count)
         if snapTolerance > 0, let background, let backgroundIsFlat {
+            let softSnap = snapTolerance * 1.75
             for i in 0..<count where (core[i] || ring[i]) && editable[i] && backgroundIsFlat[i] {
                 let br = background.0[i], bg = background.1[i], bb = background.2[i]
-                if abs(outR[i] - br) <= snapTolerance && abs(outG[i] - bg) <= snapTolerance && abs(outB[i] - bb) <= snapTolerance {
+                let dr = outR[i] - br, dg = outG[i] - bg, db = outB[i] - bb
+                let maxDiff = max(abs(dr), max(abs(dg), abs(db)))
+                if maxDiff <= snapTolerance {
                     outR[i] = br; outG[i] = bg; outB[i] = bb
+                } else if maxDiff <= softSnap {
+                    let ur = wr - br, ug = wg - bg, ub = wb - bb
+                    let uLen = sqrt(ur * ur + ug * ug + ub * ub)
+                    let dLen = sqrt(dr * dr + dg * dg + db * db)
+                    if uLen > 12, dLen > 0.1 {
+                        let cosSim = abs((dr * ur + dg * ug + db * ub) / (dLen * uLen))
+                        if cosSim >= 0.72 {
+                            let t = min(1.0, max(0.0, (softSnap - maxDiff) / max(0.5, softSnap - snapTolerance)))
+                            let blend = 0.45 + 0.55 * t
+                            outR[i] = outR[i] + (br - outR[i]) * blend
+                            outG[i] = outG[i] + (bg - outG[i]) * blend
+                            outB[i] = outB[i] + (bb - outB[i]) * blend
+                        }
+                    }
+                }
+            }
+
+            // 1px outer anti-aliasing halo sweep on flat backgrounds.
+            let maxOuterAlpha = min(0.30, alpha * 0.60)
+            let maxOuterPerp = max(5.0, snapTolerance * 1.15)
+            for y in 0..<height {
+                let row = y * width
+                for x in 0..<width {
+                    let i = row + x
+                    guard editable[i], !core[i], !ring[i], backgroundIsFlat[i] else { continue }
+                    var touchesMark = false
+                    for dy in -1...1 where !touchesMark {
+                        let ny = y + dy
+                        guard ny >= 0 && ny < height else { continue }
+                        let nRow = ny * width
+                        for dx in -1...1 where dx != 0 || dy != 0 {
+                            let nx = x + dx
+                            guard nx >= 0 && nx < width else { continue }
+                            let n = nRow + nx
+                            if core[n] || ring[n] { touchesMark = true; break }
+                        }
+                    }
+                    guard touchesMark else { continue }
+                    let br = background.0[i], bg = background.1[i], bb = background.2[i]
+                    let dr = outR[i] - br, dg = outG[i] - bg, db = outB[i] - bb
+                    let maxDiff = max(abs(dr), max(abs(dg), abs(db)))
+                    guard maxDiff >= 1.0 else { continue }
+                    let ur = wr - br, ug = wg - bg, ub = wb - bb
+                    let uSq = ur * ur + ug * ug + ub * ub
+                    guard uSq > 64 else { continue }
+                    let aOuter = (dr * ur + dg * ug + db * ub) / uSq
+                    guard aOuter > 0.004 && aOuter <= maxOuterAlpha else { continue }
+                    let pr = dr - aOuter * ur, pg = dg - aOuter * ug, pb = db - aOuter * ub
+                    let perp = sqrt(pr * pr + pg * pg + pb * pb)
+                    guard perp <= maxOuterPerp else { continue }
+                    let v = unblended(i, aOuter)
+                    if abs(v.0 - br) <= snapTolerance && abs(v.1 - bg) <= snapTolerance && abs(v.2 - bb) <= snapTolerance {
+                        outR[i] = br; outG[i] = bg; outB[i] = bb
+                    } else {
+                        outR[i] = v.0; outG[i] = v.1; outB[i] = v.2
+                    }
+                    outerCleaned[i] = true
                 }
             }
         }
 
-        for i in 0..<count where (core[i] || ring[i]) && editable[i] {
+        for i in 0..<count where (core[i] || ring[i] || outerCleaned[i]) && editable[i] {
             let b = i * 4
             rgba[b] = UInt8(min(255, max(0, Int(outR[i].rounded()))))
             rgba[b + 1] = UInt8(min(255, max(0, Int(outG[i].rounded()))))
@@ -2651,10 +2714,14 @@ enum ImageWatermarkEngine {
             if distinct.count > 2 || chosenCrossings < 3 || chosenScore < 120 { chosen = nil }
         }
         if chosen == nil && !requireStrongEvidence {
-            // The user boxed a mark that sits on one background only. Colour and opacity cannot
-            // be told apart then; assume the weakest opacity that still gives a real colour.
+            // The user boxed a mark that sits on one uniform flat background only.
+            // Only use this single-backdrop fallback when the backdrop + mark account
+            // for almost all flat patches (i.e. NOT a gradient, photo, or dual-polarity
+            // shadowed watermark, which `removeSingleSemiTransparentWatermark` handles
+            // far more cleanly with its local sliding median + shadow pass).
             var backdrop = 0
             for k in 1..<classCount where kMasked[k] > kMasked[backdrop] { backdrop = k }
+            let totalClassMasked = kMasked.reduce(0, +)
             let minimumArea = max(40, maskedIndices.count / 300)
             var bestWeight: Float = 0
             var mark = -1
@@ -2663,7 +2730,10 @@ enum ImageWatermarkEngine {
                 guard kMasked[k] >= minimumArea, kMasked[k] <= kMasked[backdrop], colourGap(k, backdrop) >= 6 else { continue }
                 if border.weight > bestWeight { bestWeight = border.weight; mark = k }
             }
-            if mark >= 0 && bestWeight >= 12 {
+            if mark >= 0 && bestWeight >= 12,
+               totalClassMasked > 0,
+               (kMasked[backdrop] + kMasked[mark]) * 100 >= totalClassMasked * 88,
+               kMasked[backdrop] * 100 >= maskedIndices.count * 62 {
                 var a: Float = 0
                 let pairs = [(kR[mark], kR[backdrop]), (kG[mark], kG[backdrop]), (kB[mark], kB[backdrop])]
                 for (x, y) in pairs {
@@ -3049,10 +3119,12 @@ enum ImageWatermarkEngine {
             let base = idx * 4
             let ir = Float(rgba[base]), ig = Float(rgba[base + 1]), ib = Float(rgba[base + 2])
             let mr = Float(medR[rIdx]), mg = Float(medG[rIdx]), mb = Float(medB[rIdx])
+            let dr = ir - mr, dg = ig - mg, db = ib - mb
+            let dMag = sqrt(dr * dr + dg * dg + db * db)
             let lI = 0.299 * ir + 0.587 * ig + 0.114 * ib
             let lM = 0.299 * mr + 0.587 * mg + 0.114 * mb
             let dL = lI - lM
-            if dL < -12.0 {
+            if dL < -8.0 {
                 let rho = -dL / max(32.0, lM)
                 if rho >= minRhoVote && rho <= 0.68 {
                     let bin = min(binCount - 1, Int(((rho - minRhoVote) / rhoSpan) * Float(binCount)))
@@ -3060,13 +3132,36 @@ enum ImageWatermarkEngine {
                     darkTotal += rho
                     darkVotePixels += 1
                 }
-            } else if dL > 12.0 {
+            } else if dL > 8.0 {
                 let rho = dL / max(32.0, 255.0 - lM)
                 if rho >= minRhoVote && rho <= maxRhoVote {
                     let bin = min(binCount - 1, Int(((rho - minRhoVote) / rhoSpan) * Float(binCount)))
                     lightBins[bin] += rho
                     lightTotal += rho
                     lightVotePixels += 1
+                }
+            } else if dMag >= 14.0 {
+                // Colored watermark on a mid-tone background where luminance delta is small.
+                let maxPos = max(dr, max(dg, db))
+                let maxNeg = max(-dr, max(-dg, -db))
+                if maxPos >= maxNeg {
+                    let denom = max(32.0, max(255.0 - mr, max(255.0 - mg, 255.0 - mb)))
+                    let rho = maxPos / denom
+                    if rho >= minRhoVote && rho <= maxRhoVote {
+                        let bin = min(binCount - 1, Int(((rho - minRhoVote) / rhoSpan) * Float(binCount)))
+                        lightBins[bin] += rho * 0.85
+                        lightTotal += rho * 0.85
+                        lightVotePixels += 1
+                    }
+                } else {
+                    let denom = max(32.0, max(mr, max(mg, mb)))
+                    let rho = maxNeg / denom
+                    if rho >= minRhoVote && rho <= 0.68 {
+                        let bin = min(binCount - 1, Int(((rho - minRhoVote) / rhoSpan) * Float(binCount)))
+                        darkBins[bin] += rho * 0.85
+                        darkTotal += rho * 0.85
+                        darkVotePixels += 1
+                    }
                 }
             }
         }
@@ -3245,6 +3340,56 @@ enum ImageWatermarkEngine {
             }
         }
 
+        // Pass 4.5: 2px outer anti-aliasing fringe & JPEG ringing sweep around detected
+        // watermark strokes so hollow ghost outlines never linger after erasure.
+        for idx in maskedIndices {
+            let gx = idx % width
+            let gy = idx / width
+            let rx = gx - roiMinX
+            let ry = gy - roiMinY
+            let rIdx = ry * roiW + rx
+            guard !wmDetected[rIdx] && !protectedHalo[rIdx] else { continue }
+
+            var nearWm = false
+            var nearCore = false
+            for dy in -2...2 where !nearCore {
+                let ny = ry + dy
+                guard ny >= 0 && ny < roiH else { continue }
+                let nRow = ny * roiW
+                for dx in -2...2 {
+                    let nx = rx + dx
+                    guard nx >= 0 && nx < roiW else { continue }
+                    if wmDetected[nRow + nx] { nearWm = true }
+                    if abs(dx) <= 1 && abs(dy) <= 1 && wmCore[nRow + nx] { nearCore = true; break }
+                }
+            }
+            guard nearWm else { continue }
+
+            let base = idx * 4
+            let ir = Float(origRGBA[base]), ig = Float(origRGBA[base + 1]), ib = Float(origRGBA[base + 2])
+            let mr = Float(medR[rIdx]), mg = Float(medG[rIdx]), mb = Float(medB[rIdx])
+            let dr = ir - mr, dg = ig - mg, db = ib - mb
+            let dMag = sqrt(dr * dr + dg * dg + db * db)
+            guard dMag >= 1.5 else { continue }
+
+            let ur = wmR - mr, ug = wmG - mg, ub = wmB - mb
+            let uLenSq = ur * ur + ug * ug + ub * ub
+            guard uLenSq > 25.0 else { continue }
+            let alpha = (dr * ur + dg * ug + db * ub) / uLenSq
+            let pr = dr - alpha * ur, pg = dg - alpha * ug, pb = db - alpha * ub
+            let perpErr = sqrt(pr * pr + pg * pg + pb * pb)
+
+            let isFringe = alpha > 0.004 && alpha <= maxAllowedAlpha * 1.15 && perpErr <= max(26.0, 0.56 * dMag)
+            let isAdjacentRinging = nearCore && dMag <= 16.0 && alpha > -0.08
+            guard isFringe || isAdjacentRinging else { continue }
+
+            let blend: Float = isFringe ? 1.0 : 0.85
+            rgba[base] = UInt8(min(255, max(0, Int((ir + (mr - ir) * blend).rounded()))))
+            rgba[base + 1] = UInt8(min(255, max(0, Int((ig + (mg - ig) * blend).rounded()))))
+            rgba[base + 2] = UInt8(min(255, max(0, Int((ib + (mb - ib) * blend).rounded()))))
+            wmDetected[rIdx] = true
+        }
+
         // Pass 5: Where the watermark stroke directly crosses real text/icons (`protectedHalo`
         // pixels that border an erased watermark core), apply clamped inverse-alpha unblending
         // instead of leaving a gray smudge or erasing text anti-aliasing.
@@ -3288,6 +3433,74 @@ enum ImageWatermarkEngine {
             rgba[base + 2] = UInt8(min(255, max(0, Int(outB.rounded()))))
         }
 
+        // Pass 5.5: Secondary drop-shadow / outline cleanup for dual-polarity watermarks
+        // (e.g., white text with a dark shadow or dark text with a white glow). Strictly
+        // gated to pixels within 4px of an already-erased `wmCore` whose color shift lies
+        // tightly along the multiplicative shadow (`-> 0`) or glow (`-> 255`) ray, so
+        // unrelated high-contrast content or colored objects are never touched.
+        var shadowDetected = [Bool](repeating: false, count: roiW * roiH)
+        var shadowCount = 0
+        for idx in maskedIndices {
+            let gx = idx % width
+            let gy = idx / width
+            let rx = gx - roiMinX
+            let ry = gy - roiMinY
+            let rIdx = ry * roiW + rx
+            guard !wmDetected[rIdx] else { continue }
+
+            var nearCore = false
+            for dy in -4...4 where !nearCore {
+                let ny = ry + dy
+                guard ny >= 0 && ny < roiH else { continue }
+                let nRow = ny * roiW
+                for dx in -4...4 {
+                    let nx = rx + dx
+                    guard nx >= 0 && nx < roiW else { continue }
+                    if wmCore[nRow + nx] { nearCore = true; break }
+                }
+            }
+            guard nearCore else { continue }
+
+            let base = idx * 4
+            let ir = Float(origRGBA[base]), ig = Float(origRGBA[base + 1]), ib = Float(origRGBA[base + 2])
+            let mr = Float(medR[rIdx]), mg = Float(medG[rIdx]), mb = Float(medB[rIdx])
+            let dr = ir - mr, dg = ig - mg, db = ib - mb
+            let dMag = sqrt(dr * dr + dg * dg + db * db)
+            guard dMag >= 3.0 else { continue }
+
+            // Project onto black (0,0,0) for dark drop-shadow behind a light watermark,
+            // or white (255,255,255) for light glow behind a dark watermark.
+            let targetVal: Float = isLightWatermark ? 0.0 : 255.0
+            let ur = targetVal - mr, ug = targetVal - mg, ub = targetVal - mb
+            let uLenSq = ur * ur + ug * ug + ub * ub
+            guard uLenSq > 64.0 else { continue }
+            let alphaSec = (dr * ur + dg * ug + db * ub) / uLenSq
+            guard alphaSec >= 0.025 && alphaSec <= 0.72 else { continue }
+            let pr = dr - alphaSec * ur, pg = dg - alphaSec * ug, pb = db - alphaSec * ub
+            let perpErr = sqrt(pr * pr + pg * pg + pb * pb)
+            guard perpErr <= max(16.0, 0.34 * dMag) else { continue }
+
+            shadowDetected[rIdx] = true
+            shadowCount += 1
+        }
+        if shadowCount >= 12 {
+            var combinedExcluded = wmDetected
+            for i in 0..<shadowDetected.count where shadowDetected[i] {
+                combinedExcluded[i] = true
+            }
+            let (cleanMedR, cleanMedG, cleanMedB) = computeMedianROI(from: origRGBA, exclude: combinedExcluded)
+            for idx in maskedIndices {
+                let gx = idx % width
+                let gy = idx / width
+                let rIdx = (gy - roiMinY) * roiW + (gx - roiMinX)
+                guard combinedExcluded[rIdx] else { continue }
+                let base = idx * 4
+                rgba[base] = cleanMedR[rIdx]
+                rgba[base + 1] = cleanMedG[rIdx]
+                rgba[base + 2] = cleanMedB[rIdx]
+            }
+        }
+
         var modifiedPixels = 0
         for idx in maskedIndices {
             let b = idx * 4
@@ -3299,8 +3512,15 @@ enum ImageWatermarkEngine {
         return modifiedPixels
     }
 
-    /// Boundary-seeded inward propagation + SOR harmonic diffusion for solid,
-    /// fully opaque watermarks/stickers where no underlying content remains.
+    /// Multi-scale exemplar PatchMatch + harmonic diffusion inpainter for solid,
+    /// opaque, or complex watermarks/logos where no underlying content remains.
+    ///
+    /// 1. Adaptive 2px halo guard absorbs watermark fringe/shadow pixels sitting
+    ///    right on the edge of the user's brush so they never bleed inward.
+    /// 2. Coarse-to-fine multi-grid SOR harmonic diffusion creates a seamless,
+    ///    ridge-free gradient base (and is already exact on flat/smooth regions).
+    /// 3. On textured or photographic regions, PatchMatch exemplar synthesis
+    ///    copies coherent surrounding structure & grain with feathered blending.
     private static func removeOpaqueRegionInpaint(
         rgba: inout [UInt8],
         width: Int,
@@ -3311,60 +3531,135 @@ enum ImageWatermarkEngine {
         minY: Int,
         maxY: Int
     ) {
-        // Step 1: Breadth-first inward propagation from known boundary pixels
-        // seeds every masked pixel with clean surrounding colors.
-        var filled = [Bool](repeating: true, count: width * height)
-        for idx in maskedIndices { filled[idx] = false }
+        let totalPixels = width * height
+        var isMasked = [Bool](repeating: false, count: totalPixels)
+        for idx in maskedIndices { isMasked[idx] = true }
 
-        var workR = [Float](repeating: 0, count: width * height)
-        var workG = [Float](repeating: 0, count: width * height)
-        var workB = [Float](repeating: 0, count: width * height)
-        var workA = [Float](repeating: 0, count: width * height)
+        // Step 0: Adaptive 2px halo guard. Absorb immediate 1-2px border pixels that
+        // deviate noticeably from the clean outer ring (3-5px out) so clipped watermark
+        // anti-aliasing/shadows don't contaminate the boundary fill.
+        var activeMask = maskedIndices
+        var curMinX = minX, curMaxX = maxX, curMinY = minY, curMaxY = maxY
+        if activeMask.count * 100 < totalPixels * 55 {
+            var haloAdded: [Int] = []
+            let ringMinX = max(0, minX - 2), ringMaxX = min(width - 1, maxX + 2)
+            let ringMinY = max(0, minY - 2), ringMaxY = min(height - 1, maxY + 2)
+            for y in ringMinY...ringMaxY {
+                let row = y * width
+                for x in ringMinX...ringMaxX {
+                    let idx = row + x
+                    guard !isMasked[idx] else { continue }
+                    var nearMask = false
+                    for dy in -2...2 where !nearMask {
+                        let ny = y + dy
+                        guard ny >= 0 && ny < height else { continue }
+                        let nRow = ny * width
+                        for dx in -2...2 {
+                            let nx = x + dx
+                            guard nx >= 0 && nx < width else { continue }
+                            if isMasked[nRow + nx] { nearMask = true; break }
+                        }
+                    }
+                    guard nearMask else { continue }
 
-        let pad = 4
-        let roiMinX = max(0, minX - pad)
-        let roiMaxX = min(width - 1, maxX + pad)
-        let roiMinY = max(0, minY - pad)
-        let roiMaxY = min(height - 1, maxY + pad)
-
-        for y in roiMinY...roiMaxY {
-            let rowOffset = y * width
-            for x in roiMinX...roiMaxX {
-                let idx = rowOffset + x
-                let base = idx * 4
-                workR[idx] = Float(rgba[base])
-                workG[idx] = Float(rgba[base + 1])
-                workB[idx] = Float(rgba[base + 2])
-                workA[idx] = Float(rgba[base + 3])
+                    // Compare against clean pixels 3-5px away.
+                    var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0, nClean: Float = 0
+                    let sy0 = max(0, y - 5), sy1 = min(height - 1, y + 5)
+                    let sx0 = max(0, x - 5), sx1 = min(width - 1, x + 5)
+                    for sy in sy0...sy1 {
+                        let sRow = sy * width
+                        for sx in sx0...sx1 {
+                            let dist = max(abs(sx - x), abs(sy - y))
+                            guard dist >= 3 else { continue }
+                            let sIdx = sRow + sx
+                            guard !isMasked[sIdx] else { continue }
+                            let sb = sIdx * 4
+                            sumR += Float(rgba[sb]); sumG += Float(rgba[sb + 1]); sumB += Float(rgba[sb + 2])
+                            nClean += 1
+                        }
+                    }
+                    guard nClean >= 8 else { continue }
+                    let b = idx * 4
+                    let diff = abs(Float(rgba[b]) - sumR / nClean)
+                        + abs(Float(rgba[b + 1]) - sumG / nClean)
+                        + abs(Float(rgba[b + 2]) - sumB / nClean)
+                    if diff > 36.0 {
+                        haloAdded.append(idx)
+                    }
+                }
+            }
+            for idx in haloAdded {
+                isMasked[idx] = true
+                activeMask.append(idx)
+                let x = idx % width, y = idx / width
+                if x < curMinX { curMinX = x }; if x > curMaxX { curMaxX = x }
+                if y < curMinY { curMinY = y }; if y > curMaxY { curMaxY = y }
             }
         }
 
-        var remaining = maskedIndices
+        let maskW = curMaxX - curMinX + 1
+        let maskH = curMaxY - curMinY + 1
+
+        // Build localized ROI with generous surrounding context for both harmonic
+        // diffusion and PatchMatch exemplar search.
+        let searchPad = min(128, max(44, max(maskW, maskH) * 2))
+        let roiMinX = max(0, curMinX - searchPad)
+        let roiMaxX = min(width - 1, curMaxX + searchPad)
+        let roiMinY = max(0, curMinY - searchPad)
+        let roiMaxY = min(height - 1, curMaxY + searchPad)
+        let roiW = roiMaxX - roiMinX + 1
+        let roiH = roiMaxY - roiMinY + 1
+        let roiCount = roiW * roiH
+
+        var roiMask = [Bool](repeating: false, count: roiCount)
+        var roiMaskedList: [Int] = []
+        roiMaskedList.reserveCapacity(activeMask.count)
+        var workR = [Float](repeating: 0, count: roiCount)
+        var workG = [Float](repeating: 0, count: roiCount)
+        var workB = [Float](repeating: 0, count: roiCount)
+        var workA = [Float](repeating: 0, count: roiCount)
+
+        for ry in 0..<roiH {
+            let gy = roiMinY + ry
+            let gRow = gy * width
+            let rRow = ry * roiW
+            for rx in 0..<roiW {
+                let gIdx = gRow + roiMinX + rx
+                let rIdx = rRow + rx
+                let base = gIdx * 4
+                workR[rIdx] = Float(rgba[base])
+                workG[rIdx] = Float(rgba[base + 1])
+                workB[rIdx] = Float(rgba[base + 2])
+                workA[rIdx] = Float(rgba[base + 3])
+                if isMasked[gIdx] {
+                    roiMask[rIdx] = true
+                    roiMaskedList.append(rIdx)
+                }
+            }
+        }
+
+        // Step 1: Breadth-first inward seeding + coarse-to-fine SOR harmonic base fill.
+        var filled = roiMask.map { !$0 }
+        var remaining = roiMaskedList
         let neighborOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
         let neighborWeights: [Float] = [1.0, 1.0, 1.0, 1.0, 0.7, 0.7, 0.7, 0.7]
-
         var safetyPasses = 0
         while !remaining.isEmpty && safetyPasses < 600 {
             safetyPasses += 1
             var newlyFilled: [(Int, Float, Float, Float, Float)] = []
             var stillRemaining: [Int] = []
             stillRemaining.reserveCapacity(remaining.count)
-
             for idx in remaining {
-                let x = idx % width
-                let y = idx / width
+                let x = idx % roiW, y = idx / roiW
                 var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0, sumA: Float = 0, totalW: Float = 0
                 for k in 0..<8 {
-                    let nx = x + neighborOffsets[k].0
-                    let ny = y + neighborOffsets[k].1
-                    guard nx >= 0, nx < width, ny >= 0, ny < height else { continue }
-                    let nIdx = ny * width + nx
+                    let nx = x + neighborOffsets[k].0, ny = y + neighborOffsets[k].1
+                    guard nx >= 0, nx < roiW, ny >= 0, ny < roiH else { continue }
+                    let nIdx = ny * roiW + nx
                     if filled[nIdx] {
                         let w = neighborWeights[k]
-                        sumR += workR[nIdx] * w
-                        sumG += workG[nIdx] * w
-                        sumB += workB[nIdx] * w
-                        sumA += workA[nIdx] * w
+                        sumR += workR[nIdx] * w; sumG += workG[nIdx] * w
+                        sumB += workB[nIdx] * w; sumA += workA[nIdx] * w
                         totalW += w
                     }
                 }
@@ -3376,55 +3671,450 @@ enum ImageWatermarkEngine {
             }
             if newlyFilled.isEmpty { break }
             for (idx, r, g, b, a) in newlyFilled {
-                workR[idx] = r
-                workG[idx] = g
-                workB[idx] = b
-                workA[idx] = a
+                workR[idx] = r; workG[idx] = g; workB[idx] = b; workA[idx] = a
                 filled[idx] = true
             }
             remaining = stillRemaining
         }
 
-        // Step 2: Successive Over-Relaxation (SOR) harmonic smoothing eliminates
-        // seams and preserves smooth gradients across the repaired region.
-        let iterations = min(90, max(28, (max(maxX - minX, maxY - minY)) / 2))
-        let omega: Float = 1.65
+        // Coarse half-resolution SOR pass for large masks so global gradients converge cleanly.
+        if max(maskW, maskH) >= 36 && roiW >= 16 && roiH >= 16 {
+            let cw = max(4, (roiW + 1) / 2), ch = max(4, (roiH + 1) / 2)
+            var cR = [Float](repeating: 0, count: cw * ch)
+            var cG = [Float](repeating: 0, count: cw * ch)
+            var cB = [Float](repeating: 0, count: cw * ch)
+            var cA = [Float](repeating: 0, count: cw * ch)
+            var cMaskedList: [Int] = []
+            for cy in 0..<ch {
+                for cx in 0..<cw {
+                    var sR: Float = 0, sG: Float = 0, sB: Float = 0, sA: Float = 0, n: Float = 0
+                    var anyMasked = false
+                    for dy in 0..<2 {
+                        let ry = min(roiH - 1, cy * 2 + dy)
+                        for dx in 0..<2 {
+                            let rx = min(roiW - 1, cx * 2 + dx)
+                            let ri = ry * roiW + rx
+                            if roiMask[ri] { anyMasked = true }
+                            sR += workR[ri]; sG += workG[ri]; sB += workB[ri]; sA += workA[ri]; n += 1
+                        }
+                    }
+                    let ci = cy * cw + cx
+                    cR[ci] = sR / n; cG[ci] = sG / n; cB[ci] = sB / n; cA[ci] = sA / n
+                    if anyMasked { cMaskedList.append(ci) }
+                }
+            }
+            let cOmega: Float = 1.72
+            for _ in 0..<110 {
+                for ci in cMaskedList {
+                    let cx = ci % cw, cy = ci / cw
+                    var sR: Float = 0, sG: Float = 0, sB: Float = 0, sA: Float = 0, cnt: Float = 0
+                    if cx > 0 { let n = ci - 1; sR += cR[n]; sG += cG[n]; sB += cB[n]; sA += cA[n]; cnt += 1 }
+                    if cx + 1 < cw { let n = ci + 1; sR += cR[n]; sG += cG[n]; sB += cB[n]; sA += cA[n]; cnt += 1 }
+                    if cy > 0 { let n = ci - cw; sR += cR[n]; sG += cG[n]; sB += cB[n]; sA += cA[n]; cnt += 1 }
+                    if cy + 1 < ch { let n = ci + cw; sR += cR[n]; sG += cG[n]; sB += cB[n]; sA += cA[n]; cnt += 1 }
+                    guard cnt > 0 else { continue }
+                    cR[ci] = min(255, max(0, cR[ci] + cOmega * (sR / cnt - cR[ci])))
+                    cG[ci] = min(255, max(0, cG[ci] + cOmega * (sG / cnt - cG[ci])))
+                    cB[ci] = min(255, max(0, cB[ci] + cOmega * (sB / cnt - cB[ci])))
+                    cA[ci] = min(255, max(0, cA[ci] + cOmega * (sA / cnt - cA[ci])))
+                }
+            }
+            for ri in roiMaskedList {
+                let rx = Float(ri % roiW) * 0.5, ry = Float(ri / roiW) * 0.5
+                let x0 = min(cw - 1, Int(rx)), y0 = min(ch - 1, Int(ry))
+                let x1 = min(cw - 1, x0 + 1), y1 = min(ch - 1, y0 + 1)
+                let fx = rx - Float(x0), fy = ry - Float(y0)
+                let i00 = y0 * cw + x0, i10 = y0 * cw + x1, i01 = y1 * cw + x0, i11 = y1 * cw + x1
+                let w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy
+                workR[ri] = cR[i00] * w00 + cR[i10] * w10 + cR[i01] * w01 + cR[i11] * w11
+                workG[ri] = cG[i00] * w00 + cG[i10] * w10 + cG[i01] * w01 + cG[i11] * w11
+                workB[ri] = cB[i00] * w00 + cB[i10] * w10 + cB[i01] * w01 + cB[i11] * w11
+                workA[ri] = cA[i00] * w00 + cA[i10] * w10 + cA[i01] * w01 + cA[i11] * w11
+            }
+        }
+
+        // Full-resolution SOR harmonic refinement.
+        let iterations = min(140, max(48, max(maskW, maskH)))
+        let omega: Float = 1.68
         for _ in 0..<iterations {
-            for idx in maskedIndices {
-                let x = idx % width
-                let y = idx / width
-                var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0, sumA: Float = 0, count: Float = 0
-                if x > 0 {
-                    let n = idx - 1; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; count += 1
+            for idx in roiMaskedList {
+                let x = idx % roiW, y = idx / roiW
+                var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0, sumA: Float = 0, cnt: Float = 0
+                if x > 0 { let n = idx - 1; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; cnt += 1 }
+                if x + 1 < roiW { let n = idx + 1; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; cnt += 1 }
+                if y > 0 { let n = idx - roiW; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; cnt += 1 }
+                if y + 1 < roiH { let n = idx + roiW; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; cnt += 1 }
+                guard cnt > 0 else { continue }
+                workR[idx] = min(255, max(0, workR[idx] + omega * (sumR / cnt - workR[idx])))
+                workG[idx] = min(255, max(0, workG[idx] + omega * (sumG / cnt - workG[idx])))
+                workB[idx] = min(255, max(0, workB[idx] + omega * (sumB / cnt - workB[idx])))
+                workA[idx] = min(255, max(0, workA[idx] + omega * (sumA / cnt - workA[idx])))
+            }
+        }
+
+        // Step 2: Measure local texture energy on the clean surrounding ring.
+        // Flat/smooth regions are already exact after harmonic diffusion; textured
+        // photos/patterns use PatchMatch exemplar synthesis to eliminate blurry blotches.
+        var edgeEnergySum: Float = 0
+        var edgeEnergyCount = 0
+        let sampleMinX = max(1, (curMinX - roiMinX) - 18)
+        let sampleMaxX = min(roiW - 2, (curMaxX - roiMinX) + 18)
+        let sampleMinY = max(1, (curMinY - roiMinY) - 18)
+        let sampleMaxY = min(roiH - 2, (curMaxY - roiMinY) + 18)
+        for ry in sampleMinY...sampleMaxY {
+            let row = ry * roiW
+            for rx in sampleMinX...sampleMaxX {
+                let idx = row + rx
+                guard !roiMask[idx], !roiMask[idx - 1], !roiMask[idx - roiW] else { continue }
+                let dx = abs(workR[idx] - workR[idx - 1]) + abs(workG[idx] - workG[idx - 1]) + abs(workB[idx] - workB[idx - 1])
+                let dy = abs(workR[idx] - workR[idx - roiW]) + abs(workG[idx] - workG[idx - roiW]) + abs(workB[idx] - workB[idx - roiW])
+                edgeEnergySum += (dx + dy) / 6.0
+                edgeEnergyCount += 1
+            }
+        }
+        let edgeEnergy = edgeEnergyCount > 20 ? (edgeEnergySum / Float(edgeEnergyCount)) : 0
+
+        if edgeEnergy > 2.2 && roiMaskedList.count <= 95_000 && roiW >= 15 && roiH >= 15 {
+            let pRad = (min(maskW, maskH) < 14) ? 2 : (min(roiW, roiH) >= 24 ? 4 : 3)
+            let pDia = pRad * 2 + 1
+            let pArea = pDia * pDia
+
+            // Prefix sum of mask bits gives O(1) check whether a (2*pRad+1)^2 patch is 100% clean.
+            var maskSum = [Int32](repeating: 0, count: (roiW + 1) * (roiH + 1))
+            let sw = roiW + 1
+            for y in 0..<roiH {
+                var rowSum: Int32 = 0
+                let dstRow = (y + 1) * sw
+                let prevRow = y * sw
+                let srcRow = y * roiW
+                for x in 0..<roiW {
+                    rowSum += roiMask[srcRow + x] ? 1 : 0
+                    maskSum[dstRow + x + 1] = maskSum[prevRow + x + 1] + rowSum
                 }
-                if x + 1 < width {
-                    let n = idx + 1; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; count += 1
+            }
+            func isValidSourcePatch(cx: Int, cy: Int) -> Bool {
+                guard cx >= pRad && cx < roiW - pRad && cy >= pRad && cy < roiH - pRad else { return false }
+                let x0 = cx - pRad, y0 = cy - pRad, x1 = cx + pRad + 1, y1 = cy + pRad + 1
+                let count = maskSum[y1 * sw + x1] - maskSum[y0 * sw + x1] - maskSum[y1 * sw + x0] + maskSum[y0 * sw + x0]
+                return count == 0
+            }
+
+            var validSources: [(Int, Int)] = []
+            validSources.reserveCapacity(roiCount / 2)
+            for y in pRad..<(roiH - pRad) {
+                for x in pRad..<(roiW - pRad) where isValidSourcePatch(cx: x, cy: y) {
+                    validSources.append((x, y))
                 }
-                if y > 0 {
-                    let n = idx - width; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; count += 1
+            }
+
+            if validSources.count >= 32 {
+                let cleanR = workR, cleanG = workG, cleanB = workB
+                var rngState: UInt64 = 0x9E3779B97F4A7C15 ^ UInt64(width &* 31 &+ height)
+                func nextRand() -> UInt64 {
+                    rngState ^= rngState << 13
+                    rngState ^= rngState >> 7
+                    rngState ^= rngState << 17
+                    return rngState
                 }
-                if y + 1 < height {
-                    let n = idx + width; sumR += workR[n]; sumG += workG[n]; sumB += workB[n]; sumA += workA[n]; count += 1
+
+                var nnX = [Int32](repeating: -1, count: roiCount)
+                var nnY = [Int32](repeating: -1, count: roiCount)
+                var nnCost = [Float](repeating: Float.greatestFiniteMagnitude, count: roiCount)
+
+                // Phase A: Boundary-inward onion-peel exemplar synthesis.
+                // Matching ONLY already-known/filled pixels in each patch preserves sharp
+                // edges, stripes, and texture phase instead of matching blurry harmonic gray.
+                var synthKnown = roiMask.map { !$0 }
+                var synthR = workR, synthG = workG, synthB = workB
+
+                func maskedPatchCost(tx: Int, ty: Int, sx: Int, sy: Int, best: Float) -> Float {
+                    var ssd: Float = 0
+                    var knownCnt: Float = 0
+                    for dy in -pRad...pRad {
+                        let ty2 = ty + dy
+                        guard ty2 >= 0 && ty2 < roiH else { continue }
+                        let tRow = ty2 * roiW + tx
+                        let sRow = (sy + dy) * roiW + sx
+                        for dx in -pRad...pRad {
+                            let tx2 = tx + dx
+                            guard tx2 >= 0 && tx2 < roiW else { continue }
+                            let ti = tRow + dx
+                            guard synthKnown[ti] else { continue }
+                            let si = sRow + dx
+                            let dr = synthR[ti] - cleanR[si]
+                            let dg = synthG[ti] - cleanG[si]
+                            let db = synthB[ti] - cleanB[si]
+                            ssd += dr * dr + dg * dg + db * db
+                            knownCnt += 1
+                            if knownCnt > 0 && ssd >= best * knownCnt { return best + 1 }
+                        }
+                    }
+                    guard knownCnt > 0 else { return Float.greatestFiniteMagnitude }
+                    return ssd / knownCnt
                 }
-                guard count > 0 else { continue }
-                let avgR = sumR / count
-                let avgG = sumG / count
-                let avgB = sumB / count
-                let avgA = sumA / count
-                workR[idx] = min(255, max(0, workR[idx] + omega * (avgR - workR[idx])))
-                workG[idx] = min(255, max(0, workG[idx] + omega * (avgG - workG[idx])))
-                workB[idx] = min(255, max(0, workB[idx] + omega * (avgB - workB[idx])))
-                workA[idx] = min(255, max(0, workA[idx] + omega * (avgA - workA[idx])))
+
+                // Build a compact stride-sampled list of nearby valid source candidates
+                // so the very first frontier ring finds exact phase matches quickly.
+                let srcStep = max(1, validSources.count / 96)
+                var sampledSources: [(Int, Int)] = []
+                var siPos = 0
+                while siPos < validSources.count {
+                    sampledSources.append(validSources[siPos])
+                    siPos += srcStep
+                }
+
+                var unfilled = roiMaskedList
+                var peelPass = 0
+                let cardDirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                while !unfilled.isEmpty && peelPass < 400 {
+                    peelPass += 1
+                    var frontier: [(idx: Int, knownNeighbors: Int)] = []
+                    var nextUnfilled: [Int] = []
+                    nextUnfilled.reserveCapacity(unfilled.count)
+                    for idx in unfilled {
+                        let tx = idx % roiW, ty = idx / roiW
+                        var kn = 0
+                        for (dx, dy) in cardDirs {
+                            let nx = tx + dx, ny = ty + dy
+                            if nx >= 0 && nx < roiW && ny >= 0 && ny < roiH && synthKnown[ny * roiW + nx] {
+                                kn += 1
+                            }
+                        }
+                        if kn > 0 {
+                            frontier.append((idx, kn))
+                        } else {
+                            nextUnfilled.append(idx)
+                        }
+                    }
+                    if frontier.isEmpty { break }
+                    frontier.sort { $0.knownNeighbors > $1.knownNeighbors }
+
+                    for item in frontier {
+                        let idx = item.idx
+                        let tx = idx % roiW, ty = idx / roiW
+                        var bestC = Float.greatestFiniteMagnitude
+                        var bestSX = validSources[0].0, bestSY = validSources[0].1
+
+                        // 1. Propagate shifted offsets from already-synthesized neighbors.
+                        for dy in -1...1 {
+                            let ny = ty + dy
+                            guard ny >= 0 && ny < roiH else { continue }
+                            for dx in -1...1 where dx != 0 || dy != 0 {
+                                let nx = tx + dx
+                                guard nx >= 0 && nx < roiW else { continue }
+                                let nIdx = ny * roiW + nx
+                                let nsx = Int(nnX[nIdx]), nsy = Int(nnY[nIdx])
+                                guard nsx >= 0 else { continue }
+                                let candX = nsx - dx, candY = nsy - dy
+                                if isValidSourcePatch(cx: candX, cy: candY) {
+                                    let c = maskedPatchCost(tx: tx, ty: ty, sx: candX, sy: candY, best: bestC)
+                                    if c < bestC { bestC = c; bestSX = candX; bestSY = candY }
+                                }
+                            }
+                        }
+
+                        // 2. If neighbor propagation didn't lock tightly (or on first ring),
+                        // test structured candidates + local random probes.
+                        if bestC > 24.0 {
+                            let probes = (peelPass <= 2) ? sampledSources.count : min(24, sampledSources.count)
+                            let startOff = Int(nextRand() % UInt64(max(1, sampledSources.count)))
+                            for p in 0..<probes {
+                                let pick = sampledSources[(startOff + p) % sampledSources.count]
+                                let c = maskedPatchCost(tx: tx, ty: ty, sx: pick.0, sy: pick.1, best: bestC)
+                                if c < bestC { bestC = c; bestSX = pick.0; bestSY = pick.1 }
+                            }
+                            // Refine around the best match with local 3px radius sweep.
+                            var radius = 16
+                            while radius >= 1 {
+                                let span = radius * 2 + 1
+                                for _ in 0..<4 {
+                                    let candX = bestSX + Int(nextRand() % UInt64(span)) - radius
+                                    let candY = bestSY + Int(nextRand() % UInt64(span)) - radius
+                                    if isValidSourcePatch(cx: candX, cy: candY) {
+                                        let c = maskedPatchCost(tx: tx, ty: ty, sx: candX, sy: candY, best: bestC)
+                                        if c < bestC { bestC = c; bestSX = candX; bestSY = candY }
+                                    }
+                                }
+                                radius >>= 1
+                            }
+                        }
+
+                        nnX[idx] = Int32(bestSX)
+                        nnY[idx] = Int32(bestSY)
+                        nnCost[idx] = bestC
+                        let sIdx = bestSY * roiW + bestSX
+                        synthR[idx] = cleanR[sIdx]
+                        synthG[idx] = cleanG[sIdx]
+                        synthB[idx] = cleanB[sIdx]
+                        synthKnown[idx] = true
+                    }
+                    unfilled = nextUnfilled
+                }
+
+                workR = synthR; workG = synthG; workB = synthB
+
+                // Phase B: PatchMatch EM coherence refinement + weighted patch voting
+                // removes any meeting-line seam between inward-growing fronts.
+                let tMinX = max(pRad, (curMinX - roiMinX) - pRad)
+                let tMaxX = min(roiW - 1 - pRad, (curMaxX - roiMinX) + pRad)
+                let tMinY = max(pRad, (curMinY - roiMinY) - pRad)
+                let tMaxY = min(roiH - 1 - pRad, (curMaxY - roiMinY) + pRad)
+
+                var targetMask = [Bool](repeating: false, count: roiCount)
+                var targetPixels: [Int] = []
+                for y in tMinY...tMaxY {
+                    let row = y * roiW
+                    for x in tMinX...tMaxX {
+                        let x0 = x - pRad, y0 = y - pRad, x1 = x + pRad + 1, y1 = y + pRad + 1
+                        let mCnt = maskSum[y1 * sw + x1] - maskSum[y0 * sw + x1] - maskSum[y1 * sw + x0] + maskSum[y0 * sw + x0]
+                        if mCnt > 0 {
+                            let idx = row + x
+                            targetMask[idx] = true
+                            targetPixels.append(idx)
+                        }
+                    }
+                }
+
+                func patchCost(tx: Int, ty: Int, sx: Int, sy: Int, best: Float) -> Float {
+                    var ssd: Float = 0
+                    for dy in -pRad...pRad {
+                        let tRow = (ty + dy) * roiW + tx
+                        let sRow = (sy + dy) * roiW + sx
+                        for dx in -pRad...pRad {
+                            let ti = tRow + dx
+                            let si = sRow + dx
+                            let dr = workR[ti] - cleanR[si]
+                            let dg = workG[ti] - cleanG[si]
+                            let db = workB[ti] - cleanB[si]
+                            let w: Float = roiMask[ti] ? 1.0 : 2.5
+                            ssd += (dr * dr + dg * dg + db * db) * w
+                            if ssd >= best { return ssd }
+                        }
+                    }
+                    return ssd
+                }
+
+                let srcCount = validSources.count
+                for idx in targetPixels where nnX[idx] < 0 {
+                    let tx = idx % roiW, ty = idx / roiW
+                    var bestC = Float.greatestFiniteMagnitude
+                    var bestSX = validSources[0].0, bestSY = validSources[0].1
+                    for _ in 0..<8 {
+                        let pick = validSources[Int(nextRand() % UInt64(srcCount))]
+                        let c = patchCost(tx: tx, ty: ty, sx: pick.0, sy: pick.1, best: bestC)
+                        if c < bestC { bestC = c; bestSX = pick.0; bestSY = pick.1 }
+                    }
+                    nnX[idx] = Int32(bestSX)
+                    nnY[idx] = Int32(bestSY)
+                    nnCost[idx] = bestC
+                }
+
+                let voteStride = (targetPixels.count > 26_000) ? 2 : 1
+                let maxSearchRadius = max(roiW, roiH) / 2
+                let pmIterations = 3
+
+                var accR = [Float](repeating: 0, count: roiCount)
+                var accG = [Float](repeating: 0, count: roiCount)
+                var accB = [Float](repeating: 0, count: roiCount)
+                var accW = [Float](repeating: 0, count: roiCount)
+
+                for iter in 0..<pmIterations {
+                    let reverse = (iter % 2 == 1)
+                    let indices: AnySequence<Int> = reverse
+                        ? AnySequence(targetPixels.reversed())
+                        : AnySequence(targetPixels)
+
+                    for idx in indices {
+                        let tx = idx % roiW, ty = idx / roiW
+                        var bestX = Int(nnX[idx]), bestY = Int(nnY[idx])
+                        var bestC = patchCost(tx: tx, ty: ty, sx: bestX, sy: bestY, best: Float.greatestFiniteMagnitude)
+
+                        let step = reverse ? 1 : -1
+                        let nx1 = tx + step
+                        if nx1 >= pRad && nx1 < roiW - pRad {
+                            let nIdx = ty * roiW + nx1
+                            if targetMask[nIdx] {
+                                let candX = Int(nnX[nIdx]) - step
+                                let candY = Int(nnY[nIdx])
+                                if isValidSourcePatch(cx: candX, cy: candY) {
+                                    let c = patchCost(tx: tx, ty: ty, sx: candX, sy: candY, best: bestC)
+                                    if c < bestC { bestC = c; bestX = candX; bestY = candY }
+                                }
+                            }
+                        }
+                        let ny1 = ty + step
+                        if ny1 >= pRad && ny1 < roiH - pRad {
+                            let nIdx = ny1 * roiW + tx
+                            if targetMask[nIdx] {
+                                let candX = Int(nnX[nIdx])
+                                let candY = Int(nnY[nIdx]) - step
+                                if isValidSourcePatch(cx: candX, cy: candY) {
+                                    let c = patchCost(tx: tx, ty: ty, sx: candX, sy: candY, best: bestC)
+                                    if c < bestC { bestC = c; bestX = candX; bestY = candY }
+                                }
+                            }
+                        }
+
+                        var radius = maxSearchRadius
+                        while radius >= 4 {
+                            let span = radius * 2 + 1
+                            let candX = bestX + Int(nextRand() % UInt64(span)) - radius
+                            let candY = bestY + Int(nextRand() % UInt64(span)) - radius
+                            if isValidSourcePatch(cx: candX, cy: candY) {
+                                let c = patchCost(tx: tx, ty: ty, sx: candX, sy: candY, best: bestC)
+                                if c < bestC { bestC = c; bestX = candX; bestY = candY }
+                            }
+                            radius >>= 1
+                        }
+
+                        nnX[idx] = Int32(bestX)
+                        nnY[idx] = Int32(bestY)
+                        nnCost[idx] = bestC
+                    }
+
+                    for ri in roiMaskedList {
+                        accR[ri] = 0; accG[ri] = 0; accB[ri] = 0; accW[ri] = 0
+                    }
+                    let invNorm = 1.0 / Float(pArea * 3)
+                    for (tIdxPos, idx) in targetPixels.enumerated() {
+                        if voteStride > 1 && (tIdxPos % voteStride != 0) { continue }
+                        let tx = idx % roiW, ty = idx / roiW
+                        let sx = Int(nnX[idx]), sy = Int(nnY[idx])
+                        let mse = nnCost[idx] * invNorm
+                        let weight = 1.0 / (1.0 + mse / 120.0)
+                        for dy in -pRad...pRad {
+                            let tRow = (ty + dy) * roiW + tx
+                            let sRow = (sy + dy) * roiW + sx
+                            for dx in -pRad...pRad {
+                                let ti = tRow + dx
+                                guard roiMask[ti] else { continue }
+                                let si = sRow + dx
+                                accR[ti] += cleanR[si] * weight
+                                accG[ti] += cleanG[si] * weight
+                                accB[ti] += cleanB[si] * weight
+                                accW[ti] += weight
+                            }
+                        }
+                    }
+                    for ri in roiMaskedList where accW[ri] > 0 {
+                        let invW = 1.0 / accW[ri]
+                        workR[ri] = accR[ri] * invW
+                        workG[ri] = accG[ri] * invW
+                        workB[ri] = accB[ri] * invW
+                    }
+                }
             }
         }
 
         // Write repaired pixels back into RGBA buffer.
-        for idx in maskedIndices {
-            let base = idx * 4
-            rgba[base] = UInt8(min(255, max(0, Int(workR[idx].rounded()))))
-            rgba[base + 1] = UInt8(min(255, max(0, Int(workG[idx].rounded()))))
-            rgba[base + 2] = UInt8(min(255, max(0, Int(workB[idx].rounded()))))
-            rgba[base + 3] = UInt8(min(255, max(0, Int(workA[idx].rounded()))))
+        for ri in roiMaskedList {
+            let rx = ri % roiW, ry = ri / roiW
+            let gIdx = (roiMinY + ry) * width + (roiMinX + rx)
+            let base = gIdx * 4
+            rgba[base] = UInt8(min(255, max(0, Int(workR[ri].rounded()))))
+            rgba[base + 1] = UInt8(min(255, max(0, Int(workG[ri].rounded()))))
+            rgba[base + 2] = UInt8(min(255, max(0, Int(workB[ri].rounded()))))
+            rgba[base + 3] = UInt8(min(255, max(0, Int(workA[ri].rounded()))))
         }
     }
 

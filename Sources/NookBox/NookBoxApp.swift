@@ -261,24 +261,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentMinSize = NSSize(width: 740, height: 540)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentViewController = settingsContentController(
-            rootView: SettingsView(
-                model: model,
-                clipboard: clipboard,
-                finderActions: finderActions,
-                updater: updater,
-                systemStatus: systemStatus,
-                pluginManager: pluginManager,
-                onToggleDesktopIcons: { [weak self] in
-                    guard let self else { return }
-                    self.desktopOrganizer.toggleDesktopIconsVisibility()
-                    self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
-                },
-                onOpenPlugin: { [weak self] plugin in
-                    self?.openPluginWindow(plugin)
-                }
-            )
-        )
         window.center()
         window.setFrameAutosaveName("NookBoxSettingsV4")
         self.window = window
@@ -287,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.showEditor = { [weak self] in self?.showEditorWindow() }
         model.showWorkspace = { [weak self] in self?.showWorkspace() }
         model.showFloatingEditor = { [weak self] in self?.showFloatingEditor() }
-        model.hideEditor = { [weak self] in self?.hideEditorWindow() }
+        model.hideEditor = { [weak self] in self?.hideEditorWindow(releaseContent: true) }
         model.showToolbox = { [weak self] in self?.showToolboxWindow() }
         model.beginSelection = { [weak self] translate in self?.beginSelection(translate: translate) }
         model.beginOCRSelection = { [weak self] in self?.beginSelection(translate: false, recognizeOnly: true) }
@@ -295,7 +277,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.showCaptureOverlay = { [weak self] image, rect in self?.showCaptureOverlay(image: image, rect: rect) }
         model.closeCaptureOverlay = { [weak self] in
             guard let self else { return }
+            self.screenRegionEditor?.teardown()
+            self.screenRegionEditor = nil
             self.overlayWindow?.orderOut(nil)
+            self.overlayWindow?.contentView = nil
+            self.overlayWindow = nil
+            self.preparedCapture = nil
             self.closeQRCodeResult()
         }
         model.pinImage = { [weak self] image, rect in self?.pin(image, at: rect) }
@@ -360,12 +347,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.recordingReady = !pendingRecordings.isEmpty
         }
         pruneExpiredCachesIfNeeded(force: true)
-        // Page the Vision text models in while the app is idle: a cold first
-        // recognition otherwise blocks for ~15s on the user's first capture.
-        Task.detached(priority: .utility) {
-            try? await Task.sleep(for: .seconds(2))
-            await OCRService.warmUp()
-        }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if let matchedID = self.matchingRegisteredHotkeyID(for: event) {
@@ -771,9 +752,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    private func ensureSettingsWindowContent() {
+        guard let window, window.contentViewController == nil else { return }
+        let savedFrame = window.frame
+        window.contentViewController = settingsContentController(
+            rootView: SettingsView(
+                model: model,
+                clipboard: clipboard,
+                finderActions: finderActions,
+                updater: updater,
+                systemStatus: systemStatus,
+                pluginManager: pluginManager,
+                onToggleDesktopIcons: { [weak self] in
+                    guard let self else { return }
+                    self.desktopOrganizer.toggleDesktopIconsVisibility()
+                    self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
+                },
+                onOpenPlugin: { [weak self] plugin in
+                    self?.openPluginWindow(plugin)
+                }
+            )
+        )
+        if savedFrame.width >= 740, savedFrame.height >= 540 {
+            window.setFrame(savedFrame, display: false)
+        }
+    }
+
+    private func releaseSettingsWindowContent() {
+        guard let window, !window.isVisible, window.attachedSheet == nil else { return }
+        window.contentViewController = nil
+    }
+
+    private func teardownClosedTransientWindow(_ target: NSWindow) {
+        if target === window {
+            releaseSettingsWindowContent()
+        } else if target === toolboxWindow {
+            ToolboxPanel.dismissColorPanelIfVisible()
+            toolboxWindow?.delegate = nil
+            toolboxWindow?.contentView = nil
+            toolboxWindow = nil
+        } else if target === clipboardWindow {
+            clipboardImagePickHandler = nil
+            clipboard.isImagePickerMode = false
+            clipboardWindow?.delegate = nil
+            clipboardWindow?.contentView = nil
+            clipboardWindow = nil
+            clipboard.clearPreviewCache()
+        } else if target === quickActionsWindow {
+            quickActionsWindow?.delegate = nil
+            quickActionsWindow?.contentView = nil
+            quickActionsWindow = nil
+        }
+    }
+
     private func presentManagedWindow(_ target: NSWindow, pinned: Bool) {
         if target !== statusPanel {
             closeStatusPanel()
+        }
+        if target === window {
+            ensureSettingsWindowContent()
         }
         let policyChanged = openManagedWindows.isEmpty && NSApp.activationPolicy() != .regular
         openManagedWindows.insert(ObjectIdentifier(target))
@@ -794,6 +831,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         target.orderOut(nil)
         openManagedWindows.remove(ObjectIdentifier(target))
         syncActivationPolicy()
+        teardownClosedTransientWindow(target)
     }
 
     private func settingsContentController<Content: View>(rootView: Content) -> NSViewController {
@@ -1925,6 +1963,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
                 }
             },
+            onOpenActivityMonitor: { [weak self] in
+                self?.closeStatusPanel()
+                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor")
+                    ?? URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            },
             onToggleDesktopIcons: { [weak self] in
                 guard let self else { return }
                 self.desktopOrganizer.toggleDesktopIconsVisibility()
@@ -2075,10 +2119,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func closeStatusPanel() {
         removeStatusPanelDismissMonitors()
-        if let panel = statusPanel, panel.isVisible {
-            panel.orderOut(nil)
-            statusPanelDismissedAt = Date()
+        if let panel = statusPanel {
+            if panel.isVisible {
+                panel.orderOut(nil)
+                statusPanelDismissedAt = Date()
+            }
+            panel.contentView = nil
         }
+        statusPanelHosting = nil
+        statusPanel = nil
         systemStatus.stopMonitoring(reason: "popover")
     }
 
@@ -2669,7 +2718,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         case .textTranslation:
             if !enabled, model.isTextWorkspace {
-                hideEditorWindow()
+                hideEditorWindow(releaseContent: true)
             }
         case .colorPicker:
             break
@@ -3325,8 +3374,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                                       width: size.width, height: size.height))
     }
 
-    private func hideEditorWindow() {
+    private func hideEditorWindow(releaseContent: Bool = false) {
         dismissManagedWindow(editorWindow)
+        if releaseContent, model.draftImage == nil {
+            editorWindow?.delegate = nil
+            editorWindow?.contentView = nil
+            editorWindow = nil
+        }
     }
 
     private func beginSelection(translate: Bool, recognizeOnly: Bool = false, copyToClipboardOnly: Bool = false) {
@@ -3543,12 +3597,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             screenRegionEditor = controller
             overlayWindow = controller.window
             controller.show()
-            if previousEditor?.window !== controller.window { previousEditor?.hide() }
-            if previousOverlay !== controller.window { previousOverlay?.orderOut(nil) }
+            if previousEditor?.window !== controller.window { previousEditor?.teardown() }
+            if previousOverlay !== controller.window {
+                previousOverlay?.orderOut(nil)
+                previousOverlay?.contentView = nil
+            }
             return
         }
-        overlayWindow?.orderOut(nil)
+        screenRegionEditor?.teardown()
         screenRegionEditor = nil
+        overlayWindow?.orderOut(nil)
+        overlayWindow?.contentView = nil
         let screen = NSScreen.screens.first { $0.frame.intersects(rect) } ?? NSScreen.main
         let available = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1000, height: 800)
         // Keep the single-row annotation controls visible without introducing a second row.
@@ -4221,17 +4280,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow else { return }
-        if closed === window { forceEndHotkeyCapture() }
+        if closed === window {
+            forceEndHotkeyCapture()
+            DispatchQueue.main.async { [weak self] in
+                self?.releaseSettingsWindowContent()
+            }
+        }
         pinnedWindows.removeAll { $0 === closed }
-        if closed === editorWindow { model.closeEditor() }
+        if closed === editorWindow {
+            model.closeEditor()
+            if model.draftImage == nil {
+                editorWindow?.delegate = nil
+                editorWindow?.contentView = nil
+                editorWindow = nil
+            }
+        }
         if closed === clipboardWindow {
             clipboardImagePickHandler = nil
             clipboard.isImagePickerMode = false
+            clipboardWindow?.delegate = nil
+            clipboardWindow?.contentView = nil
+            clipboardWindow = nil
+            clipboard.clearPreviewCache()
         }
-        if closed === toolboxWindow,
-           NSColorPanel.sharedColorPanelExists,
-           NSColorPanel.shared.isVisible {
-            NSColorPanel.shared.close()
+        if closed === quickActionsWindow {
+            quickActionsWindow?.delegate = nil
+            quickActionsWindow?.contentView = nil
+            quickActionsWindow = nil
+        }
+        if closed === toolboxWindow {
+            if NSColorPanel.sharedColorPanelExists,
+               NSColorPanel.shared.isVisible {
+                NSColorPanel.shared.close()
+            }
+            toolboxWindow?.delegate = nil
+            toolboxWindow?.contentView = nil
+            toolboxWindow = nil
         }
         if let pluginWin = closed as? PluginWindow {
             pluginWindows.removeValue(forKey: pluginWin.pluginID)
@@ -4607,6 +4691,7 @@ extension AppDelegate {
             }
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)
+            panel.contentView = nil
             panel.alphaValue = 1
             self?.colorToastTask = nil
         }
@@ -4660,6 +4745,7 @@ extension AppDelegate {
             }
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)
+            panel.contentView = nil
             panel.alphaValue = 1
             self?.colorToastTask = nil
         }

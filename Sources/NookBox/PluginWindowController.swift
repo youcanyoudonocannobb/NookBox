@@ -415,8 +415,12 @@ struct PluginWebView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.stopLoading()
+        nsView.configuration.userContentController.removeAllUserScripts()
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "nookboxBridge")
         nsView.navigationDelegate = nil
+        nsView.loadHTMLString("", baseURL: nil)
+        coordinator.webView = nil
     }
 
     private static func bridgeJS(initialTheme: PluginThemePayload) -> String {

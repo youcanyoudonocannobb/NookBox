@@ -1160,7 +1160,14 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return }
+        guard window != nil else {
+            Self.popoverKeyTargets.remove(self)
+            if Self.popoverKeyTargets.allObjects.isEmpty, let monitor = Self.popoverKeyMonitor {
+                NSEvent.removeMonitor(monitor)
+                Self.popoverKeyMonitor = nil
+            }
+            return
+        }
         if pointerTrackingArea == nil {
             // Follows the pointer over marks; it tracks the visible rect, so
             // it never needs rebuilding when the canvas moves or resizes.

@@ -1105,8 +1105,12 @@ private struct MarkdownPreviewWebView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.stopLoading()
+        nsView.configuration.userContentController.removeAllUserScripts()
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "mdBridge")
         nsView.navigationDelegate = nil
+        nsView.loadHTMLString("", baseURL: nil)
+        coordinator.webView = nil
     }
 
     @MainActor

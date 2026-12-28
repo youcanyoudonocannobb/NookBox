@@ -5965,6 +5965,95 @@ struct EditorFeatureChecks {
             }
         }
         try require(falseEdits == 0, "SmartAlpha brush on clean text must modify 0 pixels, got \(falseEdits)")
+
+        // 9. Dual-polarity watermark (white text + dark drop-shadow on mid-tone sky/photo)
+        // must clean both the white core and the adjacent dark shadow without leaving a ghost outline.
+        let sw = 320, sh = 200
+        let skyClean = NSImage(size: NSSize(width: sw, height: sh), flipped: false) { rect in
+            let grad = NSGradient(starting: NSColor(calibratedRed: 0.42, green: 0.56, blue: 0.72, alpha: 1),
+                                  ending: NSColor(calibratedRed: 0.50, green: 0.64, blue: 0.78, alpha: 1))
+            grad?.draw(in: rect, angle: 90)
+            return true
+        }
+        let skyMarked = NSImage(size: NSSize(width: sw, height: sh), flipped: false) { rect in
+            skyClean.draw(in: rect)
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.45)
+            shadow.shadowOffset = NSSize(width: 1.5, height: -1.5)
+            shadow.shadowBlurRadius = 1.5
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 28, weight: .bold),
+                .foregroundColor: NSColor(calibratedWhite: 1.0, alpha: 0.55),
+                .shadow: shadow
+            ]
+            NSString(string: "WATERMARK").draw(at: NSPoint(x: 68, y: 84), withAttributes: attrs)
+            return true
+        }
+        let skyMask = WatermarkMaskShape.rect(rect: CGRect(x: 0.14, y: 0.25, width: 0.72, height: 0.50))
+        let skyRestored = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: skyMarked, shapes: [skyMask], mode: .smartAlpha),
+            "skyRestored"
+        )
+        let skyCleanPx = try readRGBA(skyClean, w: sw, h: sh)
+        let skyMarkedPx = try readRGBA(skyMarked, w: sw, h: sh)
+        let skyRestoredPx = try readRGBA(skyRestored, w: sw, h: sh)
+        var skyWm = 0, skyCleaned = 0
+        for i in 0..<(sw * sh) {
+            let b = i * 4
+            let dM = max(abs(Int(skyMarkedPx[b]) - Int(skyCleanPx[b])),
+                         max(abs(Int(skyMarkedPx[b + 1]) - Int(skyCleanPx[b + 1])),
+                             abs(Int(skyMarkedPx[b + 2]) - Int(skyCleanPx[b + 2]))))
+            let dR = max(abs(Int(skyRestoredPx[b]) - Int(skyCleanPx[b])),
+                         max(abs(Int(skyRestoredPx[b + 1]) - Int(skyCleanPx[b + 1])),
+                             abs(Int(skyRestoredPx[b + 2]) - Int(skyCleanPx[b + 2]))))
+            if dM > 10 {
+                skyWm += 1
+                if dR <= 16 { skyCleaned += 1 }
+            }
+        }
+        try require(skyWm > 200, "Expected shadowed watermark pixels, got \(skyWm)")
+        try require(Double(skyCleaned) / Double(skyWm) > 0.88,
+                    "Shadowed white watermark left too much residue: \(skyCleaned)/\(skyWm)")
+
+        // 10. Textured background + opaque solid badge repaired via PatchMatch `.inpaint`
+        // must preserve surrounding texture stripes instead of collapsing to a flat blur.
+        let tw = 160, th = 120
+        let texClean = NSImage(size: NSSize(width: tw, height: th), flipped: false) { rect in
+            NSColor(calibratedRed: 0.22, green: 0.28, blue: 0.36, alpha: 1).setFill()
+            rect.fill()
+            NSColor(calibratedRed: 0.58, green: 0.66, blue: 0.74, alpha: 1).setFill()
+            for y in stride(from: 0, to: th, by: 10) {
+                NSRect(x: 0, y: y, width: tw, height: 4).fill()
+            }
+            return true
+        }
+        let texMarked = NSImage(size: NSSize(width: tw, height: th), flipped: false) { rect in
+            texClean.draw(in: rect)
+            NSColor(calibratedRed: 0.96, green: 0.22, blue: 0.28, alpha: 1).setFill()
+            NSRect(x: 62, y: 46, width: 36, height: 28).fill()
+            return true
+        }
+        let texMask = WatermarkMaskShape.rect(rect: CGRect(x: 62.0 / Double(tw), y: 46.0 / Double(th), width: 36.0 / Double(tw), height: 28.0 / Double(th)))
+        let texRestored = try requireValue(
+            ImageWatermarkEngine.removeWatermark(from: texMarked, shapes: [texMask], mode: .inpaint),
+            "texRestored"
+        )
+        let texCleanPx = try readRGBA(texClean, w: tw, h: th)
+        let texRestoredPx = try readRGBA(texRestored, w: tw, h: th)
+        var texErrSum = 0
+        var texPixels = 0
+        for y in 46..<74 {
+            for x in 62..<98 {
+                let b = (y * tw + x) * 4
+                let err = (abs(Int(texRestoredPx[b]) - Int(texCleanPx[b]))
+                         + abs(Int(texRestoredPx[b + 1]) - Int(texCleanPx[b + 1]))
+                         + abs(Int(texRestoredPx[b + 2]) - Int(texCleanPx[b + 2]))) / 3
+                texErrSum += err
+                texPixels += 1
+            }
+        }
+        let meanTexErr = Double(texErrSum) / Double(max(1, texPixels))
+        try require(meanTexErr < 14.0, "PatchMatch textured inpaint failed to reconstruct stripes cleanly: meanErr=\(meanTexErr)")
     }
 
     static func selectionPixelAlignmentChecks() async throws {

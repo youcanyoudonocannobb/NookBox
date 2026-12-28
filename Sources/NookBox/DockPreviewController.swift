@@ -846,6 +846,7 @@ final class DockPreviewController: NSObject {
     private var displayedApp: DockAXInspector.HoveredApp?
     private var rawWindowsByID: [String: DockAXInspector.RawWindow] = [:]
     private var generation = 0
+    private var idleTeardownWorkItem: DispatchWorkItem?
 
     func setup(initialState: DockPreviewState) {
         state = initialState
@@ -867,7 +868,7 @@ final class DockPreviewController: NSObject {
         viewModel.thumbnailSize = next.thumbnailSize
         viewModel.showWindowControls = next.showWindowControls
         if !next.isEnabled {
-            dismiss()
+            dismiss(releasePanelImmediately: true)
         }
         updatePolling()
     }
@@ -875,7 +876,7 @@ final class DockPreviewController: NSObject {
     func stop() {
         pollTimer?.invalidate()
         pollTimer = nil
-        dismiss()
+        dismiss(releasePanelImmediately: true)
     }
 
     private func updatePolling() {
@@ -1162,6 +1163,8 @@ final class DockPreviewController: NSObject {
         )
         viewModel.usesScroll = sizing.usesScroll
 
+        idleTeardownWorkItem?.cancel()
+        idleTeardownWorkItem = nil
         if panel == nil {
             let hosting = NSHostingView(rootView: DockPreviewPanelView(viewModel: viewModel))
             panel = DockPreviewPanel(contentView: hosting)
@@ -1269,17 +1272,35 @@ final class DockPreviewController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func dismiss() {
+    private func dismiss(releasePanelImmediately: Bool = false) {
         generation += 1
         cancelPendingShow()
         cancelPendingHide()
+        idleTeardownWorkItem?.cancel()
+        idleTeardownWorkItem = nil
         captureTask?.cancel()
         captureTask = nil
         pendingAppPID = nil
         displayedApp = nil
         rawWindowsByID.removeAll()
+        viewModel.windows.removeAll()
+        viewModel.appName = ""
+        viewModel.appIcon = nil
         viewModel.hoveredWindowID = nil
         viewModel.isQuitHovered = false
         panel?.orderOut(nil)
+        if releasePanelImmediately {
+            panel?.contentView = nil
+            panel = nil
+        } else if panel != nil {
+            let teardown = DispatchWorkItem { [weak self] in
+                guard let self, self.panel?.isVisible != true else { return }
+                self.panel?.contentView = nil
+                self.panel = nil
+                self.idleTeardownWorkItem = nil
+            }
+            idleTeardownWorkItem = teardown
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: teardown)
+        }
     }
 }

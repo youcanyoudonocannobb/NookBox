@@ -786,6 +786,10 @@ final class ClipboardHistory: ObservableObject {
         message = "已复制\(entry.kind.title)，可按 ⌘V 粘贴。"
     }
 
+    func clearPreviewCache() {
+        previews.removeAll(keepingCapacity: false)
+    }
+
     func preview(_ entry: ClipboardEntry) -> NSImage? {
         if let cached = previews[entry.id] { return cached }
         guard entry.kind == .image || entry.kind == .gif, let snapshot = try? load(entry) else { return nil }
@@ -799,6 +803,9 @@ final class ClipboardHistory: ObservableObject {
             kCGImageSourceCreateThumbnailWithTransform: true
         ] as CFDictionary) else { return nil }
         let image = NSImage(cgImage: thumbnail, size: CGSize(width: thumbnail.width, height: thumbnail.height))
+        if previews.count >= 60 {
+            previews.removeAll(keepingCapacity: true)
+        }
         previews[entry.id] = image
         return image
     }

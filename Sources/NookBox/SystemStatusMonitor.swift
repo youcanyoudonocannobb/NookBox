@@ -427,12 +427,14 @@ final class SystemHardwareSensors: @unchecked Sendable {
     private var cachedHostName: String
     private var cachedGPUName: String?
 
-    // Dynamic IOHIDEventSystemClient handles for Apple Silicon thermal sensors
-    private typealias HIDCreateFn = @convention(c) (CFAllocator?) -> CFTypeRef?
+    // Dynamic IOHIDEventSystemClient handles for Apple Silicon thermal sensors.
+    // All Create/Copy functions follow CoreFoundation's Create Rule (+1 retained),
+    // so they MUST return `Unmanaged` and be balanced with `takeRetainedValue()`.
+    private typealias HIDCreateFn = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
     private typealias HIDSetMatchingFn = @convention(c) (CFTypeRef, CFDictionary) -> Void
-    private typealias HIDCopyServicesFn = @convention(c) (CFTypeRef) -> CFArray?
-    private typealias HIDCopyPropertyFn = @convention(c) (CFTypeRef, CFString) -> CFTypeRef?
-    private typealias HIDCopyEventFn = @convention(c) (CFTypeRef, Int64, Int32, Int64) -> CFTypeRef?
+    private typealias HIDCopyServicesFn = @convention(c) (CFTypeRef) -> Unmanaged<CFArray>?
+    private typealias HIDCopyPropertyFn = @convention(c) (CFTypeRef, CFString) -> Unmanaged<CFTypeRef>?
+    private typealias HIDCopyEventFn = @convention(c) (CFTypeRef, Int64, Int32, Int64) -> Unmanaged<CFTypeRef>?
     private typealias HIDGetFloatFn = @convention(c) (CFTypeRef, Int32) -> Double
 
     private let hidClient: CFTypeRef?
@@ -454,7 +456,7 @@ final class SystemHardwareSensors: @unchecked Sendable {
            let pFloat = dlsym(handle, "IOHIDEventGetFloatValue") {
             let create = unsafeBitCast(pCreate, to: HIDCreateFn.self)
             let setMatch = unsafeBitCast(pMatch, to: HIDSetMatchingFn.self)
-            let client = create(kCFAllocatorDefault)
+            let client = create(kCFAllocatorDefault)?.takeRetainedValue()
             if let client {
                 let matching: [String: Any] = ["PrimaryUsagePage": 0xff00, "PrimaryUsage": 5]
                 setMatch(client, matching as CFDictionary)
@@ -668,7 +670,7 @@ final class SystemHardwareSensors: @unchecked Sendable {
               let copyProp = hidCopyProperty,
               let copyEvent = hidCopyEvent,
               let getFloat = hidGetFloat,
-              let services = copyServices(hidClient) as? [CFTypeRef] else {
+              let services = copyServices(hidClient)?.takeRetainedValue() as? [CFTypeRef] else {
             return (nil, nil, nil, [])
         }
         var cpuTemps: [Double] = []
@@ -678,8 +680,8 @@ final class SystemHardwareSensors: @unchecked Sendable {
         var readings: [SystemSensorReading] = []
 
         for (index, service) in services.enumerated() {
-            guard let name = copyProp(service, "Product" as CFString) as? String,
-                  let event = copyEvent(service, 15, 0, 0) else { continue }
+            guard let name = copyProp(service, "Product" as CFString)?.takeRetainedValue() as? String,
+                  let event = copyEvent(service, 15, 0, 0)?.takeRetainedValue() else { continue }
             let temp = getFloat(event, 15 << 16)
             guard temp > 5, temp < 125 else { continue }
             let lower = name.lowercased()

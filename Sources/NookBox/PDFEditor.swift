@@ -171,7 +171,12 @@ enum PDFImageCodec {
         init(_ image: CGImage) { self.image = image }
     }
 
-    private static let cache = NSCache<NSString, Box>()
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 24
+        c.totalCostLimit = 48 * 1024 * 1024
+        return c
+    }()
 
     static func cgImage(from data: Data) -> CGImage? {
         let key = "\(data.count)-\(data.hashValue)" as NSString
@@ -198,7 +203,8 @@ enum PDFImageCodec {
             decoded = CGImageSourceCreateImageAtIndex(source, 0, nil)
         }
         guard let decoded else { return nil }
-        cache.setObject(Box(decoded), forKey: key)
+        let cost = max(1, decoded.bytesPerRow * decoded.height)
+        cache.setObject(Box(decoded), forKey: key, cost: cost)
         return decoded
     }
 

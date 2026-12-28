@@ -36,7 +36,16 @@ final class ScreenRegionEditorController {
         window.makeFirstResponder(view.canvas)
     }
 
-    func hide() { window.orderOut(nil) }
+    func hide() {
+        view.endSpacePreview(restoreVisibility: false)
+        window.orderOut(nil)
+    }
+
+    func teardown() {
+        view.teardown()
+        window.orderOut(nil)
+        window.contentView = nil
+    }
 
     var targetScreen: NSScreen { view.targetScreen }
     var selectionScreenRect: CGRect { view.selectionScreenRect }
@@ -771,7 +780,15 @@ private final class ScreenRegionEditorView: NSView {
         }
     }
 
-    private func endSpacePreview(restoreVisibility: Bool) {
+    func teardown() {
+        endSpacePreview(restoreVisibility: false)
+        subscription?.cancel()
+        subscription = nil
+        toolbar?.rootView = AnyView(EmptyView())
+        toolbar?.removeFromSuperview()
+    }
+
+    func endSpacePreview(restoreVisibility: Bool) {
         if let spaceReleaseMonitor {
             NSEvent.removeMonitor(spaceReleaseMonitor)
             self.spaceReleaseMonitor = nil

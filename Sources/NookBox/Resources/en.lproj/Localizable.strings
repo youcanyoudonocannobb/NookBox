@@ -2093,3 +2093,6 @@
 "发现 %ld 个可修复的乱码文件名" = "Found %ld garbled filename(s) to fix";
 "确认修复" = "Rename";
 "立即更新" = "Update Now";
+"活动监视器" = "Activity Monitor";
+"打开系统活动监视器" = "Open macOS Activity Monitor";
+"改用遮挡修补重试" = "Retry with Inpaint";

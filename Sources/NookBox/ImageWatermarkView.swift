@@ -86,6 +86,7 @@ struct ImageWatermarkView: View {
     // Feedback
     @StoredState private var statusMessage: String?
     @StoredState private var statusIsError = false
+    @StoredState private var suggestInpaintRetry = false
 
     private static let colorPresets = ["FFFFFF", "111827", "E11D48", "0C6EF3", "16A34A", "F59E0B"]
 
@@ -655,6 +656,17 @@ struct ImageWatermarkView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(statusIsError ? Palette.danger : Palette.muted)
                 .lineLimit(1)
+            if suggestInpaintRetry && subMode == .remove && !maskShapes.isEmpty && !isRemoving {
+                Button {
+                    removalMode = .inpaint
+                    suggestInpaintRetry = false
+                    runRemoveWatermark()
+                } label: {
+                    Text(L("改用遮挡修补重试"))
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(ToolboxSecondaryAccentStyle())
+            }
             Spacer()
             if let img = activeOutputImage, let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 Text("\(cg.width) × \(cg.height) px")
@@ -831,6 +843,7 @@ struct ImageWatermarkView: View {
         let shapes = maskShapes
         let mode = removalMode
         isRemoving = true
+        suggestInpaintRetry = false
         setStatus(L("正在去除水印…"))
         Task.detached(priority: .userInitiated) {
             let result = ImageWatermarkEngine.removeWatermark(from: source, shapes: shapes, mode: mode)
@@ -842,8 +855,10 @@ struct ImageWatermarkView: View {
                         imageHistory.append(source)
                         workingImage = result
                         maskShapes.removeAll()
+                        suggestInpaintRetry = false
                         setStatus(L("去水印完成，可继续涂抹精修或导出"))
                     } else {
+                        suggestInpaintRetry = (mode == .smartAlpha)
                         setStatus(L("未识别到半透明水印，图片未改动；若为实心/不透明水印请切换「遮挡修补」"), error: true)
                     }
                 } else {

@@ -17,6 +17,7 @@ struct SystemStatusPopoverView: View {
     var onOpenApp: () -> Void
     var onOpenUpdate: () -> Void
     var onOpenToolsMenu: (NSView?) -> Void
+    var onOpenActivityMonitor: () -> Void
     var onToggleDesktopIcons: () -> Void
     var onLockScreen: () -> Void
     var onScreenSaver: () -> Void
@@ -854,6 +855,12 @@ struct SystemStatusPopoverView: View {
                 popoverWiFiMenu(qc.wifi)
                 popoverBluetoothMenu(qc.bluetooth)
                 popoverInputMenu(qc.inputSource)
+                quickChip(
+                    symbol: "waveform.path.ecg",
+                    title: L("活动监视器"),
+                    tooltip: L("打开系统活动监视器"),
+                    action: onOpenActivityMonitor
+                )
             }
             HStack(spacing: 6) {
                 quickChip(
@@ -921,6 +928,7 @@ struct SystemStatusPopoverView: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(active ? Color.white.opacity(0.95) : .secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
@@ -1051,6 +1059,7 @@ private struct QuickPopupMenuChip<Icon: View>: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(active ? Color.white.opacity(0.95) : .secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)

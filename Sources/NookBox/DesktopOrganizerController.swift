@@ -830,7 +830,17 @@ final class DesktopOrganizerController: NSObject {
     }
 
     func hideBoard() {
+        teardownBoardPanel()
+    }
+
+    private func teardownBoardPanel() {
+        for observer in boardFrameObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        boardFrameObserver.removeAll()
         boardPanel?.orderOut(nil)
+        boardPanel?.contentView = nil
+        boardPanel = nil
     }
 
     func refreshAll() {
@@ -990,7 +1000,9 @@ final class DesktopOrganizerController: NSObject {
             desktopWatcher?.cancel()
             desktopWatcher = nil
             orbPanel?.orderOut(nil)
-            boardPanel?.orderOut(nil)
+            orbPanel?.contentView = nil
+            orbPanel = nil
+            teardownBoardPanel()
         }
     }
 

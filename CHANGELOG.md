@@ -2,6 +2,58 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.7] - 2026-12-28
+
+### 中文
+
+#### 新功能与体验增强
+- **状态面板新增「活动监视器」快捷入口**：在菜单栏系统状态面板的设备控制行（Wi-Fi / 蓝牙 / 输入法右侧）新增「活动监视器」卡片，与下方 4 列快捷控制网格完美对齐，点击即可快速打开 macOS 系统活动监视器；同步补全 4 种界面语言文案与自适应文字缩放。
+- **图片去水印「一键改用遮挡修补重试」**：当「智能无损」模式在涂抹/框选区域未识别到半透明水印时，保留涂抹选区并在底部状态栏提供一键切换「遮挡修补」重试按钮。
+
+#### 内存占用与泄漏深度优化
+- **彻底修复 IOKit 温度传感器 CoreFoundation 泄漏**：将动态调用的 `IOHIDEventSystemClientCreate`、`IOHIDEventSystemClientCopyServices`、`IOHIDServiceClientCopyProperty`、`IOHIDServiceClientCopyEvent` 返回类型修正为 `Unmanaged` 并通过 `.takeRetainedValue()` 正确平衡引用计数，消除长时间后台运行累计泄漏数万个 `HIDEvent` / `NSArray` / `CFString` 的问题。
+- **关闭窗口与面板时释放隐藏 SwiftUI 视图树与 `WKWebView`**：
+  - 设置窗口改为按需挂载 `SettingsView` 并在关闭/隐藏后释放视图树（保留窗口壳与记忆位置）；菜单栏状态面板、工具箱、剪贴板、快捷操作、快速编辑、选区覆盖层、Toast 提示与桌面整理看板关闭时立即释放视图与底层 `IOSurface`。
+  - `WKWebView`（Markdown 预览与 Web 插件）在 `dismantleNSView` 中主动停止加载、移除脚本与消息处理器并清空页面，避免关闭后 WebKit 辅助进程长期常驻。
+  - Dock 窗口预览隐藏时立即释放 ScreenCaptureKit 缩略图并在闲置 15 秒后回收面板。
+- **清理事件监听与有界化缓存、按需加载 OCR 模型**：
+  - 标注画布移出窗口时注销 `popoverKeyMonitor`，选区覆盖层销毁时清理 `spaceReleaseMonitor` 与 Combine 订阅。
+  - 剪贴板缩略图缓存上限设为 60 项并在关闭窗口时清空，`PDFImageCodec.cache` 增设 24 项 / 48 MB 上限。
+  - 移除启动后 2 秒预热 Vision OCR 神经网络模型（改为首次 OCR 时按需加载），启动常驻内存直降约 55 MB；实测 `leaks` 零泄漏。
+
+#### 图片去水印算法升级（显著减少残留）
+- **智能无损（`smartAlpha`）**：
+  - 在 `restoreConstantAlphaWatermark` 中新增平坦背景微残留对齐与 1px 外圈抗锯齿光晕清扫，消除文字边缘淡灰轮廓与 JPEG 振铃。
+  - 收紧单层水印单背景启发式门槛，修复渐变/照片/投影水印被误拦截导致仅清除 ~5% 的问题。
+  - `removeSingleSemiTransparentWatermark` 新增 RGB 色彩距离投票（识别中灰底彩色水印）、2px 外缘清扫，以及基于黑/白射线投影的 4px 双极性投影/发光清理与双重干净中值重建（阴影白字水印清除率由 5.1% 提升至 99.9%）。
+- **遮挡修补（`inpaint`）**：
+  - 从单纯模糊扩散升级为「自适应 2px 光晕吸收 + 多网格调和基底 + 由外向内洋葱皮 PatchMatch 纹理合成与加权投票」，在纹理/条纹/照片背景上实现自然无缝重建。
+
+### English
+
+#### New Features & UX Improvements
+- **Activity Monitor quick entry in System Status Panel**: Added an **Activity Monitor** quick chip (`waveform.path.ecg`) next to Wi-Fi, Bluetooth, and Input Source in the Menu Bar Status Panel (forming a crisp 4-column grid matching the rows below) to launch macOS Activity Monitor in one click, with 4-language localization and adaptive label scaling.
+- **One-click Inpaint retry in Image Watermark**: When **Smart Lossless** finds no semi-transparent watermark inside brushed/boxed shapes, the mask is preserved and the status bar offers a one-click **Retry with Inpaint** button.
+
+#### Memory Usage & Leak Optimizations
+- **Fixed CoreFoundation Create/Copy-rule leaks in IOKit thermal polling**: Updated dynamic `IOHIDEventSystemClientCreate`, `IOHIDEventSystemClientCopyServices`, `IOHIDServiceClientCopyProperty`, and `IOHIDServiceClientCopyEvent` bindings to return `Unmanaged` and balance ownership via `.takeRetainedValue()`, eliminating tens of thousands of leaked `HIDEvent` / `NSArray` / `CFString` objects during long-running sessions.
+- **Teardown hidden SwiftUI view trees & `WKWebView` instances on close**:
+  - Settings now mounts `SettingsView` lazily and releases its `contentViewController` when hidden/closed (preserving autosaved window frame); Status Panel, Toolbox, Clipboard, Quick Actions, Quick Editor, Screen Region Overlay, Toasts, and Desktop Organizer board release their hosting views and backing `IOSurface` buffers on dismiss.
+  - `WKWebView` (Markdown Preview & Web Plugins) explicitly stops loading, removes user scripts/handlers, and clears content in `dismantleNSView` so WebKit XPC helper processes exit instead of lingering indefinitely.
+  - Dock Preview clears ScreenCaptureKit thumbnails immediately on dismiss and tears down the hidden panel after 15 seconds of inactivity.
+- **Event monitor cleanup, bounded image caches & on-demand OCR loading**:
+  - Unregister `NativeImageCanvas.popoverKeyMonitor` when no canvas is attached and clean up `ScreenRegionEditorView` monitors/subscriptions on teardown.
+  - Cap clipboard thumbnail cache at 60 items (cleared on close) and bound `PDFImageCodec.cache` to 24 items / 48 MB.
+  - Removed eager launch-time Vision OCR neural model prewarming (~55 MB lower startup footprint; OCR models now load on demand). Verified `0 leaks` under macOS `leaks`.
+
+#### Image Watermark Removal Quality Upgrade
+- **Smart Lossless (`smartAlpha`)**:
+  - Added flat-background micro-residue snapping and a 1px outer anti-aliasing halo sweep in `restoreConstantAlphaWatermark` to eliminate faint glyph contours and JPEG ringing.
+  - Tightened the single-backdrop heuristic in `removeSingleLayerWatermark` so gradients, photos, and drop-shadow watermarks are no longer misclassified with partial erasure.
+  - Enhanced `removeSingleSemiTransparentWatermark` with RGB color-distance voting for mid-tone colored watermarks, a 2px outer fringe sweep, and ray-projected 4px dual-polarity shadow/glow cleanup with clean-median reconstruction (lifting shadowed white watermark cleanup from 5.1% to 99.9%).
+- **Opaque Inpaint (`inpaint`)**:
+  - Replaced blurry harmonic-only fill with an adaptive 2px halo guard, coarse-to-fine multi-grid harmonic base, and boundary-inward onion-peel **PatchMatch exemplar texture synthesis** with weighted patch voting for crisp, natural texture reconstruction.
+
 ## [v0.3.6] - 2026-12-25
 
 ### 中文
