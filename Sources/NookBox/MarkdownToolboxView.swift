@@ -107,22 +107,31 @@ enum MarkdownDocumentTools {
         let safeAccent = accentHex.replacingOccurrences(of: "\"", with: "")
         return """
         <!doctype html>
-        <html>
+        <html lang="zh-CN" class="\(dark ? "dark" : "")">
         <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
         <style>
           :root {
+            color-scheme: light;
             --bg: #ffffff; --surface: #f6f8fb; --ink: #171c26; --secondary: #4c566a; --muted: #7a8599;
-            --line: rgba(15,25,46,0.11); --accent: \(safeAccent); --code-bg: #f3f5f9;
-            --quote-bg: rgba(37,99,235,0.05);
+            --line: rgba(15,25,46,0.11); --accent: \(safeAccent);
+            --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+            --code-bg: #f3f5f9;
+            --quote-bg: color-mix(in srgb, var(--accent) 7%, transparent);
+            accent-color: var(--accent);
           }
           :root.dark {
+            color-scheme: dark;
             --bg: #14171d; --surface: #1c2028; --ink: #eef2f8; --secondary: #a8b3c4; --muted: #7b8698;
-            --line: rgba(255,255,255,0.10); --accent: \(safeAccent); --code-bg: #1e232d;
-            --quote-bg: rgba(96,165,250,0.08);
+            --line: rgba(255,255,255,0.10); --accent: \(safeAccent);
+            --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+            --code-bg: #1e232d;
+            --quote-bg: color-mix(in srgb, var(--accent) 11%, transparent);
           }
           * { box-sizing: border-box; }
+          ::selection { background: var(--accent-soft); color: inherit; }
           html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink);
             font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
             font-size: 14px; line-height: 1.72; -webkit-font-smoothing: antialiased; }
@@ -133,7 +142,8 @@ enum MarkdownDocumentTools {
           h3 { font-size: 1.18em; }
           p { margin: 0.7em 0; }
           a { color: var(--accent); text-decoration: none; }
-          a:hover { text-decoration: underline; }
+          a:hover { text-decoration: underline; text-decoration-thickness: 1.5px; }
+          :where(a, button, .table-wrapper):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
           code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em;
             background: var(--code-bg); padding: 2px 5px; border-radius: 5px; border: 1px solid var(--line); }
           .code-wrap { position: relative; margin: 1em 0; border-radius: 10px; overflow: hidden;
@@ -142,8 +152,10 @@ enum MarkdownDocumentTools {
             padding: 5px 10px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line);
             background: var(--surface); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
           .code-copy { border: 1px solid var(--line); background: var(--bg); color: var(--secondary);
-            border-radius: 5px; padding: 2px 7px; font-size: 10.5px; cursor: pointer; }
+            border-radius: 6px; padding: 3px 9px; min-block-size: 24px; font-size: 10.5px; cursor: pointer;
+            transition: color .15s ease-out, border-color .15s ease-out, scale .12s ease-out; }
           .code-copy:hover { color: var(--accent); border-color: var(--accent); }
+          .code-copy:active { scale: 0.96; }
           pre { margin: 0; padding: 12px 14px; overflow-x: auto; line-height: 1.55; }
           pre code { background: none; border: none; padding: 0; font-size: 12.5px; }
           blockquote { margin: 0.9em 0; padding: 8px 14px; border-left: 3.5px solid var(--accent);
@@ -154,20 +166,27 @@ enum MarkdownDocumentTools {
           li.task { list-style: none; margin-left: -1.35em; display: flex; align-items: baseline; gap: 7px; }
           li.task input { accent-color: var(--accent); pointer-events: none; }
           hr { border: none; border-top: 1px solid var(--line); margin: 1.5em 0; }
-          table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 13px; overflow: hidden; border-radius: 8px; }
-          th, td { border: 1px solid var(--line); padding: 8px 11px; text-align: left; }
-          th { background: var(--surface); font-weight: 600; }
+          .table-wrapper { overflow-x: auto; max-inline-size: 100%; margin: 1em 0;
+            border: 1px solid var(--line); border-radius: 8px; }
+          table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+          th, td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 11px; text-align: left; }
+          th:last-child, td:last-child { border-right: none; }
+          tbody tr:last-child td { border-bottom: none; }
+          thead th { position: sticky; inset-block-start: 0; background: var(--surface); font-weight: 600; z-index: 1; }
           tr:nth-child(even) td { background: rgba(128,128,128,0.035); }
-          img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+          img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
           del { opacity: 0.65; }
           .empty { color: var(--muted); text-align: center; padding: 64px 20px; }
+          @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+          }
         </style>
         </head>
         <body class="\(dark ? "dark" : "")">
-        <article id="md-root"></article>
+        <main><article id="md-root"></article></main>
         <script>
           document.documentElement.classList.toggle('dark', \(dark ? "true" : "false"));
-          function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+          function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
           function renderInline(raw) {
             const codes = [];
             let s = raw.replace(/`([^`]+)`/g, (_, c) => {
@@ -213,7 +232,7 @@ enum MarkdownDocumentTools {
                 i++;
                 const codeStr = codeLines.join('\\n');
                 const encoded = encodeURIComponent(codeStr);
-                html += `<div class="code-wrap"><div class="code-bar"><span>${esc(lang || 'code')}</span><button class="code-copy" onclick="copyCode('${encoded}', this)">Copy</button></div><pre><code>${esc(codeStr)}</code></pre></div>`;
+                html += `<div class="code-wrap"><div class="code-bar"><span>${esc(lang || 'code')}</span><button type="button" class="code-copy" data-code="${encoded}">Copy</button></div><pre><code>${esc(codeStr)}</code></pre></div>`;
                 continue;
               }
               // Heading
@@ -245,7 +264,7 @@ enum MarkdownDocumentTools {
                   return 'left';
                 });
                 i += 2;
-                let thead = '<thead><tr>' + headers.map((h, ci) => `<th style="text-align:${aligns[ci]||'left'}">${renderInline(h)}</th>`).join('') + '</tr></thead>';
+                let thead = '<thead><tr>' + headers.map((h, ci) => `<th scope="col" style="text-align:${aligns[ci]||'left'}">${renderInline(h)}</th>`).join('') + '</tr></thead>';
                 let tbody = '<tbody>';
                 while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
                   const cells = splitRow(lines[i]);
@@ -253,7 +272,7 @@ enum MarkdownDocumentTools {
                   i++;
                 }
                 tbody += '</tbody>';
-                html += '<table>' + thead + tbody + '</table>';
+                html += '<div class="table-wrapper" tabindex="0" role="region" aria-label="Markdown table"><table>' + thead + tbody + '</table></div>';
                 continue;
               }
               // Unordered / Task list
@@ -297,13 +316,15 @@ enum MarkdownDocumentTools {
             }
             return html;
           }
-          function copyCode(encoded, btn) {
-            const text = decodeURIComponent(encoded);
+          document.getElementById('md-root').addEventListener('click', (e) => {
+            const btn = e.target.closest('button.code-copy');
+            if (!btn || !btn.dataset.code) return;
+            const text = decodeURIComponent(btn.dataset.code);
             try { window.webkit.messageHandlers.mdBridge.postMessage({ action: 'copyCode', text }); } catch {}
             const prev = btn.textContent;
             btn.textContent = 'Copied';
             setTimeout(() => { btn.textContent = prev; }, 1200);
-          }
+          });
           window.__setMarkdown = function(md) {
             document.getElementById('md-root').innerHTML = parseMarkdown(md);
           };
@@ -313,7 +334,8 @@ enum MarkdownDocumentTools {
           };
           window.__scrollToHeading = function(id) {
             const el = document.getElementById(id);
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (el) el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
           };
           window.__setMarkdown(\(encodedInitial));
         </script>
@@ -323,8 +345,13 @@ enum MarkdownDocumentTools {
     }
 
     static func standaloneExportHTML(markdown: String, title: String, dark: Bool, accentHex: String) -> String {
-        previewShellHTML(dark: dark, accentHex: accentHex, initialMarkdown: markdown)
-            .replacingOccurrences(of: "<head>", with: "<head>\n<title>\(title)</title>")
+        let escapedTitle = title
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        return previewShellHTML(dark: dark, accentHex: accentHex, initialMarkdown: markdown)
+            .replacingOccurrences(of: "<head>", with: "<head>\n<title>\(escapedTitle)</title>")
     }
 
     static func jsStringLiteral(_ text: String) -> String {

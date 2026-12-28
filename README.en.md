@@ -25,7 +25,7 @@
 
 > Earlier releases were named **PawShot** and used a legacy internal identifier. NookBox migrates the existing settings directory and preferences automatically on first launch, so your configuration carries over. macOS may ask you to re-grant Screen Recording or Accessibility access after the identity change.
 >
-> *Documentation and feature details below reflect **NookBox v0.3.7**.*
+> *Documentation and feature details below reflect **NookBox v0.3.8**.*
 
 ## Why NookBox
 

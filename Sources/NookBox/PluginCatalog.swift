@@ -166,48 +166,67 @@ enum PluginCatalog {
     private static let sharedShellHead = """
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <style>
       :root {
+        color-scheme: light;
         --bg: #f3f5f9; --panel: #ffffff; --control: #f8fafd; --input: #f4f6fa;
         --ink: #141923; --secondary: #515b6d; --muted: #798395;
-        --line: rgba(15,25,46,0.10); --accent: #2563eb; --accent-soft: rgba(37,99,235,0.13);
+        --line: rgba(15,25,46,0.10); --accent: #2563eb;
+        --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
         --success: #0d9468; --danger: #dc2626; --warn: #d97706;
+        accent-color: var(--accent);
       }
       :root.dark {
+        color-scheme: dark;
         --bg: #111317; --panel: #1b1f26; --control: #252a34; --input: #13161b;
         --ink: #f2f5fa; --secondary: #9fabb8; --muted: #748094;
-        --line: rgba(255,255,255,0.09); --accent: #3b82f6; --accent-soft: rgba(59,130,246,0.18);
+        --line: rgba(255,255,255,0.09); --accent: #3b82f6;
+        --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
         --success: #34d399; --danger: #f87171; --warn: #fbbf24;
       }
       * { box-sizing: border-box; }
+      ::selection { background: var(--accent-soft); color: inherit; }
       html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--ink);
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
         font-size: 13px; -webkit-font-smoothing: antialiased; }
-      .wrap { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-height: 100%; }
+      .wrap { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-height: 100%;
+        container-type: inline-size; container-name: plugin; }
       .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
       .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
       input, textarea, select {
         width: 100%; background: var(--input); color: var(--ink); border: 1px solid var(--line);
-        border-radius: 8px; padding: 8px 10px; font-size: 12.5px; outline: none;
+        border-radius: 8px; padding: 8px 10px; font-size: 12.5px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       }
-      input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+      textarea { resize: vertical; }
+      input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+      :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+        outline: 2px solid var(--accent); outline-offset: 2px;
+      }
       button {
         border: 1px solid var(--line); background: var(--control); color: var(--ink);
-        border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
-        transition: opacity .15s, background .15s;
+        border-radius: 8px; padding: 6px 12px; min-block-size: 28px; font-size: 12px; font-weight: 600; cursor: pointer;
+        transition: opacity .15s ease-out, background .15s ease-out, border-color .15s ease-out, scale .12s ease-out;
       }
-      button:hover { opacity: 0.88; }
+      button:hover { opacity: 0.9; border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+      button:active { scale: 0.97; }
       button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-      button.chip { padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 500; }
+      button.chip { padding: 4px 10px; min-block-size: 26px; border-radius: 999px; font-size: 11px; font-weight: 500; }
       button.chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-      label.cap { display: block; font-size: 11px; font-weight: 600; color: var(--secondary); margin-bottom: 5px; }
+      .cap { display: block; font-size: 11px; font-weight: 600; color: var(--secondary); margin-bottom: 5px; }
       .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
       .muted { color: var(--muted); font-size: 11.5px; }
       .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
         font-size: 11px; font-weight: 600; background: var(--accent-soft); color: var(--accent); }
       pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+      @container plugin (width < 560px) {
+        .grid2 { grid-template-columns: 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+      }
     </style>
     <script>
       function applyNookTheme(t) {
@@ -215,6 +234,9 @@ enum PluginCatalog {
         document.documentElement.classList.toggle('dark', !!t.dark);
         if (t.accentHex) {
           document.documentElement.style.setProperty('--accent', t.accentHex);
+        }
+        if (t.language) {
+          document.documentElement.lang = t.language;
         }
       }
       window.addEventListener('nookbox-theme-change', (e) => applyNookTheme(e.detail));
@@ -234,31 +256,35 @@ enum PluginCatalog {
     """
 
     static func starterTemplateHTML(title: String) -> String {
-        """
+        let escapedTitle = title
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return """
         <!doctype html>
-        <html>
+        <html lang="zh-CN">
         <head>
         \(sharedShellHead)
-        <title>\(title)</title>
+        <title>\(escapedTitle)</title>
         </head>
         <body>
-          <div class="wrap">
+          <main class="wrap">
             <div class="card">
               <div class="row" style="justify-content:space-between;margin-bottom:8px;">
-                <strong>\(title)</strong>
+                <strong>\(escapedTitle)</strong>
                 <span class="badge">NookBox Plugin</span>
               </div>
               <p class="muted" style="margin:0 0 12px;">
                 这是一个可自由编辑的示例插件。点击窗口右上角「在访达中显示」即可修改 <code>index.html</code> 与 <code>plugin.json</code>，改完后按 ⌘R 立即重载。
               </p>
-              <label class="cap">持久化备忘（自动通过 window.nookbox.setStorage 保存）</label>
+              <label class="cap" for="memo">持久化备忘（自动通过 window.nookbox.setStorage 保存）</label>
               <textarea id="memo" rows="6" placeholder="在这里输入内容，下次打开插件窗口会自动恢复…"></textarea>
               <div class="row" style="margin-top:10px;">
-                <button class="primary" onclick="nbCopy(document.getElementById('memo').value, '已复制内容')">复制内容</button>
-                <button onclick="readClip()">从剪贴板粘贴</button>
+                <button type="button" class="primary" onclick="nbCopy(document.getElementById('memo').value, '已复制内容')">复制内容</button>
+                <button type="button" onclick="readClip()">从剪贴板粘贴</button>
               </div>
             </div>
-          </div>
+          </main>
           <script>
             const memo = document.getElementById('memo');
             (async () => {
@@ -282,47 +308,47 @@ enum PluginCatalog {
     // MARK: - 1. Regex Lab
     private static let regexLabHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)
+    <html lang="zh-CN"><head><title>正则实验室 · Regex Lab</title>\(sharedShellHead)
     <style>
       .hl-box { background: var(--input); border: 1px solid var(--line); border-radius: 8px; padding: 10px;
         min-height: 96px; white-space: pre-wrap; word-break: break-word; line-height: 1.65;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-      mark { background: rgba(37,99,235,0.24); color: inherit; border-radius: 3px; padding: 0 2px; border-bottom: 2px solid var(--accent); }
+      mark { background: var(--accent-soft); color: inherit; border-radius: 3px; padding: 0 2px; border-bottom: 2px solid var(--accent); }
       .match-list { max-height: 160px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
       .match-item { padding: 7px 10px; border-radius: 8px; background: var(--input); border: 1px solid var(--line); font-size: 12px; }
       .err { color: var(--danger); font-size: 12px; margin-top: 6px; }
     </style>
     </head><body>
-    <div class="wrap">
+    <main class="wrap">
       <div class="card">
         <div class="row" style="margin-bottom:8px;">
-          <div style="flex:1;"><label class="cap">正则表达式 / Pattern</label><input id="pat" value="([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})" /></div>
-          <div style="width:92px;"><label class="cap">Flags</label><input id="flags" value="g" /></div>
-          <div style="align-self:flex-end;"><button class="primary" onclick="nbCopy('/'+pat.value+'/'+flags.value, '已复制正则')">复制正则</button></div>
+          <div style="flex:1;min-width:180px;"><label class="cap" for="pat">正则表达式 / Pattern</label><input id="pat" value="([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})" /></div>
+          <div style="width:92px;"><label class="cap" for="flags">Flags</label><input id="flags" value="g" /></div>
+          <div style="align-self:flex-end;"><button type="button" class="primary" onclick="nbCopy('/'+pat.value+'/'+flags.value, '已复制正则')">复制正则</button></div>
         </div>
         <div class="row" id="presets"></div>
-        <div id="err" class="err"></div>
+        <div id="err" class="err" role="alert"></div>
       </div>
       <div class="grid2" style="flex:1;">
         <div class="card" style="display:flex;flex-direction:column;gap:8px;">
-          <label class="cap">测试文本 / Test String</label>
+          <label class="cap" for="src">测试文本 / Test String</label>
           <textarea id="src" style="flex:1;min-height:140px;">联系邮箱: hello@nookbox.dev 或 support@example.com
     日期: 2026-12-25  IP: 192.168.1.100  手机: 13800138000</textarea>
-          <label class="cap">替换模板 / Replace With</label>
+          <label class="cap" for="rep">替换模板 / Replace With</label>
           <input id="rep" placeholder="例如: $1 [at] $2" value="$1 [at] $2" />
         </div>
         <div class="card" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="row" style="justify-content:space-between;"><label class="cap" style="margin:0;">匹配高亮</label><span class="badge" id="count">0 处匹配</span></div>
+          <div class="row" style="justify-content:space-between;"><span class="cap" style="margin:0;">匹配高亮</span><span class="badge" id="count" aria-live="polite">0 处匹配</span></div>
           <div id="hl" class="hl-box"></div>
-          <div class="row" style="justify-content:space-between;"><label class="cap" style="margin:0;">替换结果</label><button class="chip" onclick="nbCopy(repOut.textContent, '已复制替换结果')">复制</button></div>
+          <div class="row" style="justify-content:space-between;"><span class="cap" style="margin:0;">替换结果</span><button type="button" class="chip" onclick="nbCopy(repOut.textContent, '已复制替换结果')">复制</button></div>
           <div id="repOut" class="hl-box" style="min-height:54px;"></div>
         </div>
       </div>
       <div class="card">
-        <label class="cap">捕获组明细 / Matches & Groups</label>
+        <span class="cap">捕获组明细 / Matches & Groups</span>
         <div id="list" class="match-list"></div>
       </div>
-    </div>
+    </main>
     <script>
       const PRESETS = [
         ['邮箱', '([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\\\\.[a-zA-Z]{2,})', 'g'],
@@ -380,37 +406,41 @@ enum PluginCatalog {
     // MARK: - 2. Cron Studio
     private static let cronStudioHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)
+    <html lang="zh-CN"><head><title>Cron 表达式解析器 · Cron Studio</title>\(sharedShellHead)
     <style>
       .fields { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
       .runs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
       .run-item { background: var(--input); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: 12px; }
+      @container plugin (width < 520px) {
+        .fields { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+        .runs { grid-template-columns: 1fr; }
+      }
     </style>
     </head><body>
-    <div class="wrap">
+    <main class="wrap">
       <div class="card">
         <div class="row" style="justify-content:space-between;margin-bottom:8px;">
-          <label class="cap" style="margin:0;">5 段式 Cron 表达式（分 时 日 月 周）</label>
-          <button class="primary" onclick="nbCopy(expr.value, '已复制 Cron 表达式')">复制表达式</button>
+          <label class="cap" for="expr" style="margin:0;">5 段式 Cron 表达式（分 时 日 月 周）</label>
+          <button type="button" class="primary" onclick="nbCopy(expr.value, '已复制 Cron 表达式')">复制表达式</button>
         </div>
         <input id="expr" value="*/15 9-18 * * 1-5" style="font-size:16px;font-weight:700;text-align:center;letter-spacing:1px;" />
         <div class="row" id="presets" style="margin-top:10px;"></div>
       </div>
       <div class="card">
         <div class="fields">
-          <div><label class="cap">分钟 (0-59)</label><input id="f0" /></div>
-          <div><label class="cap">小时 (0-23)</label><input id="f1" /></div>
-          <div><label class="cap">日期 (1-31)</label><input id="f2" /></div>
-          <div><label class="cap">月份 (1-12)</label><input id="f3" /></div>
-          <div><label class="cap">星期 (0-6)</label><input id="f4" /></div>
+          <div><label class="cap" for="f0">分钟 (0-59)</label><input id="f0" /></div>
+          <div><label class="cap" for="f1">小时 (0-23)</label><input id="f1" /></div>
+          <div><label class="cap" for="f2">日期 (1-31)</label><input id="f2" /></div>
+          <div><label class="cap" for="f3">月份 (1-12)</label><input id="f3" /></div>
+          <div><label class="cap" for="f4">星期 (0-6)</label><input id="f4" /></div>
         </div>
-        <div id="summary" style="margin-top:12px;font-size:13.5px;font-weight:600;color:var(--accent);"></div>
+        <div id="summary" aria-live="polite" style="margin-top:12px;font-size:13.5px;font-weight:600;color:var(--accent);"></div>
       </div>
       <div class="card" style="flex:1;">
-        <label class="cap">未来 10 次触发时间 / Next 10 Runs</label>
+        <span class="cap">未来 10 次触发时间 / Next 10 Runs</span>
         <div id="runs" class="runs mono"></div>
       </div>
-    </div>
+    </main>
     <script>
       const PRESETS = [
         ['每分钟', '* * * * *'], ['每5分钟', '*/5 * * * *'], ['工作日每15分', '*/15 9-18 * * 1-5'],
@@ -492,36 +522,36 @@ enum PluginCatalog {
     // MARK: - 3. JWT Inspector
     private static let jwtInspectorHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)</head><body>
-    <div class="wrap">
+    <html lang="zh-CN"><head><title>JWT 令牌解析器 · JWT Inspector</title>\(sharedShellHead)</head><body>
+    <main class="wrap">
       <div class="card">
         <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-          <label class="cap" style="margin:0;">JWT Token</label>
+          <label class="cap" for="jwt" style="margin:0;">JWT Token</label>
           <div class="row">
-            <button class="chip" onclick="pasteClip()">从剪贴板读取</button>
-            <button class="chip" onclick="loadSample()">示例 Token</button>
+            <button type="button" class="chip" onclick="pasteClip()">从剪贴板读取</button>
+            <button type="button" class="chip" onclick="loadSample()">示例 Token</button>
           </div>
         </div>
         <textarea id="jwt" rows="4" placeholder="粘贴 eyJhbGciOiJIUzI1NiIs..."></textarea>
-        <div id="status" class="row" style="margin-top:8px;"></div>
+        <div id="status" class="row" aria-live="polite" style="margin-top:8px;"></div>
       </div>
       <div class="grid2" style="flex:1;">
         <div class="card" style="display:flex;flex-direction:column;gap:8px;">
           <div class="row" style="justify-content:space-between;">
-            <label class="cap" style="margin:0;">Header</label>
-            <button class="chip" onclick="nbCopy(hdr.textContent, '已复制 Header')">复制 JSON</button>
+            <span class="cap" style="margin:0;">Header</span>
+            <button type="button" class="chip" onclick="nbCopy(hdr.textContent, '已复制 Header')">复制 JSON</button>
           </div>
           <pre id="hdr" style="flex:1;background:var(--input);padding:10px;border-radius:8px;border:1px solid var(--line);"></pre>
         </div>
         <div class="card" style="display:flex;flex-direction:column;gap:8px;">
           <div class="row" style="justify-content:space-between;">
-            <label class="cap" style="margin:0;">Payload</label>
-            <button class="chip" onclick="nbCopy(pay.textContent, '已复制 Payload')">复制 JSON</button>
+            <span class="cap" style="margin:0;">Payload</span>
+            <button type="button" class="chip" onclick="nbCopy(pay.textContent, '已复制 Payload')">复制 JSON</button>
           </div>
           <pre id="pay" style="flex:1;background:var(--input);padding:10px;border-radius:8px;border:1px solid var(--line);"></pre>
         </div>
       </div>
-    </div>
+    </main>
     <script>
       const jwt = document.getElementById('jwt'), hdr = document.getElementById('hdr'),
             pay = document.getElementById('pay'), statusEl = document.getElementById('status');
@@ -544,30 +574,35 @@ enum PluginCatalog {
           if (t) { jwt.value = t.trim(); decode(); }
         }
       }
+      function makeSpan(text, cls, styles) {
+        const el = document.createElement('span');
+        if (cls) el.className = cls;
+        if (styles) Object.assign(el.style, styles);
+        el.textContent = text;
+        return el;
+      }
       function decode() {
-        statusEl.innerHTML = ''; hdr.textContent = ''; pay.textContent = '';
+        statusEl.replaceChildren(); hdr.textContent = ''; pay.textContent = '';
         const parts = jwt.value.trim().split('.');
-        if (parts.length < 2) { statusEl.innerHTML = '<span class="muted">请输入标准三段式 JWT</span>'; return; }
+        if (parts.length < 2) { statusEl.appendChild(makeSpan('请输入标准三段式 JWT', 'muted')); return; }
         try {
           const h = JSON.parse(b64urlDecode(parts[0]));
           const p = JSON.parse(b64urlDecode(parts[1]));
           hdr.textContent = JSON.stringify(h, null, 2);
           pay.textContent = JSON.stringify(p, null, 2);
-          const badges = [];
-          if (h.alg) badges.push(`<span class="badge">ALG: ${h.alg}</span>`);
+          if (h.alg) statusEl.appendChild(makeSpan('ALG: ' + String(h.alg), 'badge'));
           if (typeof p.exp === 'number') {
             const diff = p.exp - Math.floor(Date.now() / 1000);
             const dt = new Date(p.exp * 1000).toLocaleString();
             const color = diff > 0 ? 'var(--success)' : 'var(--danger)';
             const label = diff > 0 ? `有效 · 剩余 ${Math.floor(diff/60)} 分钟 (${dt})` : `已过期 (${dt})`;
-            badges.push(`<span class="badge" style="color:${color};background:transparent;border:1px solid ${color};">${label}</span>`);
+            statusEl.appendChild(makeSpan(label, 'badge', { color, background: 'transparent', border: `1px solid ${color}` }));
           }
           if (typeof p.iat === 'number') {
-            badges.push(`<span class="muted">签发: ${new Date(p.iat * 1000).toLocaleString()}</span>`);
+            statusEl.appendChild(makeSpan(`签发: ${new Date(p.iat * 1000).toLocaleString()}`, 'muted'));
           }
-          statusEl.innerHTML = badges.join(' ');
         } catch (e) {
-          statusEl.innerHTML = `<span style="color:var(--danger);font-size:12px;">解析失败: ${e.message}</span>`;
+          statusEl.appendChild(makeSpan(`解析失败: ${e.message}`, '', { color: 'var(--danger)', fontSize: '12px' }));
         }
       }
       jwt.addEventListener('input', decode);
@@ -579,41 +614,41 @@ enum PluginCatalog {
     // MARK: - 4. Focus Timer
     private static let focusTimerHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)
+    <html lang="zh-CN"><head><title>番茄专注钟 · Focus Timer</title>\(sharedShellHead)
     <style>
-      .clock-face { font-size: 64px; font-weight: 700; letter-spacing: 2px; text-align: center;
+      .clock-face { font-size: clamp(2.5rem, 1.5rem + 5cqi, 4.25rem); font-weight: 700; letter-spacing: 2px; text-align: center;
         font-variant-numeric: tabular-nums; margin: 18px 0 8px; }
       .bar { height: 6px; border-radius: 999px; background: var(--input); overflow: hidden; margin: 14px 0 18px; }
       .bar-fill { height: 100%; background: var(--accent); width: 0%; transition: width .25s linear; }
     </style>
     </head><body>
-    <div class="wrap">
+    <main class="wrap">
       <div class="card" style="text-align:center;">
         <div class="row" style="justify-content:center;" id="modes"></div>
         <div id="clock" class="clock-face mono">25:00</div>
-        <div id="modeLabel" class="muted">专注模式 · 25 分钟</div>
-        <div class="bar"><div id="fill" class="bar-fill"></div></div>
+        <div id="modeLabel" class="muted" aria-live="polite">专注模式 · 25 分钟</div>
+        <div class="bar" role="progressbar" aria-label="专注进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barWrap"><div id="fill" class="bar-fill"></div></div>
         <div class="row" style="justify-content:center;gap:10px;">
-          <button class="primary" id="toggleBtn" style="min-width:110px;padding:9px 18px;font-size:13px;" onclick="toggle()">开始专注</button>
-          <button onclick="reset()" style="padding:9px 16px;">重置</button>
+          <button type="button" class="primary" id="toggleBtn" style="min-width:110px;padding:9px 18px;font-size:13px;" onclick="toggle()">开始专注</button>
+          <button type="button" onclick="reset()" style="padding:9px 16px;">重置</button>
         </div>
       </div>
       <div class="card">
         <div class="row" style="justify-content:space-between;">
           <div>
-            <label class="cap" style="margin:0;">今日完成番茄</label>
-            <div style="font-size:22px;font-weight:700;margin-top:4px;" id="doneCount">0 次</div>
+            <span class="cap" style="margin:0;">今日完成番茄</span>
+            <div style="font-size:22px;font-weight:700;margin-top:4px;" id="doneCount" aria-live="polite">0 次</div>
           </div>
           <div style="text-align:right;">
-            <label class="cap" style="margin:0;">自定义分钟</label>
+            <label class="cap" for="customMin" style="margin:0;">自定义分钟</label>
             <div class="row" style="margin-top:4px;">
               <input id="customMin" type="number" min="1" max="180" value="45" style="width:72px;text-align:center;" />
-              <button onclick="setCustom()">设定</button>
+              <button type="button" onclick="setCustom()">设定</button>
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </main>
     <script>
       const MODES = [['番茄 25分', 25*60], ['短休 5分', 5*60], ['长休 15分', 15*60]];
       let total = 25*60, left = 25*60, timer = null, activeIdx = 0, doneToday = 0;
@@ -635,7 +670,9 @@ enum PluginCatalog {
         const m = String(Math.floor(left / 60)).padStart(2, '0');
         const s = String(left % 60).padStart(2, '0');
         clock.textContent = `${m}:${s}`;
+        const pct = Math.round((total - left) / Math.max(1, total) * 100);
         fill.style.width = ((total - left) / Math.max(1, total) * 100).toFixed(1) + '%';
+        document.getElementById('barWrap')?.setAttribute('aria-valuenow', String(pct));
       }
       function stop() { if (timer) { clearInterval(timer); timer = null; } toggleBtn.textContent = '开始专注'; }
       function toggle() {
@@ -670,38 +707,43 @@ enum PluginCatalog {
     // MARK: - 5. Sticky Notes
     private static let stickyNotesHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)
+    <html lang="zh-CN"><head><title>便签草稿本 · Sticky Notes</title>\(sharedShellHead)
     <style>
       .layout { display: grid; grid-template-columns: 210px 1fr; gap: 12px; flex: 1; min-height: 0; }
-      .note-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; max-height: 410px; }
-      .note-item { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--input); cursor: pointer; }
+      .note-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; flex: 1; min-height: 0; }
+      .note-item { width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px;
+        border: 1px solid var(--line); background: var(--input); cursor: pointer; font-weight: 400; }
       .note-item.active { border-color: var(--accent); background: var(--accent-soft); }
       .note-title { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      @container plugin (width < 520px) {
+        .layout { grid-template-columns: 1fr; }
+        .note-list { max-height: 150px; }
+      }
     </style>
     </head><body>
-    <div class="wrap" style="height:100%;">
+    <main class="wrap" style="height:100%;">
       <div class="layout">
-        <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card" style="display:flex;flex-direction:column;gap:8px;min-height:0;">
           <div class="row">
-            <input id="q" placeholder="搜索便签…" style="flex:1;font-family:inherit;" />
-            <button class="primary" onclick="addNote()">+</button>
+            <input id="q" aria-label="搜索便签" placeholder="搜索便签…" style="flex:1;font-family:inherit;" />
+            <button type="button" class="primary" aria-label="新建便签" onclick="addNote()">+</button>
           </div>
           <div id="list" class="note-list"></div>
         </div>
-        <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card" style="display:flex;flex-direction:column;gap:8px;min-height:0;">
           <div class="row">
-            <input id="title" placeholder="便签标题" style="flex:1;font-family:inherit;font-weight:600;" />
-            <button onclick="nbCopy(body.value, '已复制便签')">复制</button>
-            <button onclick="delNote()" style="color:var(--danger);">删除</button>
+            <input id="title" aria-label="便签标题" placeholder="便签标题" style="flex:1;font-family:inherit;font-weight:600;" />
+            <button type="button" onclick="nbCopy(body.value, '已复制便签')">复制</button>
+            <button type="button" onclick="delNote()" style="color:var(--danger);">删除</button>
           </div>
-          <textarea id="body" style="flex:1;min-height:320px;font-family:inherit;line-height:1.6;" placeholder="随时记录灵感、待办或临时代码片段（自动本机保存）…"></textarea>
+          <textarea id="body" aria-label="便签正文" style="flex:1;min-height:200px;font-family:inherit;line-height:1.6;" placeholder="随时记录灵感、待办或临时代码片段（自动本机保存）…"></textarea>
           <div class="row" style="justify-content:space-between;">
             <span id="stats" class="muted">0 字 · 0 行</span>
             <span class="muted">自动保存在本机</span>
           </div>
         </div>
       </div>
-    </div>
+    </main>
     <script>
       let notes = [], activeId = null;
       const q = document.getElementById('q'), list = document.getElementById('list'),
@@ -715,11 +757,19 @@ enum PluginCatalog {
       }
       function render() {
         const kw = q.value.trim().toLowerCase();
-        list.innerHTML = '';
+        list.replaceChildren();
         notes.filter(n => !kw || n.title.toLowerCase().includes(kw) || n.body.toLowerCase().includes(kw)).forEach(n => {
-          const el = document.createElement('div');
+          const el = document.createElement('button');
+          el.type = 'button';
           el.className = 'note-item' + (n.id === activeId ? ' active' : '');
-          el.innerHTML = `<div class="note-title">${(n.title || '未命名便签').replace(/</g,'&lt;')}</div><div class="muted">${new Date(n.updatedAt).toLocaleDateString()}</div>`;
+          if (n.id === activeId) el.setAttribute('aria-current', 'true');
+          const tDiv = document.createElement('div');
+          tDiv.className = 'note-title';
+          tDiv.textContent = n.title || '未命名便签';
+          const dDiv = document.createElement('div');
+          dDiv.className = 'muted';
+          dDiv.textContent = new Date(n.updatedAt).toLocaleDateString();
+          el.append(tDiv, dDiv);
           el.onclick = () => select(n.id);
           list.appendChild(el);
         });
@@ -764,40 +814,40 @@ enum PluginCatalog {
     // MARK: - 6. Unit & Base Converter
     private static let unitConverterHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)</head><body>
-    <div class="wrap">
+    <html lang="zh-CN"><head><title>单位与进制换算 · Unit & Base Converter</title>\(sharedShellHead)</head><body>
+    <main class="wrap">
       <div class="card">
-        <label class="cap">进制实时互转（Binary / Octal / Decimal / Hex）</label>
+        <span class="cap">进制实时互转（Binary / Octal / Decimal / Hex）</span>
         <div class="grid2">
-          <div><label class="cap">十进制 (DEC)</label><div class="row"><input id="dec" value="255" style="flex:1;" /><button class="chip" onclick="nbCopy(dec.value,'已复制十进制')">复制</button></div></div>
-          <div><label class="cap">十六进制 (HEX)</label><div class="row"><input id="hex" value="FF" style="flex:1;" /><button class="chip" onclick="nbCopy('0x'+hex.value,'已复制十六进制')">复制</button></div></div>
-          <div><label class="cap">二进制 (BIN)</label><div class="row"><input id="bin" value="11111111" style="flex:1;" /><button class="chip" onclick="nbCopy(bin.value,'已复制二进制')">复制</button></div></div>
-          <div><label class="cap">八进制 (OCT)</label><div class="row"><input id="oct" value="377" style="flex:1;" /><button class="chip" onclick="nbCopy(oct.value,'已复制八进制')">复制</button></div></div>
+          <div><label class="cap" for="dec">十进制 (DEC)</label><div class="row"><input id="dec" value="255" style="flex:1;" /><button type="button" class="chip" onclick="nbCopy(dec.value,'已复制十进制')">复制</button></div></div>
+          <div><label class="cap" for="hex">十六进制 (HEX)</label><div class="row"><input id="hex" value="FF" style="flex:1;" /><button type="button" class="chip" onclick="nbCopy('0x'+hex.value,'已复制十六进制')">复制</button></div></div>
+          <div><label class="cap" for="bin">二进制 (BIN)</label><div class="row"><input id="bin" value="11111111" style="flex:1;" /><button type="button" class="chip" onclick="nbCopy(bin.value,'已复制二进制')">复制</button></div></div>
+          <div><label class="cap" for="oct">八进制 (OCT)</label><div class="row"><input id="oct" value="377" style="flex:1;" /><button type="button" class="chip" onclick="nbCopy(oct.value,'已复制八进制')">复制</button></div></div>
         </div>
       </div>
       <div class="grid2">
         <div class="card">
-          <label class="cap">存储容量换算（1024 进制）</label>
+          <label class="cap" for="sVal">存储容量换算（1024 进制）</label>
           <div class="row" style="margin-bottom:8px;">
             <input id="sVal" type="number" value="1024" style="flex:1;" />
-            <select id="sUnit" style="width:92px;"><option>B</option><option>KB</option><option selected>MB</option><option>GB</option><option>TB</option></select>
+            <select id="sUnit" aria-label="存储单位" style="width:92px;"><option>B</option><option>KB</option><option selected>MB</option><option>GB</option><option>TB</option></select>
           </div>
           <pre id="sOut" style="background:var(--input);padding:10px;border-radius:8px;border:1px solid var(--line);line-height:1.7;"></pre>
         </div>
         <div class="card">
-          <label class="cap">CSS 像素 ↔ REM & 温度换算</label>
+          <span class="cap">CSS 像素 ↔ REM & 温度换算</span>
           <div class="row" style="margin-bottom:8px;">
-            <div style="flex:1;"><label class="cap">Root (px)</label><input id="rootPx" type="number" value="16" /></div>
-            <div style="flex:1;"><label class="cap">px</label><input id="px" type="number" value="24" /></div>
-            <div style="flex:1;"><label class="cap">rem</label><input id="rem" type="number" step="0.0625" value="1.5" /></div>
+            <div style="flex:1;"><label class="cap" for="rootPx">Root (px)</label><input id="rootPx" type="number" value="16" /></div>
+            <div style="flex:1;"><label class="cap" for="px">px</label><input id="px" type="number" value="24" /></div>
+            <div style="flex:1;"><label class="cap" for="rem">rem</label><input id="rem" type="number" step="0.0625" value="1.5" /></div>
           </div>
           <div class="row">
-            <div style="flex:1;"><label class="cap">摄氏度 (°C)</label><input id="cel" type="number" value="25" /></div>
-            <div style="flex:1;"><label class="cap">华氏度 (°F)</label><input id="fah" type="number" value="77" /></div>
+            <div style="flex:1;"><label class="cap" for="cel">摄氏度 (°C)</label><input id="cel" type="number" value="25" /></div>
+            <div style="flex:1;"><label class="cap" for="fah">华氏度 (°F)</label><input id="fah" type="number" value="77" /></div>
           </div>
         </div>
       </div>
-    </div>
+    </main>
     <script>
       const dec=document.getElementById('dec'), hex=document.getElementById('hex'), bin=document.getElementById('bin'), oct=document.getElementById('oct');
       function fromBigInt(n, skip) {
@@ -840,7 +890,7 @@ enum PluginCatalog {
     // MARK: - 7. SVG Studio
     private static let svgStudioHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)
+    <html lang="zh-CN"><head><title>SVG 预览与优化 · SVG Studio</title>\(sharedShellHead)
     <style>
       .stage { flex: 1; min-height: 240px; border-radius: 10px; border: 1px solid var(--line);
         display: flex; align-items: center; justify-content: center; padding: 20px; overflow: hidden; }
@@ -854,14 +904,14 @@ enum PluginCatalog {
       .stage svg { max-width: 100%; max-height: 260px; }
     </style>
     </head><body>
-    <div class="wrap" style="height:100%;">
+    <main class="wrap" style="height:100%;">
       <div class="grid2" style="flex:1;">
         <div class="card" style="display:flex;flex-direction:column;gap:8px;">
           <div class="row" style="justify-content:space-between;">
-            <label class="cap" style="margin:0;">SVG 源码</label>
+            <label class="cap" for="code" style="margin:0;">SVG 源码</label>
             <div class="row">
-              <button class="chip" onclick="minify()">压缩精简</button>
-              <button class="chip" onclick="nbCopy(code.value, '已复制 SVG')">复制 SVG</button>
+              <button type="button" class="chip" onclick="minify()">压缩精简</button>
+              <button type="button" class="chip" onclick="nbCopy(code.value, '已复制 SVG')">复制 SVG</button>
             </div>
           </div>
           <textarea id="code" style="flex:1;min-height:280px;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
@@ -874,36 +924,61 @@ enum PluginCatalog {
       <rect x="10" y="10" width="100" height="100" rx="24" fill="url(#g)"/>
       <path d="M40 78V42l40 36V42" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
     </svg></textarea>
-          <div id="meta" class="muted"></div>
+          <div id="meta" class="muted" aria-live="polite"></div>
         </div>
         <div class="card" style="display:flex;flex-direction:column;gap:10px;">
           <div class="row" style="justify-content:space-between;">
-            <label class="cap" style="margin:0;">实时预览</label>
+            <span class="cap" style="margin:0;">实时预览</span>
             <div class="row">
-              <button class="chip active" onclick="setBg('checker', this)">棋盘格</button>
-              <button class="chip" onclick="setBg('light', this)">白底</button>
-              <button class="chip" onclick="setBg('darkbg', this)">深底</button>
+              <button type="button" class="chip active" onclick="setBg('checker', this)">棋盘格</button>
+              <button type="button" class="chip" onclick="setBg('light', this)">白底</button>
+              <button type="button" class="chip" onclick="setBg('darkbg', this)">深底</button>
             </div>
           </div>
           <div id="stage" class="stage checker"></div>
           <div class="row">
-            <button class="primary" onclick="copyDataURI()">复制 Data URI</button>
-            <button onclick="copyCSS()">复制 CSS background</button>
+            <button type="button" class="primary" onclick="copyDataURI()">复制 Data URI</button>
+            <button type="button" onclick="copyCSS()">复制 CSS background</button>
           </div>
         </div>
       </div>
-    </div>
+    </main>
     <script>
       const code = document.getElementById('code'), stage = document.getElementById('stage'), meta = document.getElementById('meta');
-      function cleanSVG(raw) {
-        return raw.replace(/<script[\\s\\S]*?<\\/script>/gi, '').replace(/\\son\\w+\\s*=\\s*("[^"]*"|'[^']*')/gi, '');
+      const BLOCKED_TAGS = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed', 'audio', 'video', 'link', 'meta', 'style']);
+      function sanitizeSVGNode(node) {
+        if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.textContent || '');
+        if (node.nodeType !== Node.ELEMENT_NODE) return null;
+        const tag = node.localName.toLowerCase();
+        if (BLOCKED_TAGS.has(tag)) return null;
+        const clean = document.createElementNS('http://www.w3.org/2000/svg', node.localName);
+        for (const attr of Array.from(node.attributes)) {
+          const name = attr.name.toLowerCase();
+          const val = attr.value.trim();
+          if (name.startsWith('on')) continue;
+          if ((name === 'href' || name === 'xlink:href' || name === 'src') && !val.startsWith('#')) continue;
+          if (/javascript:|vbscript:|data:\\s*text\\/html/i.test(val)) continue;
+          clean.setAttribute(attr.name, attr.value);
+        }
+        for (const child of Array.from(node.childNodes)) {
+          const safeChild = sanitizeSVGNode(child);
+          if (safeChild) clean.appendChild(safeChild);
+        }
+        return clean;
       }
       function render() {
-        const safe = cleanSVG(code.value);
-        stage.innerHTML = safe;
-        const svg = stage.querySelector('svg');
+        stage.replaceChildren();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(code.value, 'image/svg+xml');
+        const root = doc.documentElement;
         const bytes = new Blob([code.value]).size;
-        const vb = svg ? (svg.getAttribute('viewBox') || `${svg.getAttribute('width')||'?'}×${svg.getAttribute('height')||'?'}`) : '未检测到 <svg>';
+        if (!root || root.localName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) {
+          meta.textContent = `体积: ${bytes} B · 未检测到有效 <svg>`;
+          return;
+        }
+        const safeSvg = sanitizeSVGNode(root);
+        if (safeSvg) stage.appendChild(safeSvg);
+        const vb = safeSvg ? (safeSvg.getAttribute('viewBox') || `${safeSvg.getAttribute('width')||'?'}×${safeSvg.getAttribute('height')||'?'}`) : '未检测到 <svg>';
         meta.textContent = `体积: ${bytes} B · viewBox: ${vb}`;
       }
       function minify() {
@@ -927,27 +1002,30 @@ enum PluginCatalog {
     // MARK: - 8. World Clock & Timezone
     private static let worldClockHTML = """
     <!doctype html>
-    <html><head>\(sharedShellHead)
+    <html lang="zh-CN"><head><title>世界时钟与时区换算 · World Clock</title>\(sharedShellHead)
     <style>
       .city-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-      .city { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
-        display: flex; justify-content: space-between; align-items: center; }
+      .city { width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+        display: flex; justify-content: space-between; align-items: center; font-weight: 400; }
       .time { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      @container plugin (width < 520px) {
+        .city-grid { grid-template-columns: 1fr; }
+      }
     </style>
     </head><body>
-    <div class="wrap">
+    <main class="wrap">
       <div class="card">
         <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-          <label class="cap" style="margin:0;">时间偏移滑块（跨时区排会）</label>
+          <label class="cap" for="slider" style="margin:0;">时间偏移滑块（跨时区排会）</label>
           <div class="row">
-            <span id="offsetBadge" class="badge">当前实时</span>
-            <button class="chip" onclick="resetOffset()">回到现在</button>
+            <span id="offsetBadge" class="badge" aria-live="polite">当前实时</span>
+            <button type="button" class="chip" onclick="resetOffset()">回到现在</button>
           </div>
         </div>
         <input id="slider" type="range" min="-12" max="12" step="0.5" value="0" style="padding:0;border:none;background:transparent;" />
       </div>
       <div id="cities" class="city-grid"></div>
-    </div>
+    </main>
     <script>
       const CITIES = [
         ['北京 / 上海', 'Asia/Shanghai', 'CST'],
@@ -961,19 +1039,42 @@ enum PluginCatalog {
       ];
       const slider = document.getElementById('slider'), badge = document.getElementById('offsetBadge'), grid = document.getElementById('cities');
       function resetOffset() { slider.value = 0; render(); }
+      grid.addEventListener('click', (e) => {
+        const btn = e.target.closest('button.city');
+        if (btn && btn.dataset.copy) nbCopy(btn.dataset.copy, '已复制时间');
+      });
       function render() {
         const hrs = parseFloat(slider.value) || 0;
         badge.textContent = hrs === 0 ? '当前实时' : `${hrs > 0 ? '+' : ''}${hrs} 小时`;
         const target = new Date(Date.now() + hrs * 3600 * 1000);
-        grid.innerHTML = CITIES.map(([name, tz, code]) => {
+        const nodes = CITIES.map(([name, tz, code]) => {
           const time = new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: hrs === 0 ? '2-digit' : undefined, hour12: false }).format(target);
           const date = new Intl.DateTimeFormat('zh-CN', { timeZone: tz, month: '2-digit', day: '2-digit', weekday: 'short' }).format(target);
           const copyVal = `${name} (${code}): ${date} ${time}`;
-          return `<div class="city" onclick="nbCopy('${copyVal}','已复制时间')" style="cursor:pointer;">
-            <div><div style="font-weight:600;">${name} <span class="muted">${code}</span></div><div class="muted">${date}</div></div>
-            <div class="time mono">${time}</div>
-          </div>`;
-        }).join('');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'city';
+          btn.dataset.copy = copyVal;
+          btn.setAttribute('aria-label', `复制 ${copyVal}`);
+          const left = document.createElement('div');
+          const nameLine = document.createElement('div');
+          nameLine.style.fontWeight = '600';
+          nameLine.textContent = name + ' ';
+          const codeSpan = document.createElement('span');
+          codeSpan.className = 'muted';
+          codeSpan.textContent = code;
+          nameLine.appendChild(codeSpan);
+          const dateLine = document.createElement('div');
+          dateLine.className = 'muted';
+          dateLine.textContent = date;
+          left.append(nameLine, dateLine);
+          const timeDiv = document.createElement('div');
+          timeDiv.className = 'time mono';
+          timeDiv.textContent = time;
+          btn.append(left, timeDiv);
+          return btn;
+        });
+        grid.replaceChildren(...nodes);
       }
       slider.addEventListener('input', render);
       render();

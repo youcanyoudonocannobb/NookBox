@@ -2,6 +2,24 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.3.8] - 2026-12-28
+
+### 中文
+
+#### Web 界面现代标准化与安全优化（Markdown 预览 & 8 款内置 Web 插件）
+- **深色模式与强调色全链路适配**：为 Markdown 实时预览及全部 8 款内置 Web 插件补齐 `<meta name="color-scheme" content="light dark">`、`:root` 浅/深色 `color-scheme`、`accent-color` 与 `color-mix()` 动态派生强调色及 `::selection` 选区高亮，使原生滚动条、下拉框与滑块自动跟随外观与自定义强调色，消除深色模式初加载闪白。
+- **独立插件窗口容器响应式升级**：在公共插件布局中引入 `@container plugin` 容器查询，自由拉窄独立插件窗口时，双栏卡片、Cron 5 列输入、便签分栏和世界时钟卡片自动单列堆叠；便签列表改为弹性撑满窗口高度，`<textarea>` 限制仅纵向拖拽缩放；Markdown 预览表格新增可横向滚动的外层 `.table-wrapper` 与吸顶 `<th scope="col">` 表头。
+- **键盘可达性、焦点反馈与语义增强**：补齐 `<html lang>`、`<title>`、`<main>` 地标、`<label for>` 绑定、`aria-live` 状态播报、`:focus-visible` 焦点环、按压微缩放反馈及 `prefers-reduced-motion` 支持；将便签列表项与世界时钟城市卡片升级为原生 `<button type="button">`；番茄钟数字改用流式 `clamp()` 排版并补充 `progressbar` 语义。
+- **DOM 净化与防 XSS 加固**：JWT 解析器改为纯 DOM `textContent` 构建徽章，消除 `innerHTML` 注入风险；SVG Studio 升级为 `DOMParser` 解析 + 节点/属性白名单清洗（拦截 `<foreignObject>`、`javascript:` URL 及无引号事件属性）；Markdown 代码块复制改用事件委托，导出 HTML 的 `<title>` 增加实体转义。
+
+### English
+
+#### Modern Web UI, Accessibility & Security Upgrades (Markdown Preview & 8 Built-in Web Plugins)
+- **Full Dark Mode & Accent Color Integration**: Added `<meta name="color-scheme" content="light dark">`, root light/dark `color-scheme`, `accent-color`, `color-mix()` dynamic accent tints, and `::selection` styling across Markdown live preview and all 8 built-in Web plugins so native scrollbars, dropdowns, and range sliders follow system/app themes and custom accent colors without initial white flashes.
+- **Container-Query Responsive Plugin Layouts**: Added `@container plugin` queries so dual-column cards, 5-field Cron inputs, Sticky Notes split panes, and World Clock grids automatically stack cleanly in narrow standalone plugin windows; made the Sticky Notes list flex-fill window height, constrained `<textarea>` to `resize: vertical`, and wrapped Markdown tables in a keyboard-scrollable `.table-wrapper` with sticky `<th scope="col">` headers.
+- **Keyboard Accessibility, Focus & Semantics**: Added `<html lang>`, `<title>`, `<main>` landmarks, explicit `<label for>` bindings, `aria-live` status regions, `:focus-visible` outlines, subtle active press feedback, and `prefers-reduced-motion` handling; upgraded Sticky Notes items and World Clock city cards to native `<button type="button">` elements; updated Focus Timer typography with fluid `clamp()` sizing and `progressbar` semantics.
+- **DOM Sanitization & XSS Hardening**: Rebuilt JWT Inspector status badges with safe DOM `textContent` nodes instead of `innerHTML`; upgraded SVG Studio to `DOMParser` + allowlist node/attribute sanitization (blocking `<foreignObject>`, `javascript:` URLs, and unquoted event handlers); switched Markdown code-copy buttons to delegated events and HTML-escaped exported `<title>` tags.
+
 ## [v0.3.7] - 2026-12-28
 
 ### 中文
