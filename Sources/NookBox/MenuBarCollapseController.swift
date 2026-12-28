@@ -494,7 +494,7 @@ struct MenuBarCollapseState: Equatable {
             return true
         }
         image.isTemplate = !preserveColor
-        image.accessibilityDescription = "NookBox"
+        image.accessibilityDescription = "Trove"
         return image
     }
 
@@ -539,7 +539,7 @@ struct MenuBarCollapseState: Equatable {
             return true
         }
         image.isTemplate = false
-        image.accessibilityDescription = "NookBox"
+        image.accessibilityDescription = "Trove"
         return image
     }
 
@@ -1199,7 +1199,7 @@ final class MenuBarCollapseController: NSObject {
         let guidanceText: String?
         switch issue {
         case .needsRearrangement:
-            guidanceText = L("分隔线左侧没有图标：请按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧")
+            guidanceText = L("分隔线左侧没有图标：请按住 ⌘ 把分隔线和箭头拖到 Trove 图标左侧")
         case .needsAccessibility:
             guidanceText = L("需要辅助功能权限：请在偏好设置中授权")
         case .outsideApplications:
@@ -1956,7 +1956,7 @@ final class MenuBarCollapseController: NSObject {
         let unreadHint = (!unreadItems.isEmpty && state.isCollapsed)
             ? "\(L("有新消息"))：\(MenuBarCollapseState.unreadSummaryText(unreadItems)) · \(L("点击展开"))"
             : nil
-        let guidance = arrangement.needsGuidance ? L("分隔线左侧没有图标：请按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧") : nil
+        let guidance = arrangement.needsGuidance ? L("分隔线左侧没有图标：请按住 ⌘ 把分隔线和箭头拖到 Trove 图标左侧") : nil
         toggleItem.button?.toolTip = unreadHint ?? guidance ?? (state.isCollapsed
             ? L("点击展开已收起的图标（右键更多选项）")
             : L("点击收起左侧图标（右键更多选项）"))

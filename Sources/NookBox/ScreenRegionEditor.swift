@@ -10,7 +10,7 @@ final class ScreenRegionEditorController {
 
     init(snapshot: NSImage, screen: NSScreen, selection: CGRect, model: AppModel) {
         let panel = ScreenRegionEditorPanel(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        panel.title = "NookBox · 选区编辑"
+        panel.title = "Trove · 选区编辑"
         panel.isReleasedWhenClosed = false
         panel.backgroundColor = .black
         panel.isOpaque = true

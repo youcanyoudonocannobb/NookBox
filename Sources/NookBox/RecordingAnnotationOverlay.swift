@@ -151,7 +151,7 @@ final class RecordingAnnotationController {
             backing: .buffered,
             defer: false
         )
-        panel.title = "NookBox · 录屏画板"
+        panel.title = "Trove · 录屏画板"
         panel.isReleasedWhenClosed = false
         panel.backgroundColor = .clear
         panel.isOpaque = false

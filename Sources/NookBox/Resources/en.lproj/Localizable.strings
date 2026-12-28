@@ -13,7 +13,7 @@
 "启动与菜单栏" = "Startup & menu bar";
 "登录时自动启动" = "Launch at login";
 "登录 Mac 后自动在菜单栏运行" = "Run in the menu bar after you sign in to Mac";
-"等待你在系统设置中允许 NookBox" = "Waiting for approval in System Settings";
+"等待你在系统设置中允许 Trove" = "Waiting for approval in System Settings";
 "系统登录项待确认" = "Login item needs approval";
 "macOS 需要你手动允许一次" = "macOS requires one manual approval";
 "打开设置" = "Open Settings";
@@ -180,7 +180,7 @@
 "检查" = "Check";
 "知道了" = "OK";
 "需要留意" = "Attention";
-"重启 NookBox" = "Restart NookBox";
+"重启 Trove" = "Restart Trove";
 "重新检查" = "Check again";
 "密钥" = "Key";
 "接口" = "Endpoint";
@@ -190,9 +190,9 @@
 "文件" = "File";
 "编辑" = "Edit";
 "窗口" = "Window";
-"关于 NookBox" = "About NookBox";
+"关于 Trove" = "About Trove";
 "偏好设置…" = "Settings…";
-"退出 NookBox" = "Quit NookBox";
+"退出 Trove" = "Quit Trove";
 "区域截图" = "Capture Area";
 "截图并翻译" = "Capture & Translate";
 "录制 MP4 视频…" = "Record MP4 Video…";
@@ -222,7 +222,7 @@
 "请求自动滚动权限" = "Request Auto-scroll Access";
 "取消" = "Cancel";
 "自动滚动需要辅助功能权限" = "Auto-scroll requires Accessibility access";
-"请在系统设置的「辅助功能」中允许 NookBox，再选择自动长截图。" = "Allow NookBox in System Settings > Accessibility, then choose Automatic Long Capture.";
+"请在系统设置的「辅助功能」中允许 Trove，再选择自动长截图。" = "Allow Trove in System Settings > Accessibility, then choose Automatic Long Capture.";
 "自动长截图需要向选中窗口发送滚轮操作。手动长截图只需已有的屏幕访问权限。" = "Automatic long capture sends scroll events to the selected window. Manual capture only needs existing screen access.";
 "打开辅助功能设置" = "Open Accessibility Settings";
 "没有读取到选中的文字" = "No selected text found";
@@ -394,11 +394,11 @@
 "30 帧/秒" = "30 fps";
 "使用当前选区 · 无声录制 · GIF 最长 60 秒" = "Use current area · Silent · GIF up to 60 seconds";
 "鼠标滚轮不再缩放图片。" = "Mouse-wheel zoom is disabled.";
-"NookBox 只读取当前选区，不会保存其他输入内容。" = "NookBox only reads the current selection and does not save other input.";
+"Trove 只读取当前选区，不会保存其他输入内容。" = "Trove only reads the current selection and does not save other input.";
 "Safari / 访达 / 项目文档" = "Safari / Finder / Project document";
 "↑ / ↓ 选择结果，Return 打开应用/文件或复制结果，Esc 关闭面板。" = "↑ / ↓ to choose, Return to open or copy, Esc to close.";
 "保留" = "Keep";
-"允许 NookBox 访问屏幕" = "Allow NookBox to access the screen";
+"允许 Trove 访问屏幕" = "Allow Trove to access the screen";
 "删除截图" = "Delete capture";
 "历史" = "History";
 "历史仅保存在本机，标记为保密或临时的内容不会被记录。" = "History stays on this Mac. Confidential or temporary items are not recorded.";
@@ -445,7 +445,7 @@
 "邮箱" = "Email";
 "部分快捷键已被占用，请更换组合键。" = "Some shortcuts are already in use. Choose another combination.";
 "随机" = "Random";
-"需要在系统设置中允许 NookBox 读取选中文字" = "Allow NookBox to read selected text in System Settings";
+"需要在系统设置中允许 Trove 读取选中文字" = "Allow Trove to read selected text in System Settings";
 "颜色" = "Color";
 "驼峰" = "Camel case";
 "MP4 视频" = "MP4 video";
@@ -556,7 +556,7 @@
 "所有文件夹" = "All Folders";
 "指定文件夹" = "Selected Folder";
 "完整磁盘访问" = "Full Disk Access";
-"使用系统保护的目录时，为 NookBox 授权一次" = "Grant NookBox access once for system-protected folders";
+"使用系统保护的目录时，为 Trove 授权一次" = "Grant Trove access once for system-protected folders";
 "无法访问此位置，请检查文件权限和完整磁盘访问设置。" = "Cannot access this location. Check file permissions and Full Disk Access settings.";
 "新建文件" = "New File";
 "纯文本 (.txt)" = "Plain Text (.txt)";
@@ -608,7 +608,7 @@
 "增大马赛克颗粒" = "Increase mosaic size";
 
 "导入配置" = "Import configuration";
-"读取 NookBox 配置备份，确认后恢复设置" = "Read a NookBox backup and confirm before restoring settings";
+"读取 Trove 配置备份，确认后恢复设置" = "Read a Trove backup and confirm before restoring settings";
 "配置导入失败" = "Configuration import failed";
 "配置已导入" = "Configuration imported";
 "设置已恢复并保存，无需重新启动。" = "Settings have been restored and saved. No restart is needed.";
@@ -627,9 +627,9 @@
 "操作文件夹保留本机授权；如需使用备份中的目录，请在右键增强中重新选择。" = "The local folder authorization is kept. To use the folder in the backup, select it again in Finder actions.";
 "部分快捷键无法注册，请在快捷键设置中检查。" = "Some shortcuts could not be registered. Check shortcut settings.";
 "确认导入" = "Confirm import";
-"配置文件超过 8 MB，请选择 NookBox 导出的 JSON 文件。" = "The configuration file exceeds 8 MB. Choose a JSON file exported by NookBox.";
-"这不是有效的 NookBox 配置备份。" = "This is not a valid NookBox configuration backup.";
-"暂不支持此配置版本，请使用兼容版本的 NookBox。" = "This configuration version is not supported. Use a compatible version of NookBox.";
+"配置文件超过 8 MB，请选择 Trove 导出的 JSON 文件。" = "The configuration file exceeds 8 MB. Choose a JSON file exported by Trove.";
+"这不是有效的 Trove 配置备份。" = "This is not a valid Trove configuration backup.";
+"暂不支持此配置版本，请使用兼容版本的 Trove。" = "This configuration version is not supported. Use a compatible version of Trove.";
 "配置内容缺失或损坏，当前设置未更改。" = "The configuration is incomplete or damaged. Current settings have not changed.";
 "配置值无效" = "Invalid configuration value";
 "快捷键不能重复" = "Shortcuts must be unique";
@@ -976,7 +976,7 @@
 "执行" = "Run";
 "确认执行" = "Confirm";
 "需要自动化权限" = "Automation Permission Required";
-"执行「%@」需要允许 NookBox 控制「%@」。请在「系统设置 > 隐私与安全性 > 自动化」中开启后重试。" = "Running \"%@\" requires allowing NookBox to control \"%@\". Enable it in System Settings > Privacy & Security > Automation and try again.";
+"执行「%@」需要允许 Trove 控制「%@」。请在「系统设置 > 隐私与安全性 > 自动化」中开启后重试。" = "Running \"%@\" requires allowing Trove to control \"%@\". Enable it in System Settings > Privacy & Security > Automation and try again.";
 "打开自动化设置" = "Open Automation Settings";
 "系统操作失败" = "System Action Failed";
 "系统指令执行失败。" = "The system command failed to run.";
@@ -1400,9 +1400,9 @@
 "拖到系统设置权限列表快速添加" = "Drag onto the System Settings list to add quickly";
 "按住拖到「系统设置」权限列表中即可直接添加" = "Drag and drop into the System Settings privacy list to add directly";
 "定位应用" = "Reveal App";
-"把 NookBox.app 拖到上方「录屏与系统录音」列表" = "Drag NookBox.app into Screen & System Audio Recording above";
-"把 NookBox.app 拖到上方「辅助功能」列表" = "Drag NookBox.app into Accessibility above";
-"把 NookBox.app 拖到上方「完全磁盘访问」列表" = "Drag NookBox.app into Full Disk Access above";
+"把 Trove.app 拖到上方「录屏与系统录音」列表" = "Drag Trove.app into Screen & System Audio Recording above";
+"把 Trove.app 拖到上方「辅助功能」列表" = "Drag Trove.app into Accessibility above";
+"把 Trove.app 拖到上方「完全磁盘访问」列表" = "Drag Trove.app into Full Disk Access above";
 "已拖入系统设置" = "Added to System Settings";
 
 // 3-day cache cleanup, online translation providers, and silent OCR HUD
@@ -1487,31 +1487,31 @@
 "调整清理天数" = "Adjust retention days";
 "天" = "days";
 
-"分隔线左侧没有图标：请按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧" = "No icons left of the divider: hold ⌘ and drag the divider and arrow next to the NookBox icon";
+"分隔线左侧没有图标：请按住 ⌘ 把分隔线和箭头拖到 Trove 图标左侧" = "No icons left of the divider: hold ⌘ and drag the divider and arrow next to the Trove icon";
 "需要先调整图标顺序" = "Rearrange icons first";
-"分隔线和箭头目前不在 NookBox 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧，再把想收起的图标拖到分隔线左侧。" = "The divider and arrow are not next to the NookBox icon, so nothing to their left can be collapsed. Hold ⌘ and drag the divider and arrow to the left of the NookBox icon, then drag the icons you want to hide to the left of the divider.";
+"分隔线和箭头目前不在 Trove 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 Trove 图标左侧，再把想收起的图标拖到分隔线左侧。" = "The divider and arrow are not next to the Trove icon, so nothing to their left can be collapsed. Hold ⌘ and drag the divider and arrow to the left of the Trove icon, then drag the icons you want to hide to the left of the divider.";
 
 "点击左侧箭头展开已收起的图标" = "Click the left arrow to expand hidden icons";
 "点击左侧箭头收起左侧图标" = "Click the left arrow to hide icons to its left";
-"点击 NookBox 图标左侧箭头一键收起其左侧图标；按住 ⌘ 可拖动调整位置" = "Click the arrow left of the NookBox icon to hide icons to its left; hold ⌘ to drag and reorder";
+"点击 Trove 图标左侧箭头一键收起其左侧图标；按住 ⌘ 可拖动调整位置" = "Click the arrow left of the Trove icon to hide icons to its left; hold ⌘ to drag and reorder";
 "需要辅助功能权限" = "Accessibility permission required";
-"macOS 27 起需要辅助功能权限来识别 NookBox 左侧的菜单栏图标（无需屏幕录制权限）。" = "On macOS 27 and later, Accessibility permission is required to detect menu bar icons left of NookBox (no Screen Recording needed).";
+"macOS 27 起需要辅助功能权限来识别 Trove 左侧的菜单栏图标（无需屏幕录制权限）。" = "On macOS 27 and later, Accessibility permission is required to detect menu bar icons left of Trove (no Screen Recording needed).";
 "授权辅助功能" = "Grant Access";
 "需要放入应用程序文件夹" = "Move to Applications folder";
-"macOS 27 要求从 /Applications 运行 NookBox，否则系统会在收起时隐藏 NookBox 自己的图标。" = "macOS 27 requires running NookBox from /Applications; otherwise the system hides NookBox's own icon when collapsing.";
+"macOS 27 要求从 /Applications 运行 Trove，否则系统会在收起时隐藏 Trove 自己的图标。" = "macOS 27 requires running Trove from /Applications; otherwise the system hides Trove's own icon when collapsing.";
 "打开应用程序" = "Open Applications";
 "当前系统暂不支持原生收起" = "Native collapsing unavailable";
 "未能启用 macOS 菜单栏原生收起接口，图标将保持展开状态。" = "Could not enable macOS native menu bar collapsing; icons will remain expanded.";
 "收起暂时失败" = "Collapsing temporarily failed";
-"系统菜单栏服务暂时未响应，稍后会自动重试。" = "The system menu bar service did not respond; NookBox will retry automatically.";
+"系统菜单栏服务暂时未响应，稍后会自动重试。" = "The system menu bar service did not respond; Trove will retry automatically.";
 
 "开启后菜单栏新增一个收缩/展开箭头，单击即可收起或展开其左侧图标；按住 ⌘ 可拖动位置" = "Adds an arrow icon to the menu bar. Click it to collapse or expand icons to its left; hold ⌘ to drag and reposition";
 "点击收起左侧图标（右键更多选项；按住 ⌘ 可拖动位置）" = "Click to hide icons to the left (right-click for options; hold ⌘ to drag)";
 "需要辅助功能权限：请在偏好设置中授权" = "Accessibility permission required: grant access in Preferences";
-"需要放入应用程序文件夹才能收起图标" = "Move NookBox to /Applications to collapse icons";
+"需要放入应用程序文件夹才能收起图标" = "Move Trove to /Applications to collapse icons";
 "收起暂时失败，稍后会自动重试" = "Collapsing failed temporarily; retrying shortly";
 
-"在 NookBox 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示" = "Adds a collapse/expand arrow right next to the NookBox icon. Click it to hide or show icons to its left; shows a red dot when a hidden app has new messages";
+"在 Trove 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示" = "Adds a collapse/expand arrow right next to the Trove icon. Click it to hide or show icons to its left; shows a red dot when a hidden app has new messages";
 "有新消息" = "New messages";
 "点击展开" = "Click to expand";
 "点击左侧箭头展开" = "Click the left arrow to expand";
@@ -1555,7 +1555,7 @@
 "暂无收藏网址。在上方添加，或在启动台输入网址后选择「收藏到常用网址」。" = "No saved URLs yet. Add one above or choose Save to Quick URLs in the launcher.";
 "请输入有效的网址或域名，例如 github.com 或 localhost:3000" = "Enter a valid URL or domain, such as github.com or localhost:3000";
 
-"系统文字识别引擎暂时异常，请重试或重启 NookBox。" = "The system OCR engine hit a temporary error. Please retry or restart NookBox.";
+"系统文字识别引擎暂时异常，请重试或重启 Trove。" = "The system OCR engine hit a temporary error. Please retry or restart Trove.";
 "系统与桌面" = "System & Desktop";
 "收起/展开菜单栏图标" = "Toggle Menu Bar Collapse";
 "开关程序坞窗口预览" = "Toggle Dock Window Preview";
@@ -1833,7 +1833,7 @@
 "自动长截图需要向选中窗口发送滚轮操作。手动长截图只需已有的屏幕访问权限。" = "Automatic scrolling sends wheel events to the target window. Manual scrolling only needs Screen Recording access.";
 "使用手动长截图" = "Use Manual Scroll Capture";
 "请求自动滚动权限" = "Request Accessibility";
-"请在系统提示中点击「打开系统设置」并允许 NookBox，再选择自动长截图。" = "Click Open System Settings in the prompt and enable NookBox, then retry Auto Scroll Capture.";
+"请在系统提示中点击「打开系统设置」并允许 Trove，再选择自动长截图。" = "Click Open System Settings in the prompt and enable Trove, then retry Auto Scroll Capture.";
 "已置顶" = "Pinned";
 "已置顶，将保留在列表顶部" = "Pinned to top of list";
 "已取消置顶" = "Unpinned";
@@ -1906,7 +1906,7 @@
 "确认强制结束进程？" = "Force Quit Process?";
 "将向「%@」(PID %d) 发送正常终止信号（SIGTERM）。" = "Send a graceful termination signal (SIGTERM) to \"%@\" (PID %d).";
 "将立即强制结束「%@」(PID %d)，未保存的数据可能会丢失。" = "Immediately force quit \"%@\" (PID %d). Any unsaved work may be lost.";
-"系统核心进程或 NookBox 自身受保护，无法直接结束。" = "System core processes and NookBox itself are protected.";
+"系统核心进程或 Trove 自身受保护，无法直接结束。" = "System core processes and Trove itself are protected.";
 "已发送终止信号至「%@」(PID %d)" = "Sent terminate signal to \"%@\" (PID %d)";
 "已强制结束进程「%@」(PID %d)" = "Force quit \"%@\" (PID %d)";
 "权限不足，无法结束「%@」(PID %d)（可能需要管理员权限）" = "Permission denied for \"%@\" (PID %d) (administrator privileges may be required)";

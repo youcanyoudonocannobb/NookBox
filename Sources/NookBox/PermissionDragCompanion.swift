@@ -9,11 +9,11 @@ enum PermissionGuideKind: Equatable {
     var guideText: String {
         switch self {
         case .screenCapture:
-            return L("把 NookBox.app 拖到上方「录屏与系统录音」列表")
+            return L("把 Trove.app 拖到上方「录屏与系统录音」列表")
         case .accessibility:
-            return L("把 NookBox.app 拖到上方「辅助功能」列表")
+            return L("把 Trove.app 拖到上方「辅助功能」列表")
         case .fullDiskAccess:
-            return L("把 NookBox.app 拖到上方「完全磁盘访问」列表")
+            return L("把 Trove.app 拖到上方「完全磁盘访问」列表")
         }
     }
 

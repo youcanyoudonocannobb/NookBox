@@ -2,6 +2,22 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.4.0] - 2026-12-28
+
+### 中文
+
+#### 品牌焕新：正式更名为 Trove 并启用全新模块化图标
+- **全新品牌与视觉识别**：应用正式升级为 **Trove**，全量采用纯原生 CoreGraphics 绘制的 **晴空蓝渐变底 + 黄金比例四格超椭圆 Bento + 暖金星芒** 图标，同步更新应用图标（`AppIcon.icns`）、菜单栏状态面板图标、关于面板与带星芒镂空的 `16pt` 菜单栏单色模板图标。
+- **零感知平滑升级与数据兼容**：保留既有 macOS Bundle Identifier（`dev.nookbox.screenshot`）与签名标识，升级后屏幕录制、辅助功能、蓝牙等系统权限与偏好设置无缝保留；首次启动自动将 `~/Library/Application Support/NookBox`（或旧版 `Shiguang`）迁移至 `Trove`，完整兼容旧版剪贴板媒体、AI 加密密钥与历史配置备份。
+- **全场景文案与仓库信息同步**：同步更新应用主窗口、弹窗、快捷键提示、4 国语言本地化（简体中文 / English / 日本語 / 한국어）、访达扩展显示名（`Trove Finder`）、内置插件署名、默认导出文件名、内置自更新仓库地址与中英文 README。
+
+### English
+
+#### Brand Refresh: Renamed to Trove with a New Modular Icon
+- **New Brand & Iconography**: Rebranded from NookBox to **Trove**, featuring a pure CoreGraphics **cerulean-to-cobalt gradient + golden-ratio 4-tile continuous superellipse Bento + sunlit amber spark** icon across `AppIcon.icns`, the Menu Bar Status Panel, About panel, and a matching `16pt` monochrome menu bar template icon with a precision 4-point spark cutout.
+- **Seamless Migration & Full Compatibility**: Preserved the macOS Bundle Identifier (`dev.nookbox.screenshot`) and signing identity so existing Screen Recording, Accessibility, Bluetooth, and other permissions plus `UserDefaults` carry over without re-authorization. On first launch, `~/Library/Application Support/NookBox` (or legacy `Shiguang`) migrates automatically to `Trove`, keeping clipboard media, encrypted AI keys, and configuration backups fully compatible.
+- **Unified Naming Across App, Localizations & Repository**: Updated all window titles, menus, alerts, 4-language localizations (`zh-Hans`, `en`, `ja`, `ko`), Finder extension display name (`Trove Finder`), built-in plugin authorship, default export filenames, self-updater GitHub repository URL (`youcanyoudonocannobb/Trove`), and bilingual READMEs.
+
 ## [v0.3.8] - 2026-12-28
 
 ### 中文

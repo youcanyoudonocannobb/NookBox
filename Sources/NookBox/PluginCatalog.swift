@@ -11,7 +11,7 @@ enum PluginCatalog {
                 name: "正则实验室",
                 nameEn: "Regex Lab",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .developer,
                 description: "实时正则匹配高亮、捕获组明细、替换预览与常用正则速查模板",
                 descriptionEn: "Live regex match highlighting, capture group table, replacement preview, and preset patterns",
@@ -30,7 +30,7 @@ enum PluginCatalog {
                 name: "Cron 表达式解析器",
                 nameEn: "Cron Studio",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .developer,
                 description: "可视化生成 5 段式 Cron 表达式，实时解释执行周期并预览未来 10 次触发时间",
                 descriptionEn: "Visual 5-field Cron builder with human-readable schedule summary and next 10 run timestamps",
@@ -49,7 +49,7 @@ enum PluginCatalog {
                 name: "JWT 令牌解析器",
                 nameEn: "JWT Inspector",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .developer,
                 description: "本地离线解码 JWT Header 与 Payload，自动校验 exp/iat 过期倒计时并一键复制",
                 descriptionEn: "Offline JWT Header & Payload decoder with automatic exp/iat countdown and one-click JSON copy",
@@ -68,7 +68,7 @@ enum PluginCatalog {
                 name: "番茄专注钟",
                 nameEn: "Focus Timer",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .productivity,
                 description: "极简番茄钟、自定义倒计时与今日专注记录，数据自动保存在本机",
                 descriptionEn: "Minimal Pomodoro timer, custom countdown, and persistent daily focus session counter",
@@ -89,7 +89,7 @@ enum PluginCatalog {
                 name: "便签草稿本",
                 nameEn: "Sticky Notes",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .text,
                 description: "多标签随手记与字数统计，支持搜索筛选、实时自动持久化与一键复制",
                 descriptionEn: "Multi-note scratchpad with instant search, word count, persistent auto-save, and one-click copy",
@@ -108,7 +108,7 @@ enum PluginCatalog {
                 name: "单位与进制换算",
                 nameEn: "Unit & Base Converter",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .utilities,
                 description: "二/八/十/十六进制实时互转，外加存储容量、CSS px/rem 与温度单位换算",
                 descriptionEn: "Live Binary/Octal/Decimal/Hex base converter plus storage size, CSS px/rem, and temperature",
@@ -127,7 +127,7 @@ enum PluginCatalog {
                 name: "SVG 预览与优化",
                 nameEn: "SVG Studio",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .design,
                 description: "实时预览 SVG 矢量图（棋盘格/深浅底切换）、压缩体积并导出 Data URI / CSS",
                 descriptionEn: "Live SVG preview with checkerboard/light/dark backgrounds, minification, and Data URI export",
@@ -146,7 +146,7 @@ enum PluginCatalog {
                 name: "世界时钟与时区",
                 nameEn: "World Clock & Timezone",
                 version: "1.0.0",
-                author: "NookBox",
+                author: "Trove",
                 category: .productivity,
                 description: "多城市实时时钟与跨时区会议时间滑块，一眼换算北京/东京/伦敦/纽约/硅谷时间",
                 descriptionEn: "Live multi-city clocks and an interactive timezone meeting slider across global cities",
@@ -272,7 +272,7 @@ enum PluginCatalog {
             <div class="card">
               <div class="row" style="justify-content:space-between;margin-bottom:8px;">
                 <strong>\(escapedTitle)</strong>
-                <span class="badge">NookBox Plugin</span>
+                <span class="badge">Trove Plugin</span>
               </div>
               <p class="muted" style="margin:0 0 12px;">
                 这是一个可自由编辑的示例插件。点击窗口右上角「在访达中显示」即可修改 <code>index.html</code> 与 <code>plugin.json</code>，改完后按 ⌘R 立即重载。
@@ -565,7 +565,7 @@ enum PluginCatalog {
       function loadSample() {
         const now = Math.floor(Date.now() / 1000);
         const enc = o => btoa(JSON.stringify(o)).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
-        jwt.value = enc({alg:'HS256',typ:'JWT'}) + '.' + enc({sub:'u_1024',name:'NookBox User',role:'admin',iat:now,exp:now+3600}) + '.signature_placeholder';
+        jwt.value = enc({alg:'HS256',typ:'JWT'}) + '.' + enc({sub:'u_1024',name:'Trove User',role:'admin',iat:now,exp:now+3600}) + '.signature_placeholder';
         decode();
       }
       async function pasteClip() {

@@ -1,15 +1,17 @@
 import Foundation
 
-/// Current app identity and one-time migration from the legacy bundle name.
+/// Current app identity and one-time migration from legacy bundle names.
 /// Legacy constants are only read while migrating existing installs; all new
-/// files, preferences and identifiers use the NookBox values.
+/// files, preferences and user-facing identifiers use the Trove values while
+/// preserving the macOS bundle identifier so TCC permissions and defaults survive.
 enum AppIdentity {
-    static let name = "NookBox"
+    static let name = "Trove"
     static let bundleIdentifier = "dev.nookbox.screenshot"
     static let legacyBundleIdentifier = "dev.shiguang.screenshot"
 
     static let mediaFilePrefix = "\(name)-"
     static let legacyMediaFilePrefix = "Shiguang-"
+    static let legacyMediaFilePrefixes = ["NookBox-", "Shiguang-"]
     static let aiKeyEncryptionSeed = "\(bundleIdentifier).ai-key.v1"
     static let legacyAIKeyEncryptionSeed = "\(legacyBundleIdentifier).ai-key.v1"
     static let configurationFormatIdentifier = "\(bundleIdentifier).configuration"
@@ -23,8 +25,11 @@ enum AppIdentity {
         applicationSupportURL.appendingPathComponent(name, isDirectory: true)
     }
 
-    private static var legacySupportDirectoryURL: URL {
-        applicationSupportURL.appendingPathComponent("Shiguang", isDirectory: true)
+    private static var legacySupportDirectoryURLs: [URL] {
+        [
+            applicationSupportURL.appendingPathComponent("NookBox", isDirectory: true),
+            applicationSupportURL.appendingPathComponent("Shiguang", isDirectory: true),
+        ]
     }
 
     /// Must run before any store or preferences are created.
@@ -35,11 +40,13 @@ enum AppIdentity {
 
     private static func migrateSupportDirectory() {
         let manager = FileManager.default
-        let legacy = legacySupportDirectoryURL
         let current = supportDirectoryURL
-        guard manager.fileExists(atPath: legacy.path),
-              !manager.fileExists(atPath: current.path) else { return }
-        try? manager.moveItem(at: legacy, to: current)
+        guard !manager.fileExists(atPath: current.path) else { return }
+        for legacy in legacySupportDirectoryURLs where manager.fileExists(atPath: legacy.path) {
+            if (try? manager.moveItem(at: legacy, to: current)) != nil {
+                return
+            }
+        }
     }
 
     private static func migratePreferences() {

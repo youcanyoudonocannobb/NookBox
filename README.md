@@ -1,18 +1,18 @@
 <div align="center">
-  <img src="docs/brand/nookbox.png" alt="NookBox logo" width="104">
-  <h1>NookBox</h1>
+  <img src="docs/brand/trove.png" alt="Trove logo" width="104">
+  <h1>Trove</h1>
   <p><strong>一站式原生 macOS 菜单栏工具箱：截图与标注、带声音与实时涂鸦的录屏、本地 OCR 与多引擎翻译、剪贴板历史、智能启动台、双运行时插件中心、实时系统监测与进程/风扇/设备控制、PDF / Markdown / 水印工具、Dock 窗口预览、桌面整理，以及访达（Finder）超级右键菜单。</strong></p>
   <p>
     <strong>简体中文</strong> · <a href="README.en.md">English</a>
   </p>
   <p>
-    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><img src="https://img.shields.io/github/v/release/youcanyoudonocannobb/NookBox?style=flat-square&color=0C6EF3" alt="Latest release"></a>
+    <a href="https://github.com/youcanyoudonocannobb/Trove/releases/latest"><img src="https://img.shields.io/github/v/release/youcanyoudonocannobb/Trove?style=flat-square&color=0C6EF3" alt="Latest release"></a>
     <img src="https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple" alt="macOS 15+ Apple Silicon">
     <img src="https://img.shields.io/badge/Swift%206-AppKit%20%2B%20SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6 AppKit and SwiftUI">
     <img src="https://img.shields.io/badge/Dependencies-Zero%203rd%20Party-10B981?style=flat-square" alt="Zero third-party dependencies">
   </p>
   <p>
-    <a href="https://github.com/youcanyoudonocannobb/NookBox/releases/latest"><strong>下载最新 DMG</strong></a> ·
+    <a href="https://github.com/youcanyoudonocannobb/Trove/releases/latest"><strong>下载最新 DMG</strong></a> ·
     <a href="#功能截图与动图">功能截图与动图</a> ·
     <a href="#默认全局快捷键">快捷键</a> ·
     <a href="docs/BUILDING.md">从源码构建</a>
@@ -20,22 +20,22 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/demo-recording.gif" alt="NookBox 录屏演示：在录屏区域上实时绘制画笔、箭头、矩形和椭圆标注，悬浮控制条显示音频开关与计时器" width="860">
+  <img src="docs/screenshots/demo-recording.gif" alt="Trove 录屏演示：在录屏区域上实时绘制画笔、箭头、矩形和椭圆标注，悬浮控制条显示音频开关与计时器" width="860">
 </p>
 
-> 早期版本曾命名为 **PawShot**，并使用了旧版内部标识符。NookBox 会在首次启动时自动迁移原有设置目录与偏好，配置不会丢失；身份变更后 macOS 可能会要求重新授予屏幕录制或辅助功能权限。
+> 早期版本曾命名为 **PawShot** 与 **NookBox**。Trove 会在首次启动时自动迁移原有设置目录与偏好（保留原有 Bundle ID，配置与系统权限无缝延续），配置不会丢失；身份变更后 macOS 可能会要求重新授予屏幕录制或辅助功能权限。
 >
-> *当前文档与功能说明对应 **NookBox v0.3.8**。*
+> *当前文档与功能说明对应 **Trove v0.4.0**。*
 
-## 为什么选择 NookBox
+## 为什么选择 Trove
 
 完全使用 **SwiftUI 与 AppKit** 构建（零第三方 Swift 依赖），常驻菜单栏、占用轻量，一个应用替代多个单一功能小工具：
 
 | 模块 | 功能说明 |
 | --- | --- |
 | **菜单栏系统状态面板与系统监测** | 左键点击菜单栏图标弹出毛玻璃状态面板（紧凑的 12pt 连续圆角，可像普通窗口一样被截图）：实时 CPU、内存、磁盘、CPU/GPU/SSD 温度、风扇转速、上传/下载速率、运行时长、低电量模式与电池供电状态，局域网 IP 点击即可复制。内置**保持唤醒**（30 分钟 / 1 小时 / 2 小时 / 无限，带实时倒计时）、**优化内存**（可选在 75/80/85/90% 自动释放，60 秒冷却）、**一键清理**（扫描用户缓存、应用日志与临时文件并显示结果横幅）。内置原生**快捷设备与系统控制**：独立一行的**系统音量滑块**（点击喇叭一键静音/恢复，可切换 CoreAudio 音频输出设备）、**Wi-Fi**（开关/查看连接与复制本机 IP）、**蓝牙**（开关电源、一键重启蓝牙模块、直连/断开已配对设备）、**输入法**（一键切换系统与第三方输入法）、**活动监视器**一键直达，以及**合盖不休眠、自动隐藏菜单栏、深色/浅色模式、桌面图标、Dock、锁屏、屏保、清空废纸篓**等快捷按钮。菜单栏可选显示 关闭 / CPU+温度 / CPU+内存 / 网速 / 紧凑概览。主窗口**系统监测**页包含 10 个模块——概览、内存（内置**进程管理**：可折叠且默认展开，支持实时搜索、按内存/CPU/PID/名称排序、查看详情、复制 PID 以及带系统进程保护的终止/强制结束）、CPU、GPU、电源、风扇、保持唤醒、卸载器（查找关联缓存与配置）、空间清理、磁盘分析，并支持 **AppleSMC 风扇控制**（自动 / 安静 18% / 均衡 48% / 性能 82% / 自定义），仅在点击**应用模式**时请求管理员授权。采样仅在界面可见时运行，空闲零开销。 |
-| **截图与标注** | 区域拖拽或单击窗口截图（兼容台前调度，也能截取 NookBox 设置窗口与状态面板）。默认整窗吸附，按 `Tab` 切换子元素吸附并显示提示，冻结画面模式让外部右键菜单也能被截取。支持矩形、椭圆、直线、单/双箭头、画笔、荧光笔、编号标注、文字（普通 / 描边 / 高亮）、模糊与马赛克、取色器；点击任意标注可移动、缩放或精确调整 `pt` 大小。选区交互：拖动中按 `Space` 平移、`Shift` 锁定 1:1 正方形、`Option` 以中心缩放、`D` 回忆上一次区域、`⌘A`/`F` 选择整个屏幕、滚轮切换重叠窗口、方向键微移（选中后 `⌥+方向键` 精细移动）、双击外部复制、右键外部取消；GPU 图层句柄保证缩放流畅。选区边框跟随主题强调色。截图可钉在桌面，支持滚轮缩放、悬停调透明度、双击或 `Esc` 关闭。 |
-| **录屏与实时涂鸦** | 录制任意区域为**带声音的 MP4** 或 **GIF**。MP4 默认开启**系统声音**（自动排除 NookBox 自身提示音），悬浮条提供独立的**系统声音**与**麦克风**开关——可在录制前、暂停时或录制中随时切换，并自动无缝拼接音视频、保持音画同步。**实时涂鸦**让你在录制过程中直接在录屏区域上绘制：画笔、箭头、矩形、椭圆（`Shift` 锁定比例或 45° 角）、6 种预设颜色、3 种线宽、撤销/重做、清空。笔迹直接写入 MP4/GIF，不抢焦点；再次点击当前工具或按 `Esc` 切回鼠标穿透模式。精简可拖动控制条支持暂停/继续、取消、完成并复制。 |
+| **截图与标注** | 区域拖拽或单击窗口截图（兼容台前调度，也能截取 Trove 设置窗口与状态面板）。默认整窗吸附，按 `Tab` 切换子元素吸附并显示提示，冻结画面模式让外部右键菜单也能被截取。支持矩形、椭圆、直线、单/双箭头、画笔、荧光笔、编号标注、文字（普通 / 描边 / 高亮）、模糊与马赛克、取色器；点击任意标注可移动、缩放或精确调整 `pt` 大小。选区交互：拖动中按 `Space` 平移、`Shift` 锁定 1:1 正方形、`Option` 以中心缩放、`D` 回忆上一次区域、`⌘A`/`F` 选择整个屏幕、滚轮切换重叠窗口、方向键微移（选中后 `⌥+方向键` 精细移动）、双击外部复制、右键外部取消；GPU 图层句柄保证缩放流畅。选区边框跟随主题强调色。截图可钉在桌面，支持滚轮缩放、悬停调透明度、双击或 `Esc` 关闭。 |
+| **录屏与实时涂鸦** | 录制任意区域为**带声音的 MP4** 或 **GIF**。MP4 默认开启**系统声音**（自动排除 Trove 自身提示音），悬浮条提供独立的**系统声音**与**麦克风**开关——可在录制前、暂停时或录制中随时切换，并自动无缝拼接音视频、保持音画同步。**实时涂鸦**让你在录制过程中直接在录屏区域上绘制：画笔、箭头、矩形、椭圆（`Shift` 锁定比例或 45° 角）、6 种预设颜色、3 种线宽、撤销/重做、清空。笔迹直接写入 MP4/GIF，不抢焦点；再次点击当前工具或按 `Esc` 切回鼠标穿透模式。精简可拖动控制条支持暂停/继续、取消、完成并复制。 |
 | **滚动长截图** | 支持自动、手动或**按住 `S` 滚动**的方式截取长图，并提供实时拼接预览。30 FPS 流式捕获配合桥接缓冲，快速滑动也不断帧；拼接兼容悬浮滚动条、固定细标题栏与闪烁边框，专门的远程桌面模式支持 Windows App、ToDesk、UU 远程、屏幕共享/VNC、Parsec、RustDesk、AnyDesk、TeamViewer、向日葵、Citrix、Horizon。 |
 | **本地 OCR 与二维码** | 基于本地 Vision 的**文字 OCR**、**表格 OCR**（复制 Markdown + 导出 CSV）、**公式 OCR**（LaTeX）与**二维码**识别，结果浮窗可拖动、一键在浏览器打开。按 `⌥S` 进入**静默 OCR**：识别文字直接写入剪贴板，同时以紧凑的非激活 HUD 显示进度与字数。三级回退管线让细小或不规则截图也能稳定识别。 |
 | **多引擎翻译** | 每次翻译可在 **Google → 有道 → 百度 → 腾讯 → AI 翻译 → Apple 本地**之间切换。AI 提供 `OpenAI Chat`、`OpenAI Responses`、`Claude Messages`、`Claude Messages Bearer`、`Gemini`，支持从 **Magpie** / **Claude Code (CC Switch)** 一键导入配置并自动拉取模型列表。有道、百度、腾讯密钥加密保存在本地 `ai-keys.json`。支持自动检测语言、8 种目标语言（默认跟随系统）、合并换行、**图片原位翻译**（渐进式批量渲染）、截图/剪贴板/文本翻译，以及可钉住的**划词翻译浮窗**（兼容原生与 Electron 应用）。 |
@@ -46,7 +46,7 @@
 | **快捷操作与剪贴板历史** | **快捷操作**内置 12 种随机数据生成器与自定义 `${var}` 模板（支持正则变量），可自动粘贴到当前应用。**剪贴板历史（`⌥V`）**支持文本/类型筛选、搜索、专属**置顶**标签页与实时计数、光标处自动粘贴，默认保留 45 天（1/3/7/15/30/45 天）。悬停条目可预览完整文本或图片/视频/GIF，置顶条目（`⌘P`、行内按钮或右键菜单）会固定在顶部，并免受自动清理与历史上限影响。 |
 | **Dock 窗口预览** | 悬停任意 Dock 图标（底部、左侧、右侧或自动隐藏 Dock），以 ScreenCaptureKit 实时显示窗口缩略图。点击缩略图切换或恢复最小化窗口；卡片悬停控件可关闭、最小化、全屏，卡片标题可退出应用；可配置悬停延迟、缩略图大小、是否显示最小化窗口与控件。 |
 | **桌面整理** | 非破坏性的 8 分类桌面文件看板：筛选、折叠分组、双击打开、在访达中显示或移到废纸篓。可把外部文件夹映射为工作区，将散落的桌面文件一键归档到分类子文件夹并支持**一键撤销**，切换系统桌面图标显示，并在屏幕边缘停放可拖动的半透明悬浮球（记住位置），看板随悬浮球实时跟随。 |
-| **菜单栏图标折叠** | 双引擎菜单栏折叠，兼容 macOS ≤ 26 与 macOS 27+：macOS 27+ 在 NookBox 图标旁提供 `<` / `>` 箭头控件（点击折叠/展开其左侧图标，右键显示选项，可按设定延迟自动重新折叠）；macOS ≤ 26 使用原生分隔项。折叠状态下，NookBox 通过 3 路未读检查监听隐藏的通讯应用（微信、飞书、QQ、钉钉、企业微信、Slack、Telegram、Discord、Teams、邮件、信息），在箭头上显示红点，并在悬停提示与菜单中列出应用名与数量。 |
+| **菜单栏图标折叠** | 双引擎菜单栏折叠，兼容 macOS ≤ 26 与 macOS 27+：macOS 27+ 在 Trove 图标旁提供 `<` / `>` 箭头控件（点击折叠/展开其左侧图标，右键显示选项，可按设定延迟自动重新折叠）；macOS ≤ 26 使用原生分隔项。折叠状态下，Trove 通过 3 路未读检查监听隐藏的通讯应用（微信、飞书、QQ、钉钉、企业微信、Slack、Telegram、Discord、Teams、邮件、信息），在箭头上显示红点，并在悬停提示与菜单中列出应用名与数量。 |
 | **访达（Finder）超级右键菜单** | 原生 Finder 扩展（`PawShotFinder`），彩色磁贴图标，1 或 2 级菜单深度：**17 种新建文件模板**（`.txt`、`.md`、`.rtf`、有效的 `.docx`/`.xlsx`/`.pptx`、`.json`、`.yaml`、`.xml`、`.csv`、`.sql`、`.html`、`.css`、`.js`、`.ts`、`.py`、`.sh`）与**自定义扩展名新建文件**；**6 种压缩格式**（`ZIP`、`TAR.GZ`、`7Z`、`TAR.XZ`、`TAR.BZ2`、`TAR`）与安全解压；复制到/移动到常用文件夹、**剪切与粘贴已剪切项目**、**发送快捷方式（替身）到桌面**、**隔空投送（AirDrop）**、**使用文件名新建文件夹**；**文件信息面板**（含 MD5 / SHA-256 哈希实时计算与一键复制）、**文件(夹)图标定制**（7 色预设、自定义图片/图标与恢复默认）、**授予写入权限**（递归解除只读与锁定）、**单文件隐藏/取消隐藏**、**隐藏/显示文件扩展名**、**智能修复乱码文件名**（自动检测 GB18030/GBK/UTF-8/Shift-JIS/Big5 并预览确认）；以及彻底删除（含受保护路径保护）、用自定义应用打开、复制路径/文件名、在终端中打开、显示/隐藏隐藏文件。 |
 | **偏好设置、强调色、多语言与自更新** | **7 个设置标签页**（通用、快捷键、识字与翻译、截图与历史、效率工具、**插件**、系统监测——其中系统监测页会在关闭对应插件时自动隐藏）。全应用所有横向滚动栏均支持普通鼠标滚轮直接横向滚动（无需按住 `Shift`）。**7 种强调色预设**（蓝、青、翠绿、琥珀、珊瑚、玫红、紫）外加自定义色轮与 Hex 输入，实时应用到主窗口、菜单栏面板、选择器与选区边框。浅色/深色/跟随系统外观，**4 种界面语言**（简体中文、English、日本語、한국어；语言、外观与默认翻译目标默认跟随系统），自定义菜单栏图标，面板置顶，JSON 配置备份导入导出（不含 API 密钥、历史与 macOS 权限），以及内置自更新器：4 路并行 HTTP Range 下载、镜像竞速、GitHub API SHA-256 摘要校验、30 分钟 ETag 后台检查（外加启动重试、唤醒与打开菜单时检查），有可用更新时菜单栏图标（兼容 macOS 27）、状态面板横幅与设置「通用」标签同步显示红点提示。 |
 
@@ -57,11 +57,11 @@
 在任意区域开始录制，并在录制过程中实时标注。悬浮控制条显示计时器、系统声音与麦克风开关、暂停/继续、取消、完成并复制；涂鸦工具盘可切换画笔、箭头、矩形、椭圆，提供 6 种颜色、3 种线宽、撤销/重做与清空。按住 `Shift` 锁定正方形/正圆比例或 45° 箭头角度；按 `Esc`（或再次点击当前工具）把鼠标交还给正在录制的应用。
 
 <p align="center">
-  <img src="docs/screenshots/demo-recording.gif" alt="NookBox 录屏实时涂鸦演示：画笔下划线、椭圆、箭头、矩形、椭圆与对勾出现在录制的页面上，计时器同步跳动" width="860">
+  <img src="docs/screenshots/demo-recording.gif" alt="Trove 录屏实时涂鸦演示：画笔下划线、椭圆、箭头、矩形、椭圆与对勾出现在录制的页面上，计时器同步跳动" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/recording.jpg" alt="NookBox 录制中：已标注的文章区域与下方悬浮控制条，显示 MP4 计时、系统声音、麦克风与实时涂鸦工具" width="900">
+  <img src="docs/screenshots/recording.jpg" alt="Trove 录制中：已标注的文章区域与下方悬浮控制条，显示 MP4 计时、系统声音、麦克风与实时涂鸦工具" width="900">
 </p>
 
 ### 系统状态面板、快捷设备控制与进程管理
@@ -69,15 +69,15 @@
 点击菜单栏图标即可展开实时状态面板，随时调节系统音量与输出设备、切换 Wi-Fi / 蓝牙（支持一键重启与已配对设备直连）/ 输入法，以及执行保持唤醒、内存优化与一键清理；或打开**系统监测**查看完整硬件仪表盘与**内存页进程管理**（搜索、多维排序、查看详情、复制 PID、终止与强制结束）。风扇模式基于 AppleSMC，仅在点击应用模式时请求管理员授权。
 
 <p align="center">
-  <img src="docs/screenshots/zh/demo-system-monitor.gif" alt="NookBox 系统监测动图演示：依次切换概览、CPU、内存、风扇、电源与 GPU 模块" width="860">
+  <img src="docs/screenshots/zh/demo-system-monitor.gif" alt="Trove 系统监测动图演示：依次切换概览、CPU、内存、风扇、电源与 GPU 模块" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/zh/system-status.jpg" alt="NookBox 菜单栏系统状态面板：显示 CPU、内存、磁盘、温度、风扇转速、网络速率、运行时长、保持唤醒、优化内存、一键清理与系统快捷控制" width="360">
+  <img src="docs/screenshots/zh/system-status.jpg" alt="Trove 菜单栏系统状态面板：显示 CPU、内存、磁盘、温度、风扇转速、网络速率、运行时长、保持唤醒、优化内存、一键清理与系统快捷控制" width="360">
   <br>
-  <img src="docs/screenshots/zh/system-monitor.jpg" alt="NookBox 系统监测概览：侧边栏模块、实时指标卡片、快捷系统控制、实时网络速率与菜单栏读数选择" width="900">
+  <img src="docs/screenshots/zh/system-monitor.jpg" alt="Trove 系统监测概览：侧边栏模块、实时指标卡片、快捷系统控制、实时网络速率与菜单栏读数选择" width="900">
   <br>
-  <img src="docs/screenshots/zh/fan-control.jpg" alt="NookBox 风扇模块：转速仪表、控制模式选择（自动、安静、均衡、性能、自定义）、应用模式按钮与核心温度传感器网格" width="900">
+  <img src="docs/screenshots/zh/fan-control.jpg" alt="Trove 风扇模块：转速仪表、控制模式选择（自动、安静、均衡、性能、自定义）、应用模式按钮与核心温度传感器网格" width="900">
 </p>
 
 ### 截图与标注
@@ -85,11 +85,11 @@
 从区域选区到完成标注：选区交互不打断节奏，任意标注都可重新选中、移动、缩放或以 `pt` 精细调整。
 
 <p align="center">
-  <img src="docs/screenshots/zh/demo-annotate.gif" alt="NookBox 标注演示：在截图上依次添加高亮、矩形、箭头、编号标注、文字标签与模糊马赛克" width="860">
+  <img src="docs/screenshots/zh/demo-annotate.gif" alt="Trove 标注演示：在截图上依次添加高亮、矩形、箭头、编号标注、文字标签与模糊马赛克" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/zh/annotation-editor.jpg" alt="NookBox 标注编辑器：编号标注、箭头、矩形高亮、文字标签、模糊马赛克与标注工具栏" width="900">
+  <img src="docs/screenshots/zh/annotation-editor.jpg" alt="Trove 标注编辑器：编号标注、箭头、矩形高亮、文字标签、模糊马赛克与标注工具栏" width="900">
 </p>
 
 ### 剪贴板历史：悬停预览与置顶标签页
@@ -97,7 +97,7 @@
 按 `⌥V` 打开剪贴板面板，搜索、按类型筛选并在粘贴前预览条目。**置顶**标签页让重要内容常驻顶部并显示实时计数；悬停即可预览完整文本或媒体，按 `⌘P` 置顶，双击自动粘贴到光标处。
 
 <p align="center">
-  <img src="docs/screenshots/zh/clipboard.jpg" alt="NookBox 剪贴板面板：全部、置顶、文本、图片、GIF、视频、文件筛选标签，搜索框，置顶条目，带缩略图的图片条目与悬停预览" width="720">
+  <img src="docs/screenshots/zh/clipboard.jpg" alt="Trove 剪贴板面板：全部、置顶、文本、图片、GIF、视频、文件筛选标签，搜索框，置顶条目，带缩略图的图片条目与悬停预览" width="720">
 </p>
 
 ### 智能启动台：模式标签、插件启动、变量命名与系统设置搜索
@@ -105,13 +105,13 @@
 按 `⇧Space`，输入触发词后按 `Space` 锁定模式标签，再按 `Return`（或 `⌘1`–`⌘9`）复制并自动粘贴到光标处。除了应用、文件、网址和系统设置外，还能直接搜索并独立窗口启动任意已启用的原生或 Web 插件。
 
 <p align="center">
-  <img src="docs/screenshots/zh/demo-launcher.gif" alt="NookBox 智能启动台动图演示：依次展示变量命名、颜色转换、Base64 编解码与时间戳转换" width="860">
+  <img src="docs/screenshots/zh/demo-launcher.gif" alt="Trove 智能启动台动图演示：依次展示变量命名、颜色转换、Base64 编解码与时间戳转换" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/zh/launcher.jpg" alt="NookBox 智能启动台为 coastal trail 生成五种变量命名样式" width="900">
+  <img src="docs/screenshots/zh/launcher.jpg" alt="Trove 智能启动台为 coastal trail 生成五种变量命名样式" width="900">
   <br>
-  <img src="docs/screenshots/zh/launcher-settings.jpg" alt="NookBox 智能启动台搜索 macOS 系统设置的隐私相关页面，列出隐私与安全各面板及 ⌘1–⌘5 快捷键" width="900">
+  <img src="docs/screenshots/zh/launcher-settings.jpg" alt="Trove 智能启动台搜索 macOS 系统设置的隐私相关页面，列出隐私与安全各面板及 ⌘1–⌘5 快捷键" width="900">
 </p>
 
 | 输入 | 效果 |
@@ -124,7 +124,7 @@
 | `ts ` + 时间戳或日期 | 转换 10/13 位 Unix 时间戳、ISO 8601（UTC）与本地时间 |
 | `random ` / `ip` | 生成姓名、邮箱、手机号、地址、证件号、UUID、密码，或读取本机 IPv4/IPv6 |
 | `/ ` + 关键词或路径 | 通过 Spotlight + 目录扫描搜索本地文件，或在访达中直接跳转路径 |
-| 应用名 / 拼音 / 首字母 | 直接启动应用（如 `wx` → 微信），包括 NookBox 运行期间新安装或下载的应用 |
+| 应用名 / 拼音 / 首字母 | 直接启动应用（如 `wx` → 微信），包括 Trove 运行期间新安装或下载的应用 |
 | `settings wifi` / `系统设置 键盘` / `隐私` | 按中文、英文、拼音、首字母或同义词搜索 macOS 系统设置面板、隐私与安全深层链接与第三方 `.prefPane`；`⌘1`–`⌘9` 直接跳转 |
 | 电源与会话操作 | 睡眠、锁屏、关闭显示器、关机、重启、退出登录、屏保、清空废纸篓 |
 
@@ -133,7 +133,7 @@
 把文件与图片转换为 PDF、重排页面，并原地编辑内容。点击文字可修改措辞、字号、颜色、粗体或斜体；点击图片可替换、移动、等比缩放、切换适应/填充裁切或删除；还能在页面上任意位置插入新文字或图片。
 
 <p align="center">
-  <img src="docs/screenshots/zh/pdf-editor.jpg" alt="NookBox PDF 内容编辑器：海岸考察笔记页面，已编辑的高亮文字行、右侧检查器与页面缩略图" width="900">
+  <img src="docs/screenshots/zh/pdf-editor.jpg" alt="Trove PDF 内容编辑器：海岸考察笔记页面，已编辑的高亮文字行、右侧检查器与页面缩略图" width="900">
 </p>
 
 > 文字与图片编辑通过采样背景色遮盖原区域再绘制新内容实现。导出的 PDF 底层文本层可能仍保留旧文字，但屏幕显示与打印效果与编辑结果一致。
@@ -143,7 +143,7 @@
 添加平铺、居中或四角文字水印与 Logo 水印，可调字号、旋转、颜色、透明度与间距。使用**智能无损**还原或**修补**模式对整图或刷选区域去除水印（修补适用于不透明覆盖）。
 
 <p align="center">
-  <img src="docs/screenshots/zh/watermark.jpg" alt="NookBox 图片水印工具箱：平铺红色水印预览与类型、文字、颜色、字号、旋转、位置、透明度、平铺间距控件" width="900">
+  <img src="docs/screenshots/zh/watermark.jpg" alt="Trove 图片水印工具箱：平铺红色水印预览与类型、文字、颜色、字号、旋转、位置、透明度、平铺间距控件" width="900">
 </p>
 
 ### 开发者工具箱与双运行时插件中心
@@ -151,17 +151,17 @@
 工具箱集成 **JSON 编辑器**（对象/数组折叠胶囊、`⌘F` 增量跳转、一键脱敏、AI 修复）、**Markdown 编辑器**（分栏实时预览、格式工具栏、大纲目录、导出 HTML/PDF）、**2/3 路代码与文本对比**、**编码转换**、**二维码生成**、**代码转换**与 **PDF / 水印工具**。所有功能均纳入统一**插件中心**管理，并额外内置 **8 款离线 Web 插件**，支持导入本地 `.nookplugin`/`.zip`/`.html` 或在线链接安装，在独立可置顶窗口中多开并行使用。
 
 <p align="center">
-  <img src="docs/screenshots/zh/toolbox.jpg" alt="NookBox JSON 编辑器：语法高亮、折叠胶囊、NookBox 搜索命中与 AI 修复 JSON" width="900">
+  <img src="docs/screenshots/zh/toolbox.jpg" alt="Trove JSON 编辑器：语法高亮、折叠胶囊、Trove 搜索命中与 AI 修复 JSON" width="900">
   <br>
-  <img src="docs/screenshots/zh/diff.jpg" alt="NookBox 三路代码与文本对比：左、中间基准、右三个窗格，行内高亮、差异结果与上一个/下一个跳转" width="900">
+  <img src="docs/screenshots/zh/diff.jpg" alt="Trove 三路代码与文本对比：左、中间基准、右三个窗格，行内高亮、差异结果与上一个/下一个跳转" width="900">
 </p>
 
 ### 本地表格、公式与文字 OCR
 
-左侧保留原始截图，右侧由 NookBox 重建结构化表格。可在**文字**、**表格**、**公式**模式间切换，复制 Markdown 或导出 CSV。临时取字可按 `⌥S` 静默 OCR，结果直接进入剪贴板并弹出小 HUD，无需打开工作区。
+左侧保留原始截图，右侧由 Trove 重建结构化表格。可在**文字**、**表格**、**公式**模式间切换，复制 Markdown 或导出 CSV。临时取字可按 `⌥S` 静默 OCR，结果直接进入剪贴板并弹出小 HUD，无需打开工作区。
 
 <p align="center">
-  <img src="docs/screenshots/zh/table-ocr.jpg" alt="NookBox 表格 OCR：左侧为原始截图，右侧为重建的 3 列表格" width="900">
+  <img src="docs/screenshots/zh/table-ocr.jpg" alt="Trove 表格 OCR：左侧为原始截图，右侧为重建的 3 列表格" width="900">
 </p>
 
 ### 多引擎与图片原位翻译
@@ -169,7 +169,7 @@
 可在 **Google 翻译**、**有道**、**百度**、**腾讯**、自定义 **AI 服务商**与 **Apple 翻译**之间即时切换。支持自动语言检测、8 种目标语言、合并换行、图片原位翻译与划词翻译浮窗。
 
 <p align="center">
-  <img src="docs/screenshots/zh/translate.jpg" alt="NookBox 翻译工作区：Google、Apple 与 AI 引擎并排对比" width="900">
+  <img src="docs/screenshots/zh/translate.jpg" alt="Trove 翻译工作区：Google、Apple 与 AI 引擎并排对比" width="900">
 </p>
 
 ### 强调色、偏好设置与内置自更新
@@ -177,19 +177,19 @@
 用 7 种强调色预设或自定义色轮与 Hex 输入实时换色。设置包含通用、快捷键、识字与翻译、截图与历史、效率工具、插件、系统监测七个标签页；可把任意面板钉在顶层、在浅色 / 深色 / 跟随系统之间切换、从 **4 种界面语言**中选择、挑选自定义菜单栏图标、把设置备份为 JSON，并在设置内直接检查带签名的 GitHub Releases 更新——下载经过 SHA-256 校验，有新版本时菜单栏图标、状态面板横幅与设置标签页均会亮起红点提示，升级后所有偏好都会保留。
 
 <p align="center">
-  <img src="docs/screenshots/zh/demo-accent.gif" alt="NookBox 强调色动图演示：设置窗口依次切换蓝、青、翠绿、琥珀、珊瑚、玫红与紫色" width="860">
+  <img src="docs/screenshots/zh/demo-accent.gif" alt="Trove 强调色动图演示：设置窗口依次切换蓝、青、翠绿、琥珀、珊瑚、玫红与紫色" width="860">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/zh/settings.jpg" alt="NookBox 通用偏好设置：权限、外观、界面语言、强调色选择器、菜单栏图标选项、菜单栏图标折叠设置与配置备份" width="900">
+  <img src="docs/screenshots/zh/settings.jpg" alt="Trove 通用偏好设置：权限、外观、界面语言、强调色选择器、菜单栏图标选项、菜单栏图标折叠设置与配置备份" width="900">
 </p>
 
 ## 安装与快速上手
 
-1. 从[最新发布](https://github.com/youcanyoudonocannobb/NookBox/releases/latest)下载 DMG，把 **NookBox.app** 拖入 `/Applications`。
-2. 启动 NookBox，点击菜单栏图标（或按 `⌥A`）开始截图；macOS 提示时授予**屏幕录制**权限。
+1. 从[最新发布](https://github.com/youcanyoudonocannobb/Trove/releases/latest)下载 DMG，把 **Trove.app** 拖入 `/Applications`。
+2. 启动 Trove，点击菜单栏图标（或按 `⌥A`）开始截图；macOS 提示时授予**屏幕录制**权限。
 3. 如需划词翻译、自动滚动截图、光标处自动粘贴或折叠图标未读红点，请授予**辅助功能**权限。
-4. 如需使用访达超级右键菜单，打开 **设置 → 效率工具 → 右键增强**，点击**系统设置**并启用 NookBox 的访达同步扩展。仅当希望在受保护文件夹中执行操作时才需要授予**完全磁盘访问**权限。
+4. 如需使用访达超级右键菜单，打开 **设置 → 效率工具 → 右键增强**，点击**系统设置**并启用 Trove 的访达同步扩展。仅当希望在受保护文件夹中执行操作时才需要授予**完全磁盘访问**权限。
 5. 如需在状态面板中一键开关蓝牙或直连已配对蓝牙设备，在首次使用时按系统提示授予**蓝牙**权限即可。
 
 > 左键点击菜单栏图标打开系统状态面板；右键（或 Ctrl+点击）打开经典工具菜单。风扇模式、**合盖不休眠**与**自动隐藏菜单栏**仅在应用设置时请求管理员授权。
@@ -218,4 +218,4 @@
 ## 开发与反馈
 
 使用 Swift 6、SwiftUI 与 AppKit 构建，零第三方依赖。
-[构建、测试与发布指南](docs/BUILDING.md) · [反馈问题](https://github.com/youcanyoudonocannobb/NookBox/issues) · [English README](README.en.md)
+[构建、测试与发布指南](docs/BUILDING.md) · [反馈问题](https://github.com/youcanyoudonocannobb/Trove/issues) · [English README](README.en.md)

@@ -276,7 +276,7 @@ enum SystemPowerExecutor {
             alert.alertStyle = .warning
             alert.messageText = L("需要自动化权限")
             alert.informativeText = String(
-                format: L("执行「%@」需要允许 NookBox 控制「%@」。请在「系统设置 > 隐私与安全性 > 自动化」中开启后重试。"),
+                format: L("执行「%@」需要允许 Trove 控制「%@」。请在「系统设置 > 隐私与安全性 > 自动化」中开启后重试。"),
                 action.title,
                 target
             )

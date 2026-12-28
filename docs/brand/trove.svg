@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- T3 clean Swiss-precision cerulean-to-cobalt gradient -->
+    <linearGradient id="tf-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38B6FF"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#2246C8"/>
+    </linearGradient>
+    <linearGradient id="tf-rim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0.24"/>
+    </linearGradient>
+    <linearGradient id="tf-w1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F2F7FF"/>
+    </linearGradient>
+    <linearGradient id="tf-w2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#E0ECFF" stop-opacity="0.74"/>
+    </linearGradient>
+    <linearGradient id="tf-w3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#DBEAFE" stop-opacity="0.68"/>
+    </linearGradient>
+    <linearGradient id="tf-gold" x1="10%" y1="5%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#FFF275"/>
+      <stop offset="48%" stop-color="#FFD02C"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <filter id="tf-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="22" stdDeviation="22" flood-color="#1E3A8A" flood-opacity="0.24"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#1E3A8A" flood-opacity="0.09"/>
+    </filter>
+    <filter id="tf-tile-sh" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#1E3A8A" flood-opacity="0.22"/>
+    </filter>
+    <filter id="tf-gem-sh" x="-35%" y="-35%" width="170%" height="170%">
+      <feDropShadow dx="0" dy="12" stdDeviation="15" flood-color="#D97706" flood-opacity="0.48"/>
+    </filter>
+    <clipPath id="tf-clip"><path d="M 285.40,100.00 L 738.60,100.00 C 864.67,100.00 924.00,159.33 924.00,285.40 L 924.00,738.60 C 924.00,864.67 864.67,924.00 738.60,924.00 L 285.40,924.00 C 159.33,924.00 100.00,864.67 100.00,738.60 L 100.00,285.40 C 100.00,159.33 159.33,100.00 285.40,100.00 Z"/></clipPath>
+  </defs>
+
+  <g filter="url(#tf-shadow)">
+    <path d="M 285.40,100.00 L 738.60,100.00 C 864.67,100.00 924.00,159.33 924.00,285.40 L 924.00,738.60 C 924.00,864.67 864.67,924.00 738.60,924.00 L 285.40,924.00 C 159.33,924.00 100.00,864.67 100.00,738.60 L 100.00,285.40 C 100.00,159.33 159.33,100.00 285.40,100.00 Z" fill="url(#tf-bg)"/>
+    <path d="M 287.05,103.00 L 736.95,103.00 C 862.10,103.00 921.00,161.90 921.00,287.05 L 921.00,736.95 C 921.00,862.10 862.10,921.00 736.95,921.00 L 287.05,921.00 C 161.90,921.00 103.00,862.10 103.00,736.95 L 103.00,287.05 C 103.00,161.90 161.90,103.00 287.05,103.00 Z" fill="none" stroke="url(#tf-rim)" stroke-width="4.5"/>
+  </g>
+
+  <g clip-path="url(#tf-clip)">
+    <g filter="url(#tf-tile-sh)">
+      <path d="M 347.24,276.00 L 478.76,276.00 C 527.20,276.00 550.00,298.80 550.00,347.24 L 550.00,478.76 C 550.00,527.20 527.20,550.00 478.76,550.00 L 347.24,550.00 C 298.80,550.00 276.00,527.20 276.00,478.76 L 276.00,347.24 C 276.00,298.80 298.80,276.00 347.24,276.00 Z" fill="url(#tf-w1)"/>
+      <path d="M 639.20,276.00 L 686.80,276.00 C 728.42,276.00 748.00,295.58 748.00,337.20 L 748.00,488.80 C 748.00,530.42 728.42,550.00 686.80,550.00 L 639.20,550.00 C 597.58,550.00 578.00,530.42 578.00,488.80 L 578.00,337.20 C 578.00,295.58 597.58,276.00 639.20,276.00 Z" fill="url(#tf-w2)"/>
+      <path d="M 337.20,578.00 L 488.80,578.00 C 530.42,578.00 550.00,597.58 550.00,639.20 L 550.00,686.80 C 550.00,728.42 530.42,748.00 488.80,748.00 L 337.20,748.00 C 295.58,748.00 276.00,728.42 276.00,686.80 L 276.00,639.20 C 276.00,597.58 295.58,578.00 337.20,578.00 Z" fill="url(#tf-w3)"/>
+    </g>
+
+    <g filter="url(#tf-gem-sh)">
+      <path d="M 635.80,578.00 L 690.20,578.00 C 729.50,578.00 748.00,596.50 748.00,635.80 L 748.00,690.20 C 748.00,729.50 729.50,748.00 690.20,748.00 L 635.80,748.00 C 596.50,748.00 578.00,729.50 578.00,690.20 L 578.00,635.80 C 578.00,596.50 596.50,578.00 635.80,578.00 Z" fill="url(#tf-gold)"/>
+      <path d="M 636.92,581.50 L 689.08,581.50 C 726.77,581.50 744.50,599.23 744.50,636.92 L 744.50,689.08 C 744.50,726.77 726.77,744.50 689.08,744.50 L 636.92,744.50 C 599.23,744.50 581.50,726.77 581.50,689.08 L 581.50,636.92 C 581.50,599.23 599.23,581.50 636.92,581.50 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.54" stroke-width="3.5"/>
+      <!-- Crisp 4-point spark centered at (663, 663) -->
+      <path d="M 663 616 C 667 646, 680 659, 710 663 C 680 667, 667 680, 663 710 C 659 680, 646 667, 616 663 C 646 659, 659 646, 663 616 Z"
+            fill="#FFFFFF" fill-opacity="0.96"/>
+    </g>
+  </g>
+</svg>

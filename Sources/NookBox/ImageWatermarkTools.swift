@@ -26,7 +26,7 @@ enum ImageWatermarkPlacement: String, CaseIterable, Identifiable {
 }
 
 struct ImageWatermarkConfig: Equatable {
-    var text: String = "NookBox"
+    var text: String = "Trove"
     var fontSize: CGFloat = 32
     var opacity: CGFloat = 0.28
     var angleDegrees: CGFloat = -30

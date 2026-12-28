@@ -50,12 +50,12 @@ struct ScreenCapturePermission {
     var detail: String {
         if isGranted { return "可以使用区域截图、截图翻译和区域录制。" }
         if requestAccepted {
-            return "系统已接受授权，但当前进程还不能访问屏幕。请重启 NookBox 后再试。"
+            return "系统已接受授权，但当前进程还不能访问屏幕。请重启 Trove 后再试。"
         }
         if captureWasDenied {
-            return "请在系统设置的“隐私与安全性 → 屏幕与系统音频录制”中开启“NookBox”。如果开关已经打开，请关闭后重新开启，再重启 NookBox。"
+            return "请在系统设置的“隐私与安全性 → 屏幕与系统音频录制”中开启“Trove”。如果开关已经打开，请关闭后重新开启，再重启 Trove。"
         }
-        return "点击“试一次截图”验证访问权限。若系统要求授权，请在“隐私与安全性 → 屏幕与系统音频录制”中开启“NookBox”。"
+        return "点击“试一次截图”验证访问权限。若系统要求授权，请在“隐私与安全性 → 屏幕与系统音频录制”中开启“Trove”。"
     }
 }
 

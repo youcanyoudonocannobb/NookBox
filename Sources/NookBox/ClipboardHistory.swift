@@ -1068,7 +1068,7 @@ final class ClipboardHistory: ObservableObject {
 
     private func ownedMediaURL(_ name: String) -> URL? {
         let file = URL(fileURLWithPath: name)
-        let prefixes = [AppIdentity.mediaFilePrefix, AppIdentity.legacyMediaFilePrefix]
+        let prefixes = [AppIdentity.mediaFilePrefix] + AppIdentity.legacyMediaFilePrefixes
         guard file.lastPathComponent == name,
               let prefix = prefixes.first(where: { name.hasPrefix($0) }),
               ["mp4", "gif"].contains(file.pathExtension),

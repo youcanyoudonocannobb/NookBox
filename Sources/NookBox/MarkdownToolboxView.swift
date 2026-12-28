@@ -19,7 +19,7 @@ struct MarkdownStats: Equatable {
 
 enum MarkdownDocumentTools {
     static let sampleDocument = """
-    # NookBox Markdown 工作台
+    # Trove Markdown 工作台
 
     欢迎使用内置的 **Markdown 查看与编写** 工具，支持分栏实时预览、大纲目录、格式工具栏、拖入 `.md` 文件打开，以及一键导出 HTML / PDF。
 

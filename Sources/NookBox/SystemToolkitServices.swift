@@ -673,7 +673,7 @@ enum SystemProcessMonitor {
     @MainActor
     static func terminate(entry: SystemProcessEntry, force: Bool) -> (ok: Bool, message: String) {
         guard !entry.isSystemProtected else {
-            return (false, L("系统核心进程或 NookBox 自身受保护，无法直接结束。"))
+            return (false, L("系统核心进程或 Trove 自身受保护，无法直接结束。"))
         }
         if let app = NSRunningApplication(processIdentifier: entry.pid) {
             let triggered = force ? app.forceTerminate() : app.terminate()

@@ -333,7 +333,7 @@ enum AppUpdateLogic {
         let download = selectAsset(from: payload.assets, arch: arch)
         let checksum = selectChecksumAsset(for: download, in: payload.assets)
         let title = (payload.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            ?? "NookBox \(remote.raw)"
+            ?? "Trove \(remote.raw)"
         let notes = (payload.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return AppUpdateRelease(
             version: remote.raw,
@@ -350,7 +350,7 @@ enum AppUpdateLogic {
 
 @MainActor
 final class AppUpdater: ObservableObject {
-    static let repository = "youcanyoudonocannobb/NookBox"
+    static let repository = "youcanyoudonocannobb/Trove"
     static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let releasesPageURL = URL(string: "https://github.com/\(repository)/releases")!
 
@@ -476,7 +476,7 @@ final class AppUpdater: ObservableObject {
         let currentBundleURL = Bundle.main.bundleURL.standardizedFileURL
         let expectedBundleID = Bundle.main.bundleIdentifier ?? "dev.nookbox.screenshot"
         let currentExecutableURL = Bundle.main.executableURL
-        let userAgent = "NookBox/\(currentVersion)"
+        let userAgent = "Trove/\(currentVersion)"
 
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -600,7 +600,7 @@ final class AppUpdater: ObservableObject {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.2"
-        request.setValue("NookBox/\(version)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Trove/\(version)", forHTTPHeaderField: "User-Agent")
         return request
     }
 

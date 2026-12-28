@@ -1219,7 +1219,7 @@ final class SystemStatusController: ObservableObject {
         releaseSleepAssertion()
 
         var assertionID: IOPMAssertionID = 0
-        let reason = "NookBox Keep Awake" as CFString
+        let reason = "Trove Keep Awake" as CFString
         let result = IOPMAssertionCreateWithName(
             kIOPMAssertionTypeNoDisplaySleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),

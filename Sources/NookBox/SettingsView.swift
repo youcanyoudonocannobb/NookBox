@@ -300,7 +300,7 @@ struct SettingsView: View {
     }
 
     private var headerBrandCluster: some View {
-        Text("NookBox")
+        Text("Trove")
             .font(.system(size: 15, weight: .bold))
             .tracking(-0.2)
             .foregroundStyle(Palette.ink)
@@ -314,7 +314,7 @@ struct SettingsView: View {
             MSnipThemeToggleButton(model: model, showsLabel: showsThemeLabel)
 
             Button {
-                if let url = URL(string: "https://github.com/youcanyoudonocannobb/NookBox") {
+                if let url = URL(string: "https://github.com/youcanyoudonocannobb/Trove") {
                     NSWorkspace.shared.open(url)
                 }
             } label: {
@@ -341,7 +341,7 @@ struct SettingsView: View {
     private var permissionHelp: some View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsSymbolTile(symbol: "lock.shield", accented: true, size: 40)
-            Text("允许 NookBox 访问屏幕").font(.system(size: 20, weight: .semibold))
+            Text("允许 Trove 访问屏幕").font(.system(size: 20, weight: .semibold))
             Text(model.screenPermission.detail).font(.system(size: 13))
                 .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             DraggableAppBundleBar(compact: true)
@@ -365,7 +365,7 @@ struct SettingsView: View {
             HStack {
                 Button("稍后", role: .cancel) { model.showsPermissionHelp = false }.buttonStyle(QuietButton())
                 Spacer()
-                Button("重启 NookBox") { model.restartApp?() }.buttonStyle(QuietButton())
+                Button("重启 Trove") { model.restartApp?() }.buttonStyle(QuietButton())
             }
         }
         .padding(26)
@@ -569,7 +569,7 @@ private struct SettingsDetailView: View {
                 SettingsSeparator()
                 SettingsToggle(
                     "开机自动启动",
-                    detail: model.launchAtLoginRequiresApproval ? "等待你在系统设置中允许 NookBox" : nil,
+                    detail: model.launchAtLoginRequiresApproval ? "等待你在系统设置中允许 Trove" : nil,
                     isOn: Binding(
                         get: { model.launchAtLoginEnabled || model.launchAtLoginRequiresApproval },
                         set: { model.setLaunchAtLogin($0) }
@@ -608,7 +608,7 @@ private struct SettingsDetailView: View {
         SettingsSection("菜单栏图标收起") {
             SettingsToggle(
                 "启用菜单栏图标收缩",
-                detail: "在 NookBox 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示",
+                detail: "在 Trove 图标紧左侧新增收缩/展开箭头，单击收起或展开其左侧图标；被收起的应用有新消息时箭头上会显示红点提示",
                 isOn: $model.menuBarCollapseEnabled
             )
             if model.menuBarCollapseEnabled {
@@ -619,7 +619,7 @@ private struct SettingsDetailView: View {
                     SettingsSeparator()
                     SettingsRow(
                         "需要先调整图标顺序",
-                        detail: "分隔线和箭头目前不在 NookBox 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 NookBox 图标左侧，再把想收起的图标拖到分隔线左侧。"
+                        detail: "分隔线和箭头目前不在 Trove 图标旁边，它们左侧没有可收起的图标。按住 ⌘ 把分隔线和箭头拖到 Trove 图标左侧，再把想收起的图标拖到分隔线左侧。"
                     ) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(Palette.warning)
@@ -629,7 +629,7 @@ private struct SettingsDetailView: View {
                     SettingsSeparator()
                     SettingsRow(
                         "需要辅助功能权限",
-                        detail: "macOS 27 起需要辅助功能权限来识别 NookBox 左侧的菜单栏图标（无需屏幕录制权限）。"
+                        detail: "macOS 27 起需要辅助功能权限来识别 Trove 左侧的菜单栏图标（无需屏幕录制权限）。"
                     ) {
                         Button("授权辅助功能") {
                             model.requestMenuBarCollapseAccessibility()
@@ -640,7 +640,7 @@ private struct SettingsDetailView: View {
                     SettingsSeparator()
                     SettingsRow(
                         "需要放入应用程序文件夹",
-                        detail: "macOS 27 要求从 /Applications 运行 NookBox，否则系统会在收起时隐藏 NookBox 自己的图标。"
+                        detail: "macOS 27 要求从 /Applications 运行 Trove，否则系统会在收起时隐藏 Trove 自己的图标。"
                     ) {
                         Button("打开应用程序") {
                             model.openApplicationsFolderForMenuBarCollapse()
@@ -830,7 +830,7 @@ private struct SettingsDetailView: View {
                         Text("当前版本")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Palette.ink)
-                        Text(verbatim: "NookBox \(updater.currentVersion) (\(updater.currentBuild))")
+                        Text(verbatim: "Trove \(updater.currentVersion) (\(updater.currentBuild))")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(Palette.secondaryInk)
                             .padding(.horizontal, 7)
@@ -1052,7 +1052,7 @@ private struct SettingsDetailView: View {
                     .disabled(isExportingConfiguration || isImportingConfiguration || pendingConfigurationImport != nil)
             }
             SettingsSeparator()
-            SettingsRow("导入配置", detail: "读取 NookBox 配置备份，确认后恢复设置") {
+            SettingsRow("导入配置", detail: "读取 Trove 配置备份，确认后恢复设置") {
                 Button("导入配置") { importConfiguration() }
                     .buttonStyle(QuietButton())
                     .disabled(isExportingConfiguration || isImportingConfiguration || pendingConfigurationImport != nil || model.isBusy)
@@ -1196,9 +1196,9 @@ private struct SettingsDetailView: View {
     private func importErrorDescription(_ error: Error) -> String {
         guard let error = error as? ConfigurationFileError else { return error.localizedDescription }
         switch error {
-        case .tooLarge: return L("配置文件超过 8 MB，请选择 NookBox 导出的 JSON 文件。")
-        case .invalidFormat: return L("这不是有效的 NookBox 配置备份。")
-        case .unsupportedVersion: return L("暂不支持此配置版本，请使用兼容版本的 NookBox。")
+        case .tooLarge: return L("配置文件超过 8 MB，请选择 Trove 导出的 JSON 文件。")
+        case .invalidFormat: return L("这不是有效的 Trove 配置备份。")
+        case .unsupportedVersion: return L("暂不支持此配置版本，请使用兼容版本的 Trove。")
         case .invalidData: return L("配置内容缺失或损坏，当前设置未更改。")
         case .invalidValue(let field): return "\(L("配置值无效"))：\(L(field))"
         }
@@ -2553,7 +2553,7 @@ private struct ConfigurationImportConfirmation: View {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                         previewRow("备份文件", pending.url.lastPathComponent)
                         previewRow("导出时间", pending.plan.configuration.exportedAt.formatted(date: .abbreviated, time: .shortened))
-                        previewRow("备份版本", "NookBox \(pending.plan.configuration.appVersion) (\(pending.plan.configuration.buildNumber))")
+                        previewRow("备份版本", "Trove \(pending.plan.configuration.appVersion) (\(pending.plan.configuration.buildNumber))")
                         previewRow("界面语言", pending.plan.appLanguage.nativeTitle)
                         previewRow("翻译引擎", pending.plan.provider.title)
                         previewRow("AI 接口", pending.plan.aiAPI.title)

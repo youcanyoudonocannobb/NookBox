@@ -76,7 +76,7 @@ struct SystemStatusPopoverView: View {
                 .shadow(color: Color.black.opacity(0.12), radius: 3, y: 1)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("NookBox")
+                Text("Trove")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(.primary)
                 Text(status.snapshot.hostName)

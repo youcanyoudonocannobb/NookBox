@@ -217,7 +217,7 @@ struct PDFToolboxView: View {
 
                     Button {
                         if let doc = editDocument {
-                            let base = editSourceURL?.deletingPathExtension().lastPathComponent ?? "NookBox-Edited"
+                            let base = editSourceURL?.deletingPathExtension().lastPathComponent ?? "Trove-Edited"
                             savePDFWithPanel(exportedDocument(doc), suggestedName: "\(base)-edited.pdf")
                         }
                     } label: {
@@ -1250,7 +1250,7 @@ struct PDFToolboxView: View {
         if convertItems.count == 1 {
             return convertItems[0].url.deletingPathExtension().lastPathComponent + ".pdf"
         }
-        return "NookBox-Converted.pdf"
+        return "Trove-Converted.pdf"
     }
 
     private func sendConvertedToEditor() {
@@ -1428,7 +1428,7 @@ struct PDFToolboxView: View {
             let source = exportedDocument(document)
             let indices = try PDFToolbox.parsePageRanges(extractRangeText, totalPages: source.pageCount)
             let extracted = try PDFToolbox.extractPages(from: source, zeroBasedIndices: indices)
-            let base = editSourceURL?.deletingPathExtension().lastPathComponent ?? "NookBox"
+            let base = editSourceURL?.deletingPathExtension().lastPathComponent ?? "Trove"
             savePDFWithPanel(extracted, suggestedName: "\(base)-pages.pdf")
         } catch {
             setStatus(error.localizedDescription, isError: true)

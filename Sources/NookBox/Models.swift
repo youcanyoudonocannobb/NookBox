@@ -950,7 +950,7 @@ enum OCRService {
                 domain: "dev.nookbox.ocr",
                 code: -1,
                 userInfo: [
-                    NSLocalizedDescriptionKey: L("系统文字识别引擎暂时异常，请重试或重启 NookBox。")
+                    NSLocalizedDescriptionKey: L("系统文字识别引擎暂时异常，请重试或重启 Trove。")
                 ]
             )
         }

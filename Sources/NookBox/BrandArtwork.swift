@@ -10,33 +10,53 @@ enum BrandArtwork {
         }
 
         let tint = tintHex.map { color(hex: $0) }
-        let background = tint?.blended(withFraction: 0.2, of: .black) ?? tint ?? .black
+        let primaryInk = tint ?? .black
+        let secondaryInk = (tint ?? .black).withAlphaComponent(0.84)
+
         let image = NSImage(size: size, flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             NSGraphicsContext.saveGraphicsState()
-            // Isolate the badge so the template's cutout never erases the surface behind it.
+            // Isolate the mark so the spark cutout never erases anything behind it.
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             defer {
                 context.endTransparencyLayer()
                 NSGraphicsContext.restoreGraphicsState()
             }
 
-            let side = min(rect.width, rect.height) * 8 / 9
-            let badge = NSRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
-            background.setFill()
-            NSBezierPath(roundedRect: badge, xRadius: side / 4, yRadius: side / 4).fill()
-
-            let markSide = side * 0.76
+            let side = min(rect.width, rect.height) * 0.88
             let transform = NSAffineTransform()
-            transform.translateX(by: rect.midX - markSide / 2, yBy: rect.midY - markSide / 2)
-            transform.scale(by: markSide / 100)
+            transform.translateX(by: rect.midX - side / 2, yBy: rect.midY - side / 2)
+            transform.scale(by: side / 100)
             transform.concat()
-            if tint == nil { context.setBlendMode(.clear) }
-            drawMark(leading: .white, trailing: .white)
+
+            // Golden-ratio 4-module Bento silhouette (y-up 0..100).
+            let tl = superellipsePath(in: NSRect(x: 4, y: 44, width: 52, height: 52), cornerRatio: 0.28)
+            let tr = superellipsePath(in: NSRect(x: 64, y: 44, width: 32, height: 52), cornerRatio: 0.38)
+            let bl = superellipsePath(in: NSRect(x: 4, y: 4, width: 52, height: 32), cornerRatio: 0.38)
+            let br = superellipsePath(in: NSRect(x: 64, y: 4, width: 32, height: 32), cornerRatio: 0.36)
+
+            primaryInk.setFill()
+            tl.fill()
+            secondaryInk.setFill()
+            tr.fill()
+            bl.fill()
+
+            primaryInk.setFill()
+            br.fill()
+
+            // Crisp 4-point spark centered at (80, 20) inside the bottom-right tile.
+            let spark = fourPointSparkPath(center: NSPoint(x: 80, y: 20), radius: 11.5, waist: 3.1)
+            if tint == nil {
+                context.setBlendMode(.clear)
+                NSColor.black.setFill()
+            } else {
+                NSColor.white.setFill()
+            }
+            spark.fill()
             return true
         }
         image.isTemplate = tintHex == nil
-        image.accessibilityDescription = "NookBox"
+        image.accessibilityDescription = "Trove"
         return image
     }
 
@@ -81,65 +101,165 @@ enum BrandArtwork {
             return true
         }
         image.isTemplate = false
-        image.accessibilityDescription = "NookBox"
+        image.accessibilityDescription = "Trove"
         return image
     }
 
-    private static func color(hex: String) -> NSColor {
+    private static func color(hex: String, alpha: CGFloat = 1) -> NSColor {
         let value = UInt64(hex, radix: 16) ?? 0
         return NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
                        green: CGFloat((value >> 8) & 255) / 255,
-                       blue: CGFloat(value & 255) / 255, alpha: 1)
+                       blue: CGFloat(value & 255) / 255,
+                       alpha: alpha)
     }
 
     static func drawAppIcon() {
-        let tileRect = NSRect(x: 64, y: 64, width: 896, height: 896)
-        let tile = NSBezierPath(roundedRect: tileRect, xRadius: 214, yRadius: 214)
+        // Apple HIG macOS icon grid: 824x824 continuous superellipse centered in 1024x1024.
+        let tileRect = NSRect(x: 100, y: 100, width: 824, height: 824)
+        let tile = superellipsePath(in: tileRect, cornerRatio: 0.225)
+
+        // Ambient icon drop shadow.
         NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = color(hex: "10252B").withAlphaComponent(0.26)
-        shadow.shadowOffset = NSSize(width: 0, height: -12)
-        shadow.shadowBlurRadius = 26
-        shadow.set()
-        color(hex: "10252B").setFill()
+        let outerShadow = NSShadow()
+        outerShadow.shadowColor = color(hex: "1E3A8A", alpha: 0.24)
+        outerShadow.shadowOffset = NSSize(width: 0, height: -20)
+        outerShadow.shadowBlurRadius = 36
+        outerShadow.set()
+        color(hex: "2246C8").setFill()
         tile.fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        NSGradient(starting: color(hex: "35585D"), ending: color(hex: "10252B"))?
-            .draw(in: tile, angle: -57)
-        let rim = NSBezierPath(roundedRect: tileRect.insetBy(dx: 3, dy: 3),
-                               xRadius: 211, yRadius: 211)
-        rim.lineWidth = 3
-        NSColor.white.withAlphaComponent(0.21).setStroke()
-        rim.stroke()
+        // Clean cerulean-to-cobalt gradient (top-left -> bottom-right).
+        NSGradient(colorsAndLocations:
+            (color(hex: "38B6FF"), 0.0),
+            (color(hex: "2563EB"), 0.55),
+            (color(hex: "2246C8"), 1.0)
+        )?.draw(in: tile, angle: -45)
 
+        // Hairline inner specular rim.
+        let rim = superellipsePath(in: tileRect.insetBy(dx: 3, dy: 3), cornerRatio: 0.225)
         NSGraphicsContext.saveGraphicsState()
-        let transform = NSAffineTransform()
-        transform.translateX(by: 192, yBy: 192)
-        transform.scale(by: 6.4)
-        transform.concat()
-        drawMark(leading: color(hex: "FFF5DD"), trailing: color(hex: "D7EE82"))
+        rim.addClip()
+        rim.lineWidth = 4.5
+        NSColor.white.withAlphaComponent(0.42).setStroke()
+        rim.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Golden-ratio 4-module Bento cluster (276..748 => 472x472, 28px gutter).
+        // AppKit coordinates are y-up: top row y=474..748, bottom row y=276..446.
+        let tlPath = superellipsePath(in: NSRect(x: 276, y: 474, width: 274, height: 274), cornerRatio: 0.26)
+        let trPath = superellipsePath(in: NSRect(x: 578, y: 474, width: 170, height: 274), cornerRatio: 0.36)
+        let blPath = superellipsePath(in: NSRect(x: 276, y: 276, width: 274, height: 170), cornerRatio: 0.36)
+        let brRect = NSRect(x: 578, y: 276, width: 170, height: 170)
+        let brPath = superellipsePath(in: brRect, cornerRatio: 0.34)
+        let brRim = superellipsePath(in: brRect.insetBy(dx: 3.5, dy: 3.5), cornerRatio: 0.34)
+
+        let tileShadow = NSShadow()
+        tileShadow.shadowColor = color(hex: "1E3A8A", alpha: 0.24)
+        tileShadow.shadowOffset = NSSize(width: 0, height: -12)
+        tileShadow.shadowBlurRadius = 22
+
+        drawShadowedGradient(path: tlPath, shadow: tileShadow,
+                             gradient: NSGradient(starting: .white, ending: color(hex: "F2F7FF")),
+                             angle: -90)
+        drawShadowedGradient(path: trPath, shadow: tileShadow,
+                             gradient: NSGradient(starting: NSColor.white.withAlphaComponent(0.88),
+                                                  ending: color(hex: "E0ECFF", alpha: 0.74)),
+                             angle: -45)
+        drawShadowedGradient(path: blPath, shadow: tileShadow,
+                             gradient: NSGradient(starting: NSColor.white.withAlphaComponent(0.82),
+                                                  ending: color(hex: "DBEAFE", alpha: 0.68)),
+                             angle: -45)
+
+        // Bottom-right sunlit amber-gold gem tile with soft warm glow.
+        let gemShadow = NSShadow()
+        gemShadow.shadowColor = color(hex: "D97706", alpha: 0.48)
+        gemShadow.shadowOffset = NSSize(width: 0, height: -12)
+        gemShadow.shadowBlurRadius = 26
+        drawShadowedGradient(path: brPath, shadow: gemShadow,
+                             gradient: NSGradient(colorsAndLocations:
+                                (color(hex: "FFF275"), 0.0),
+                                (color(hex: "FFD02C"), 0.48),
+                                (color(hex: "F59E0B"), 1.0)
+                             ),
+                             angle: -45)
+
+        brRim.lineWidth = 3.5
+        NSColor.white.withAlphaComponent(0.54).setStroke()
+        brRim.stroke()
+
+        // Pure-white 4-point spark centered at (663, 361) inside the golden tile.
+        let spark = fourPointSparkPath(center: NSPoint(x: 663, y: 361), radius: 47, waist: 13.5)
+        NSColor.white.withAlphaComponent(0.96).setFill()
+        spark.fill()
+    }
+
+    private static func drawShadowedGradient(path: NSBezierPath,
+                                             shadow: NSShadow,
+                                             gradient: NSGradient?,
+                                             angle: CGFloat) {
+        NSGraphicsContext.saveGraphicsState()
+        // Use a transparency layer so the drop shadow matches translucent frosted fills cleanly.
+        if let cgContext = NSGraphicsContext.current?.cgContext {
+            shadow.set()
+            cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+            gradient?.draw(in: path, angle: angle)
+            cgContext.endTransparencyLayer()
+        } else {
+            shadow.set()
+            gradient?.draw(in: path, angle: angle)
+        }
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    // The diagonal gap between the two halves stays open at menu bar size.
-    private static func drawMark(leading: NSColor, trailing: NSColor) {
-        let corner: [NSPoint] = [
-            .init(x: 7, y: 11), .init(x: 7, y: 89), .init(x: 26, y: 89),
-            .init(x: 53, y: 62), .init(x: 39, y: 48), .init(x: 26, y: 61), .init(x: 26, y: 11)
-        ]
-        for (rotated, ink) in [(false, leading), (true, trailing)] {
-            let points = rotated ? corner.map { NSPoint(x: 100 - $0.x, y: 100 - $0.y) } : corner
-            let piece = NSBezierPath()
-            piece.move(to: points[0])
-            for point in points.dropFirst() { piece.line(to: point) }
-            piece.close()
-            piece.lineJoinStyle = .round
-            piece.lineWidth = 2.4
-            ink.setFill()
-            ink.setStroke()
-            piece.fill()
-            piece.stroke()
-        }
+    /// Continuous Apple-style superellipse rounded rectangle.
+    private static func superellipsePath(in rect: NSRect, cornerRatio: CGFloat) -> NSBezierPath {
+        let s = min(rect.width, rect.height)
+        let c = s * cornerRatio
+        let k = c * 0.32
+        let x0 = rect.minX, y0 = rect.minY
+        let x1 = rect.maxX, y1 = rect.maxY
+
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: x0 + c, y: y0))
+        path.line(to: NSPoint(x: x1 - c, y: y0))
+        path.curve(to: NSPoint(x: x1, y: y0 + c),
+                   controlPoint1: NSPoint(x: x1 - k, y: y0),
+                   controlPoint2: NSPoint(x: x1, y: y0 + k))
+        path.line(to: NSPoint(x: x1, y: y1 - c))
+        path.curve(to: NSPoint(x: x1 - c, y: y1),
+                   controlPoint1: NSPoint(x: x1, y: y1 - k),
+                   controlPoint2: NSPoint(x: x1 - k, y: y1))
+        path.line(to: NSPoint(x: x0 + c, y: y1))
+        path.curve(to: NSPoint(x: x0, y: y1 - c),
+                   controlPoint1: NSPoint(x: x0 + k, y: y1),
+                   controlPoint2: NSPoint(x: x0, y: y1 - k))
+        path.line(to: NSPoint(x: x0, y: y0 + c))
+        path.curve(to: NSPoint(x: x0 + c, y: y0),
+                   controlPoint1: NSPoint(x: x0, y: y0 + k),
+                   controlPoint2: NSPoint(x: x0 + k, y: y0))
+        path.close()
+        return path
+    }
+
+    /// Sculpted 4-point star/spark centered at `center`.
+    private static func fourPointSparkPath(center: NSPoint, radius: CGFloat, waist: CGFloat) -> NSBezierPath {
+        let cx = center.x, cy = center.y
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: cx, y: cy + radius))
+        path.curve(to: NSPoint(x: cx + radius, y: cy),
+                   controlPoint1: NSPoint(x: cx + waist * 0.3, y: cy + waist),
+                   controlPoint2: NSPoint(x: cx + waist, y: cy + waist * 0.3))
+        path.curve(to: NSPoint(x: cx, y: cy - radius),
+                   controlPoint1: NSPoint(x: cx + waist, y: cy - waist * 0.3),
+                   controlPoint2: NSPoint(x: cx + waist * 0.3, y: cy - waist))
+        path.curve(to: NSPoint(x: cx - radius, y: cy),
+                   controlPoint1: NSPoint(x: cx - waist * 0.3, y: cy - waist),
+                   controlPoint2: NSPoint(x: cx - waist, y: cy - waist * 0.3))
+        path.curve(to: NSPoint(x: cx, y: cy + radius),
+                   controlPoint1: NSPoint(x: cx - waist, y: cy + waist * 0.3),
+                   controlPoint2: NSPoint(x: cx - waist * 0.3, y: cy + waist))
+        path.close()
+        return path
     }
 }

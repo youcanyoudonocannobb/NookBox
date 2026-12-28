@@ -2186,7 +2186,7 @@ struct ToolboxView: View {
         }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "NookBox-QRCode.png"
+        panel.nameFieldStringValue = "Trove-QRCode.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try data.write(to: url, options: .atomic)
@@ -2204,7 +2204,7 @@ struct ToolboxView: View {
         }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.svg]
-        panel.nameFieldStringValue = "NookBox-QRCode.svg"
+        panel.nameFieldStringValue = "Trove-QRCode.svg"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try svg.write(to: url, atomically: true, encoding: .utf8)
@@ -2357,7 +2357,7 @@ struct ToolboxView: View {
         guard !jsonText.isEmpty else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "NookBox.json"
+        panel.nameFieldStringValue = "Trove.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try jsonText.write(to: url, atomically: true, encoding: .utf8)

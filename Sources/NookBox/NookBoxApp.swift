@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "NookBox"
+        window.title = "Trove"
         window.toolbar = nil
         window.tabbingMode = .disallowed
         window.titlebarAppearsTransparent = true
@@ -1246,7 +1246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 backing: .buffered,
                 defer: false
             )
-            created.title = "NookBox · \(L("启动台"))"
+            created.title = "Trove · \(L("启动台"))"
             created.isReleasedWhenClosed = false
             created.isMovableByWindowBackground = true
             created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -1305,7 +1305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 backing: .buffered,
                 defer: false
             )
-            created.title = "NookBox · \(L("工具箱"))"
+            created.title = "Trove · \(L("工具箱"))"
             created.titleVisibility = .hidden
             created.titlebarAppearsTransparent = true
             created.titlebarSeparatorStyle = .none
@@ -1493,7 +1493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func requestSelectionAccess(for feature: String) {
         let alert = NSAlert()
         alert.messageText = "\(feature)需要辅助功能权限"
-        alert.informativeText = "NookBox 只读取当前应用中被选中的文字，不记录其他输入内容。请在随后的系统提示中点击「打开系统设置」并允许 NookBox。"
+        alert.informativeText = "Trove 只读取当前应用中被选中的文字，不记录其他输入内容。请在随后的系统提示中点击「打开系统设置」并允许 Trove。"
         alert.addButton(withTitle: "去授权")
         alert.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
@@ -1590,7 +1590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if clipboardWindow == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 650),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            panel.title = "NookBox · \(L("剪贴板"))"
+            panel.title = "Trove · \(L("剪贴板"))"
             panel.minSize = NSSize(width: 420, height: 400)
             panel.isReleasedWhenClosed = false
             panel.delegate = self
@@ -1625,7 +1625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 backing: .buffered,
                 defer: false
             )
-            created.title = "NookBox · \(L("快捷操作"))"
+            created.title = "Trove · \(L("快捷操作"))"
             created.titleVisibility = .hidden
             created.titlebarAppearsTransparent = true
             created.isReleasedWhenClosed = false
@@ -1735,7 +1735,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 NSApp.terminate(nil)
             } catch {
                 isRestarting = false
-                model.errorMessage = "无法重启 NookBox：\(error.localizedDescription)"
+                model.errorMessage = "无法重启 Trove：\(error.localizedDescription)"
                 showWorkspace()
             }
         }
@@ -1757,15 +1757,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func makeMenu() {
         let main = NSMenu()
-        let appItem = NSMenuItem(title: "NookBox", action: nil, keyEquivalent: "")
+        let appItem = NSMenuItem(title: "Trove", action: nil, keyEquivalent: "")
         let appMenu = NSMenu()
-        appMenu.addItem(menuItem("关于 NookBox", action: #selector(about)))
+        appMenu.addItem(menuItem("关于 Trove", action: #selector(about)))
         let updateItem = menuItem("检查更新…", action: #selector(checkForUpdates))
         appUpdateMenuItem = updateItem
         appMenu.addItem(updateItem)
         appMenu.addItem(menuItem("偏好设置…", action: #selector(preferences), key: ","))
         appMenu.addItem(.separator())
-        appMenu.addItem(menuItem("退出 NookBox", action: #selector(quit), key: "q"))
+        appMenu.addItem(menuItem("退出 Trove", action: #selector(quit), key: "q"))
         appItem.submenu = appMenu
         main.addItem(appItem)
         let fileItem = NSMenuItem()
@@ -1839,9 +1839,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             string: "\(L("你的 Mac 菜单栏工具箱"))\n\(L("截图、录制、翻译、剪贴板与访达工具。"))\n\n",
             attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]
         )
-        if let url = URL(string: "https://github.com/youcanyoudonocannobb/NookBox") {
+        if let url = URL(string: "https://github.com/youcanyoudonocannobb/Trove") {
             credits.append(NSAttributedString(
-                string: "GitHub  github.com/youcanyoudonocannobb/NookBox",
+                string: "GitHub  github.com/youcanyoudonocannobb/Trove",
                 attributes: [
                     .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                     .link: url
@@ -1849,7 +1849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ))
         }
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "NookBox",
+            .applicationName: "Trove",
             .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             .version: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
             .credits: credits
@@ -1901,7 +1901,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 item.button?.target = self
                 item.button?.action = #selector(toggleStatusPopoverFromStatsItem)
                 item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-                item.button?.toolTip = "NookBox · \(L("实时系统状态"))"
+                item.button?.toolTip = "Trove · \(L("实时系统状态"))"
                 statsStatusItem = item
             }
             statsStatusItem?.isVisible = true
@@ -2431,7 +2431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(updateItem)
         refreshUpdateMenuItems()
         menu.addItem(.separator())
-        menu.addItem(menuItem("退出 NookBox", action: #selector(quit), symbol: "power"))
+        menu.addItem(menuItem("退出 Trove", action: #selector(quit), symbol: "power"))
         return menu
     }
 
@@ -2511,19 +2511,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if showUnreadBadge {
             let summary = MenuBarCollapseState.unreadSummaryText(menuBarCollapse.unreadItems)
             button.toolTip = "\(L("有新消息"))：\(summary) · \(L("点击左侧箭头展开"))"
-            button.setAccessibilityLabel("NookBox \(L("菜单")) · \(L("有新消息"))")
+            button.setAccessibilityLabel("Trove \(L("菜单")) · \(L("有新消息"))")
         } else if let release {
-            button.toolTip = "NookBox · \(L("发现新版本")) v\(release.version)"
-            button.setAccessibilityLabel("NookBox \(L("菜单")) · \(L("发现新版本")) v\(release.version)")
+            button.toolTip = "Trove · \(L("发现新版本")) v\(release.version)"
+            button.setAccessibilityLabel("Trove \(L("菜单")) · \(L("发现新版本")) v\(release.version)")
         } else if paired {
             let toggleHint = menuBarCollapse.state.isCollapsed
                 ? L("点击左侧箭头展开已收起的图标")
                 : L("点击左侧箭头收起左侧图标")
-            button.toolTip = "NookBox · \(toggleHint)"
-            button.setAccessibilityLabel("NookBox \(L("菜单"))")
+            button.toolTip = "Trove · \(toggleHint)"
+            button.setAccessibilityLabel("Trove \(L("菜单"))")
         } else {
-            button.toolTip = "NookBox · \(L("菜单栏工具箱"))"
-            button.setAccessibilityLabel("NookBox \(L("菜单"))")
+            button.toolTip = "Trove · \(L("菜单栏工具箱"))"
+            button.setAccessibilityLabel("Trove \(L("菜单"))")
         }
     }
 
@@ -2662,10 +2662,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         for (pluginID, win) in pluginWindows {
             if let plugin = pluginManager.installedPlugin(id: pluginID) {
-                win.title = "NookBox · \(plugin.manifest.localizedName)"
+                win.title = "Trove · \(plugin.manifest.localizedName)"
             } else if let nativeID = NativePluginID(rawValue: pluginID),
                       let desc = pluginManager.nativeDescriptor(for: nativeID) {
-                win.title = "NookBox · \(desc.manifest.localizedName)"
+                win.title = "Trove · \(desc.manifest.localizedName)"
                 if !win.isVisible {
                     closePluginWindow(id: pluginID)
                 }
@@ -2797,7 +2797,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         dismissActiveCaptureForPanel()
         closeStatusPanel()
         if let existing = pluginWindows[id.rawValue] {
-            existing.title = "NookBox · \(descriptor.manifest.localizedName)"
+            existing.title = "Trove · \(descriptor.manifest.localizedName)"
             let pinned = pluginSessions[id.rawValue]?.isPinned ?? false
             presentManagedWindow(existing, pinned: pinned)
             return
@@ -2810,7 +2810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             backing: .buffered,
             defer: false
         )
-        created.title = "NookBox · \(descriptor.manifest.localizedName)"
+        created.title = "Trove · \(descriptor.manifest.localizedName)"
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.titlebarSeparatorStyle = .none
@@ -2851,7 +2851,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         closeStatusPanel()
         let key = descriptor.id
         if let existing = pluginWindows[key] {
-            existing.title = "NookBox · \(descriptor.manifest.localizedName)"
+            existing.title = "Trove · \(descriptor.manifest.localizedName)"
             let pinned = pluginSessions[key]?.isPinned ?? false
             presentManagedWindow(existing, pinned: pinned)
             return
@@ -2862,7 +2862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             pluginID: key,
             contentRect: NSRect(origin: .zero, size: size)
         )
-        created.title = "NookBox · \(descriptor.manifest.localizedName)"
+        created.title = "Trove · \(descriptor.manifest.localizedName)"
         created.delegate = self
         created.appearance = model.appearanceMode.nsAppearance
         created.backgroundColor = Palette.nsWindowBackground
@@ -2918,7 +2918,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         dismissActiveCaptureForPanel()
         closeStatusPanel()
         if let existing = pluginWindows[plugin.id] {
-            existing.title = "NookBox · \(plugin.manifest.localizedName)"
+            existing.title = "Trove · \(plugin.manifest.localizedName)"
             let pinned = pluginSessions[plugin.id]?.isPinned ?? false
             presentManagedWindow(existing, pinned: pinned)
             return
@@ -2929,7 +2929,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             pluginID: plugin.id,
             contentRect: NSRect(origin: .zero, size: size)
         )
-        created.title = "NookBox · \(plugin.manifest.localizedName)"
+        created.title = "Trove · \(plugin.manifest.localizedName)"
         created.delegate = self
         created.appearance = model.appearanceMode.nsAppearance
         created.backgroundColor = Palette.nsWindowBackground
@@ -3325,7 +3325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let panel = CaptureEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 760),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
-            panel.title = "NookBox · \(L("快速编辑"))"
+            panel.title = "Trove · \(L("快速编辑"))"
             panel.toolbar = nil
             panel.tabbingMode = .disallowed
             panel.titleVisibility = .hidden
@@ -3345,8 +3345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let text = model.isTextWorkspace
         if text { hideSettingsWindowIfUnpinned() }
-        editorWindow.title = model.editorMode == .recognition ? "NookBox · \(L("文字识别"))" :
-            (text ? "NookBox · \(L("翻译"))" : "NookBox · \(L("快速编辑"))")
+        editorWindow.title = model.editorMode == .recognition ? "Trove · \(L("文字识别"))" :
+            (text ? "Trove · \(L("翻译"))" : "Trove · \(L("快速编辑"))")
         editorWindow.minSize = text ? NSSize(width: model.editorMode == .recognition ? 640 : 620,
                                              height: model.editorMode == .recognition ? 460 : 420) :
             NSSize(width: AnnotationToolbar.minimumWidth, height: 400)
@@ -3617,7 +3617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let baseHeight = displayHeight + 72
         let panel = CaptureEditorWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: displayWidth, height: baseHeight)),
                              styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
-        panel.title = "NookBox · \(L("悬浮编辑"))"
+        panel.title = "Trove · \(L("悬浮编辑"))"
         panel.minSize = NSSize(width: min(AnnotationToolbar.minimumWidth, available.width - 24), height: 260)
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -3701,7 +3701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 if CGRequestPostEventAccess() { beginScrollCapture(.automatic, region: region) }
                 else {
                     PermissionDragCompanionController.shared.arm(for: .accessibility)
-                    model.notice = L("请在系统提示中点击「打开系统设置」并允许 NookBox，再选择自动长截图。")
+                    model.notice = L("请在系统提示中点击「打开系统设置」并允许 Trove，再选择自动长截图。")
                 }
             default: break
             }
@@ -3791,7 +3791,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let panelSize = CGSize(width: 260, height: min(560, visible.height - 24))
         let panel = ScrollCapturePanel(contentRect: CGRect(origin: .zero, size: panelSize),
                                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "NookBox · \(L(mode.title))"
+        panel.title = "Trove · \(L(mode.title))"
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hidesOnDeactivate = false
@@ -3888,7 +3888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let initialWidth: CGFloat = format == .video ? 430 : 374
         let bar = ScrollCapturePanel(contentRect: CGRect(x: 0, y: 0, width: initialWidth, height: 42),
                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        bar.title = "NookBox · \(L("录制"))"
+        bar.title = "Trove · \(L("录制"))"
         bar.backgroundColor = .clear
         bar.isOpaque = false
         bar.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
@@ -4193,7 +4193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let panel = PinnedPanel(contentRect: frame,
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         func title(for width: CGFloat) -> String {
-            "NookBox · \(L("贴图")) · \(Int((width / max(1, baseWidth) * 100).rounded()))%"
+            "Trove · \(L("贴图")) · \(Int((width / max(1, baseWidth) * 100).rounded()))%"
         }
         panel.title = title(for: frame.width)
         panel.isOpaque = false
@@ -4416,7 +4416,7 @@ private final class PinnedImageView: NSView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("NookBox · \(L("贴图"))")
+        setAccessibilityLabel("Trove · \(L("贴图"))")
         addSubview(closeButton)
         addSubview(opacityButton)
         addSubview(opacityPanel)
