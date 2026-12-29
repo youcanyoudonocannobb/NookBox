@@ -72,12 +72,44 @@ struct SystemAndMarkdownChecks {
         _ = SystemWiFiControls.read()
         _ = SystemBluetoothControls.read()
 
+        // 7. AppleScript error classification (user cancel, automation denied, fallback)
+        precondition(SystemDisplayControls.appleScriptFailureMessage(nil, fallback: "fallback") == nil)
+        let canceled: NSDictionary = [NSAppleScript.errorNumber: NSNumber(value: -128)]
+        precondition(SystemDisplayControls.appleScriptFailureMessage(canceled, fallback: "fallback") == nil)
+        let denied: NSDictionary = [NSAppleScript.errorNumber: NSNumber(value: -1743)]
+        let deniedMsg = SystemDisplayControls.appleScriptFailureMessage(denied, fallback: "fallback")
+        precondition(deniedMsg?.contains("System Events") == true, "Expected System Events permission hint, got \(deniedMsg ?? "nil")")
+        let generic: NSDictionary = [NSAppleScript.errorNumber: NSNumber(value: -10000)]
+        precondition(SystemDisplayControls.appleScriptFailureMessage(generic, fallback: "fallback") == "fallback")
+
+        // 8. Text case & Chinese financial RMB uppercase conversion
+        precondition(TextCaseTransformer.convert("hello World", style: .uppercase) == "HELLO WORLD")
+        precondition(TextCaseTransformer.convert("Hello WORLD", style: .lowercase) == "hello world")
+        precondition(TextCaseTransformer.convert("hello world_test", style: .titleCase) == "Hello World_Test")
+        precondition(TextCaseTransformer.convert("hELLO WORLD. how ARE you?", style: .sentenceCase) == "Hello world. How are you?")
+        precondition(TextCaseTransformer.convert("Hello World", style: .swapCase) == "hELLO wORLD")
+        precondition(TextCaseTransformer.toChineseRMB("1234.56") == "壹仟贰佰叁拾肆元伍角陆分")
+        precondition(TextCaseTransformer.toChineseRMB("10000") == "壹万元整")
+        precondition(TextCaseTransformer.toChineseRMB("10050.08") == "壹万零伍拾元零捌分")
+        precondition(TextCaseTransformer.toChineseRMB("0") == "零元整")
+        precondition(TextCaseTransformer.toChineseRMB("0.05") == "伍分")
+        precondition(TextCaseTransformer.toChineseRMB("-88.5") == "负捌拾捌元伍角")
+        precondition(TextCaseTransformer.toChineseRMB("hello") == nil)
+        let inline1 = TextCaseTransformer.parseInlineCommand("dx hello world")
+        precondition(inline1?.preferred == .uppercase && inline1?.input == "hello world")
+        let inline2 = TextCaseTransformer.parseInlineCommand("xx HELLO")
+        precondition(inline2?.preferred == .lowercase && inline2?.input == "HELLO")
+        let inline3 = TextCaseTransformer.parseInlineCommand("金额大写 1234.56")
+        precondition(inline3?.preferred == .chineseRMB && inline3?.input == "1234.56")
+
         print("PASS process_ps_parsing_and_protection")
         print("PASS process_sorting_memory_cpu_pid_name")
         print("PASS process_search_filtering")
         print("PASS markdown_heading_extraction")
         print("PASS markdown_stats_and_html_export")
         print("PASS quick_system_controls_audio_input_wifi_bt")
-        print("6/6 System & Markdown checks passed")
+        print("PASS applescript_error_classification")
+        print("PASS text_case_and_chinese_rmb_conversion")
+        print("8/8 System & Markdown checks passed")
     }
 }

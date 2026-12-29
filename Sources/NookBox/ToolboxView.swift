@@ -1865,16 +1865,16 @@ struct ToolboxView: View {
                                 qrForegroundHex = preset.foregroundHex
                                 qrBackgroundHex = preset.backgroundHex
                             } label: {
-                                Circle()
-                                    .fill(Color(nsColor: NSColor(hex: preset.foregroundHex)))
-                                    .frame(width: 18, height: 18)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(active ? Palette.accent : Palette.line, lineWidth: active ? 2 : 1)
-                                            .padding(-2.5)
-                                    )
-                                    .frame(width: 24, height: 24)
-                                    .contentShape(Circle())
+                                ZStack {
+                                    Circle()
+                                        .fill(Color(nsColor: NSColor(hex: preset.foregroundHex)))
+                                        .frame(width: 18, height: 18)
+                                    Circle()
+                                        .strokeBorder(active ? Palette.accent : Palette.line, lineWidth: active ? 2 : 1)
+                                        .frame(width: 24, height: 24)
+                                }
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
                             }
                             .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
                             .help(L(preset.title))

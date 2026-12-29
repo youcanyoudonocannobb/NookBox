@@ -24,12 +24,14 @@ struct QuickActionsView: View {
 
     @StoredState private var generatedValues: [RandomDataType: String] = [:]
     @StoredState private var dataSearch = ""
+    @StoredState private var caseInput = ""
     @StoredState private var customValues: [UUID: String] = [:]
     @StoredState private var variableSamples: [UUID: String] = [:]
     @StoredState private var copiedKey: String?
     @StoredState private var copyFeedbackTask: Task<Void, Never>?
     @StoredState private var activeSheet: SheetRoute?
     @FocusState private var dataSearchFocused: Bool
+    @FocusState private var caseInputFocused: Bool
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -54,6 +56,7 @@ struct QuickActionsView: View {
                 }
                 customActionsSection
                 variablesSection
+                caseConversionSection
 
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
@@ -322,6 +325,116 @@ struct QuickActionsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Palette.line))
+    }
+
+    private var caseConversionSection: some View {
+        let trimmed = caseInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let conversions = TextCaseTransformer.allConversions(for: trimmed)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                sectionTitle(L("大小写转换"), detail: L("全大写 / 全小写 / 首字母与句首大写 / 反转，输入数字自动生成中文金额大写"))
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    Button {
+                        if let pasted = NSPasteboard.general.string(forType: .string) {
+                            caseInput = pasted
+                        }
+                    } label: {
+                        Label(L("粘贴"), systemImage: "doc.on.clipboard")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 9)
+                            .frame(height: 26)
+                            .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).stroke(Palette.line))
+                            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    }
+                    .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6.5))
+
+                    if !caseInput.isEmpty {
+                        Button {
+                            caseInput = ""
+                        } label: {
+                            Label(L("清空"), systemImage: "xmark")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Palette.secondaryInk)
+                                .padding(.horizontal, 9)
+                                .frame(height: 26)
+                                .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).stroke(Palette.line))
+                                .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                        }
+                        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6.5))
+                    }
+                }
+            }
+
+            InputBoxSurface(cornerRadius: 8, minHeight: 36, horizontalPadding: 10,
+                            focused: caseInputFocused, fillColor: Palette.panel,
+                            onTapFocus: { caseInputFocused = true }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "textformat")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(caseInputFocused ? Palette.accent : Palette.muted)
+                    TextField(L("输入待转换文本或数字，例如：hello World 或 1234.56"), text: $caseInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .focused($caseInputFocused)
+                }
+            }
+
+            if conversions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach([TextCaseStyle.uppercase, .lowercase, .titleCase, .sentenceCase, .swapCase, .chineseRMB]) { style in
+                        Text("\(L(style.title)) · \(style.badge)")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(Palette.panel, in: Capsule())
+                            .overlay(Capsule().stroke(Palette.line, lineWidth: 0.75))
+                    }
+                }
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 220, maximum: 380), spacing: 8)],
+                    spacing: 8
+                ) {
+                    ForEach(conversions) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: item.style.symbol)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Palette.accent)
+                                    .frame(width: 22, height: 22)
+                                    .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                Text(L(item.style.title))
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(item.style.badge)
+                                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Palette.muted)
+                                    .padding(.horizontal, 5)
+                                    .frame(height: 16)
+                                    .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                Spacer(minLength: 4)
+                                copyButton(item.value, key: "case.\(item.style.id)")
+                            }
+                            Text(item.value)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(2)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Palette.line))
+                    }
+                }
+            }
+        }
     }
 
     private func randomDataCard(_ type: RandomDataType) -> some View {

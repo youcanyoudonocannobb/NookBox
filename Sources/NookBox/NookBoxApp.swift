@@ -244,6 +244,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let support = model.store?.directory ?? AppIdentity.supportDirectoryURL
         clipboard = ClipboardHistory(directory: support.appendingPathComponent("Clipboard", isDirectory: true))
+        SystemPowerExecutor.onFeedback = { [weak self] feedback in
+            let tone: StatusToastTone
+            let duration: Duration
+            switch feedback.tone {
+            case .success:
+                tone = .success
+                duration = .milliseconds(1800)
+            case .info:
+                tone = .info
+                duration = .milliseconds(2200)
+            case .warning:
+                tone = .warning
+                duration = .milliseconds(3200)
+            }
+            self?.showStatusToast(title: feedback.title, detail: feedback.detail, tone: tone, duration: duration)
+        }
+        finderActions.onStatusToast = { [weak self] title, detail, isWarning in
+            self?.showStatusToast(
+                title: title,
+                detail: detail,
+                tone: isWarning ? .warning : .info,
+                duration: .milliseconds(isWarning ? 3200 : 2200)
+            )
+        }
         NSApp.appearance = model.appearanceMode.nsAppearance
         makeMenu()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
@@ -976,21 +1000,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func showSelectionCopyTimeout() {
-        let alert = NSAlert()
-        alert.messageText = L("剪贴板响应超时")
-        alert.informativeText = L("当前应用或远程桌面可能禁止复制，已自动跳过以避免卡死。可改用「截图翻译」或「OCR 识别」。")
-        alert.addButton(withTitle: L("知道了"))
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        showStatusToast(
+            title: L("剪贴板响应超时"),
+            detail: L("当前应用或远程桌面可能禁止复制，可改用「截图翻译」或「OCR 识别」。"),
+            tone: .warning,
+            duration: .milliseconds(3000)
+        )
     }
 
     private func showNoSelectedText() {
-        let alert = NSAlert()
-        alert.messageText = L("没有读取到选中的文字")
-        alert.informativeText = L("当前应用未提供可读取的选区。也可以复制文字后使用「翻译剪贴板」。")
-        alert.addButton(withTitle: L("知道了"))
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        showStatusToast(
+            title: L("没有读取到选中的文字"),
+            detail: L("当前应用未提供可读取的选区，可复制后使用「翻译剪贴板」。"),
+            tone: .info,
+            duration: .milliseconds(2600)
+        )
     }
 
     private func presentSelectionTranslation(_ selection: SelectedTextSelection, from source: NSRunningApplication?) {
@@ -2690,7 +2714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func handleNativePluginToggled(_ id: NativePluginID, enabled: Bool) {
         switch id {
-        case .json, .markdown, .encoding, .qrcode, .pdf, .watermark, .codeConvert:
+        case .json, .markdown, .encoding, .qrcode, .pdf, .watermark, .codeConvert, .identityGenerator:
             if !enabled {
                 closePluginWindow(id: id.rawValue)
             }
@@ -2772,6 +2796,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .systemMonitor:
             guard let descriptor = pluginManager.nativeDescriptor(for: id) else { return }
             openStandaloneSystemMonitorWindow(descriptor: descriptor)
+        case .identityGenerator:
+            guard let descriptor = pluginManager.nativeDescriptor(for: id) else { return }
+            openStandaloneIdentityStudioWindow(descriptor: descriptor)
         case .clipboard:
             showClipboardWindow()
         case .quickActions:
@@ -2884,6 +2911,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     guard let self else { return }
                     self.desktopOrganizer.toggleDesktopIconsVisibility()
                     self.model.desktopIconsHidden = self.desktopOrganizer.areIconsHidden
+                }
+            )
+            .environment(\.locale, model.appLanguage.locale)
+        )
+        created.center()
+        cascadePluginWindow(created)
+        pluginWindows[key] = created
+        presentManagedWindow(created, pinned: false)
+    }
+
+    private func openStandaloneIdentityStudioWindow(descriptor: NativePluginDescriptor) {
+        dismissActiveCaptureForPanel()
+        closeStatusPanel()
+        let key = descriptor.id
+        if let existing = pluginWindows[key] {
+            existing.title = "Trove · \(descriptor.manifest.localizedName)"
+            let pinned = pluginSessions[key]?.isPinned ?? false
+            presentManagedWindow(existing, pinned: pinned)
+            return
+        }
+
+        let size = descriptor.manifest.preferredWindowSize
+        let created = PluginWindow(
+            pluginID: key,
+            contentRect: NSRect(origin: .zero, size: size)
+        )
+        created.title = "Trove · \(descriptor.manifest.localizedName)"
+        created.delegate = self
+        created.appearance = model.appearanceMode.nsAppearance
+        created.backgroundColor = Palette.nsWindowBackground
+        created.minSize = descriptor.manifest.minimumWindowSize
+
+        let session = PluginRuntimeSession()
+        pluginSessions[key] = session
+        created.contentView = NSHostingView(
+            rootView: StandaloneIdentityStudioPluginView(
+                descriptor: descriptor,
+                model: model,
+                session: session,
+                onTogglePin: { [weak self, weak created] pinned in
+                    guard let self, let created else { return }
+                    self.applyWindowPinState(created, pinned: pinned)
                 }
             )
             .environment(\.locale, model.appLanguage.locale)
@@ -4698,6 +4767,13 @@ extension AppDelegate {
     }
 
     func showCopyConfirmationToast(title: String, detail: String?) {
+        showStatusToast(title: title, detail: detail, tone: .success, duration: .milliseconds(1600))
+    }
+
+    func showStatusToast(title: String,
+                         detail: String?,
+                         tone: StatusToastTone = .info,
+                         duration: Duration = .milliseconds(2200)) {
         colorToastTask?.cancel()
         let panel: NSPanel
         if let existing = colorToastPanel {
@@ -4721,7 +4797,7 @@ extension AppDelegate {
         }
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
         panel.appearance = model.appearanceMode.nsAppearance
-        let hostingView = NSHostingView(rootView: SimpleStatusToastView(title: title, detail: detail))
+        let hostingView = NSHostingView(rootView: SimpleStatusToastView(title: title, detail: detail, tone: tone))
         hostingView.layoutSubtreeIfNeeded()
         let fitted = hostingView.fittingSize
         panel.contentView = hostingView
@@ -4737,7 +4813,7 @@ extension AppDelegate {
         panel.orderFrontRegardless()
 
         colorToastTask = Task { @MainActor [weak self, weak panel] in
-            try? await Task.sleep(for: .milliseconds(1600))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let panel else { return }
             await NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.22
@@ -4752,15 +4828,38 @@ extension AppDelegate {
     }
 }
 
+enum StatusToastTone {
+    case success
+    case info
+    case warning
+
+    var symbolName: String {
+        switch self {
+        case .success: return "checkmark.circle.fill"
+        case .info: return "info.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .success: return Palette.success
+        case .info: return Palette.accent
+        case .warning: return Color(red: 0.94, green: 0.58, blue: 0.12)
+        }
+    }
+}
+
 private struct SimpleStatusToastView: View {
     let title: String
     let detail: String?
+    var tone: StatusToastTone = .success
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: tone.symbolName)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(tone.color)
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
@@ -4769,9 +4868,10 @@ private struct SimpleStatusToastView: View {
                     Text(detail)
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 260, alignment: .leading)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 300, alignment: .leading)
                 }
             }
         }

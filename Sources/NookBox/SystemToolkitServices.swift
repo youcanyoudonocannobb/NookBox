@@ -116,6 +116,10 @@ enum SystemDisplayControls {
     }
 
     static func toggleMenuBarAutoHide() -> Bool {
+        toggleMenuBarAutoHideResult().0
+    }
+
+    static func toggleMenuBarAutoHideResult() -> (Bool, String?) {
         let script = """
         tell application "System Events"
             tell dock preferences
@@ -125,7 +129,23 @@ enum SystemDisplayControls {
         """
         var errorInfo: NSDictionary?
         NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
-        return errorInfo == nil
+        if let errorInfo {
+            let message = appleScriptFailureMessage(errorInfo, fallback: L("无法切换菜单栏自动隐藏"))
+            return (false, message)
+        }
+        return (true, nil)
+    }
+
+    /// Translates an AppleScript error dictionary into a concise user-facing notice,
+    /// returning `nil` when there is no error or when the user explicitly canceled (`-128`).
+    static func appleScriptFailureMessage(_ errorInfo: NSDictionary?, fallback: String) -> String? {
+        guard let errorInfo else { return nil }
+        let code = (errorInfo[NSAppleScript.errorNumber] as? NSNumber)?.intValue ?? 0
+        if code == -128 { return nil }
+        if code == -1743 {
+            return L("需要允许控制「System Events」的自动化权限")
+        }
+        return fallback
     }
 
     static func isLidSleepDisabled() -> Bool {

@@ -2,6 +2,38 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.4.1] - 2026-12-29
+
+### 中文
+
+#### 新功能
+- **新增独立内置插件「身份·企业·地址生成器」**（与「快捷操作」随机数据完全独立，支持在启动台输入 `身份证` / `公司` / `地址` / `sfz` / `gs` / `dz` 独立窗口打开）：
+  - 内置全国 31 个大陆省/直辖市/自治区及港澳台真实 **GB/T 2260 六位区划码、邮编与城市区号**，支持省 → 市 → 区/县三级联动。
+  - **15 种多地区合规身份证**：涵盖中国大陆 18 位（`GB 11643-1999 MOD 11-2`）、香港 `HKID`（`MOD-11`）、澳门 `BIR`、台湾国民身份证（`MOI MOD-10`）、港澳台居民居住证（`810000` / `820000` / `830000`）、2023 版外国人永居五星卡，以及美国 `SSN`、新加坡 `NRIC/FIN`、日本 `My Number`、韩国 `RRN`、英国 `NINO`、德国 `Steuer-ID`（`ISO 7064 MOD 11,10`）、马来西亚 `MyKad`，严格按官方校验算法生成；支持直接键入年龄段、一键快捷年龄段及精确「指定生日」模式。
+  - **公司企业与省市区地址**：按所选省市区生成公司全称、通过 `GB 32100-2015 MOD-31` 校验的 18 位统一社会信用代码、注册地址、带城市区号电话、Luhn 对公账号与收货地址，支持批量生成、单字段复制、JSON 导出及内置实时号码校验器。
+- **新增「大小写转换」快捷操作（快捷操作面板 + 启动台）**：
+  - 支持 **全大写（UPPER）**、**全小写（lower）**、**首字母大写（Title）**、**句首大写（Sentence）**、**大小写反转（sWAP）**，输入数字金额时自动附加 **中文财务金额大写**（如 `1234.56` → `壹仟贰佰叁拾肆元伍角陆分`）。
+  - 启动台支持行内触发（如 `dx hello world`、`xx HELLO`、`金额大写 1234.56`）及模式标签（`case` / `dxx` / `大小写` + 空格，留空时自动预览当前剪贴板内容）。
+
+#### 修复与体验优化
+- **修复废纸篓为空报错与弹窗阻塞全局截图**：清空废纸篓前先检查项目数量，为空时直接以轻量悬浮 Toast 提示「废纸篓已经是空的」，不再触发 Finder `-10000` 报错；将关机/重启/退出登录/清空废纸篓及自动化权限弹窗升级为非模态浮窗，并将划词翻译无选区/超时、访达右键报错等改为非阻塞 Toast，彻底消除弹窗期间无法使用 `⌥A` 截图与快捷键的问题；同步优化深色模式、隐藏 Dock 与自动隐藏菜单栏的 System Events 权限提示。
+- **修复二维码生成器配色圆点外圈偏移**：配色预设圆点改用同心 `ZStack` + `.strokeBorder` 渲染，消除偶数容器内奇数边距导致的亚像素偏移。
+
+### English
+
+#### New Features
+- **New Standalone Native Plugin — Identity, Company & Address Studio** (separate from Quick Actions random data; launchable from Launcher via `identity` / `company` / `address` / `sfz` / `gs` / `dz`):
+  - Built-in 3-level Province → City → District selector covering 31 Mainland provinces plus HK/MO/TW with authentic **GB/T 2260 6-digit codes, postal codes, and phone area codes**.
+  - **15 Officially Validated Identity Formats**: Mainland China 18-digit (`GB 11643-1999 MOD 11-2`), Hong Kong `HKID` (`MOD-11`), Macau `BIR`, Taiwan National ID (`MOI MOD-10`), HK/MO/TW Residence Permits (`810000`/`820000`/`830000`), China Foreign Permanent Resident Card (2023 Five-Star Card), US `SSN`, Singapore `NRIC/FIN`, Japan `My Number`, Korea `RRN`, UK `NINO`, Germany `Steuer-ID` (`ISO 7064 MOD 11,10`), and Malaysia `MyKad`, with editable age ranges, one-click age presets, and exact birth date mode.
+  - **Region-Linked Company & Address Generator**: Generates company names, `GB 32100-2015 MOD-31` verified 18-character USCC tax codes, registered addresses, area-coded phones, Luhn bank accounts, and shipping addresses with batch export (plain text & JSON) plus a built-in live ID/USCC validator.
+- **New Case Converter Quick Action (Quick Actions Panel & Launcher)**:
+  - Converts text to **UPPERCASE**, **lowercase**, **Title Case**, **Sentence case**, and **Swap Case**, plus automatic **Chinese financial RMB uppercase** for numeric amounts (e.g. `1234.56` → `壹仟贰佰叁拾肆元伍角陆分`).
+  - Works inline in Launcher (`dx ...`, `xx ...`, `case ...`) or as a space-triggered mode tag (`case ` — automatically previews the current clipboard when left empty).
+
+#### Fixes & Polish
+- **Empty Trash preflight & non-blocking system dialogs**: Checks Trash item count before prompting—when empty, displays a non-blocking Toast (`Trash is already empty`) instead of triggering Finder's `-10000` error. Converted destructive system confirmations and automation permission prompts to non-modal floating panels and moved selection-translation/Finder status notices to non-blocking Toasts so global hotkeys (`⌥A` screenshots) never freeze while prompts are open. Improved System Events automation error reporting for Dark Mode, Dock auto-hide, and menu bar auto-hide toggles.
+- **QR Code color swatch ring alignment**: Replaced negative-padded stroke with concentric `ZStack` + `.strokeBorder` to eliminate subpixel offset on active color presets.
+
 ## [v0.4.0] - 2026-12-28
 
 ### 中文

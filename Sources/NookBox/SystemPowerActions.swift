@@ -185,27 +185,113 @@ enum SystemPowerAction: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+struct SystemPowerFeedback: Equatable, Sendable {
+    enum Tone: Equatable, Sendable {
+        case success
+        case info
+        case warning
+    }
+
+    let title: String
+    let detail: String?
+    let tone: Tone
+}
+
 enum SystemPowerExecutionResult: Equatable, Sendable {
     case succeeded
+    case alreadyEmpty
+    case canceled
     case permissionDenied(target: String)
     case failed(message: String)
 }
 
+enum TrashInspectionResult: Equatable, Sendable {
+    case count(Int)
+    case permissionDenied(target: String)
+    case canceled
+    case failed(message: String)
+}
+
 enum SystemPowerExecutor {
+    /// Non-blocking toast feedback hook wired by AppDelegate so status/error notices
+    /// never enter `NSAlert.runModal()` and never freeze global hotkeys or screenshots.
+    @MainActor
+    static var onFeedback: ((SystemPowerFeedback) -> Void)?
+
+    @MainActor
+    private static var isInspectingOrEmptyingTrash = false
+
     @MainActor
     static func perform(_ action: SystemPowerAction) {
-        if action.requiresConfirmation {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = action.confirmationTitle
-            alert.informativeText = action.confirmationMessage
-            alert.addButton(withTitle: L("取消"))
-            let confirmButton = alert.addButton(withTitle: action.confirmButtonTitle)
-            confirmButton.hasDestructiveAction = action.isDestructive
-            NSApp.activate(ignoringOtherApps: true)
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        if action == .emptyTrash {
+            performEmptyTrash()
+            return
         }
 
+        if action.requiresConfirmation {
+            SystemActionDialogController.shared.show(
+                title: action.confirmationTitle,
+                message: action.confirmationMessage,
+                primaryTitle: action.confirmButtonTitle,
+                secondaryTitle: L("取消"),
+                isDestructive: action.isDestructive
+            ) {
+                executeConfirmed(action)
+            }
+            return
+        }
+
+        executeConfirmed(action)
+    }
+
+    @MainActor
+    private static func performEmptyTrash() {
+        guard !isInspectingOrEmptyingTrash else { return }
+        isInspectingOrEmptyingTrash = true
+
+        Task.detached(priority: .userInitiated) {
+            let inspection = inspectTrashItemCount()
+            await MainActor.run {
+                isInspectingOrEmptyingTrash = false
+                switch inspection {
+                case .count(0):
+                    deliverFeedback(SystemPowerFeedback(
+                        title: L("废纸篓已经是空的"),
+                        detail: L("无需清空。"),
+                        tone: .info
+                    ))
+                case .count(let count):
+                    let message = String(
+                        format: L("废纸篓中共有 %d 个项目，将被永久删除且无法撤销。"),
+                        count
+                    )
+                    SystemActionDialogController.shared.show(
+                        title: SystemPowerAction.emptyTrash.confirmationTitle,
+                        message: message,
+                        primaryTitle: SystemPowerAction.emptyTrash.confirmButtonTitle,
+                        secondaryTitle: L("取消"),
+                        isDestructive: true
+                    ) {
+                        isInspectingOrEmptyingTrash = true
+                        runDetached(.emptyTrash) {
+                            emptyTrashWithSafetyCheck()
+                        } onComplete: {
+                            isInspectingOrEmptyingTrash = false
+                        }
+                    }
+                case .canceled:
+                    return
+                case .permissionDenied(let target):
+                    presentIfNeeded(.permissionDenied(target: target), for: .emptyTrash)
+                case .failed(let message):
+                    presentIfNeeded(.failed(message: message), for: .emptyTrash)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private static func executeConfirmed(_ action: SystemPowerAction) {
         switch action {
         case .lockScreen:
             if lockScreenImmediately() { return }
@@ -245,24 +331,36 @@ enum SystemPowerExecutor {
                 )
             }
         case .emptyTrash:
-            runDetached(action) {
-                runAppleScript(
-                    "tell application \"Finder\" to empty trash",
-                    targetBundleID: "com.apple.finder",
-                    targetDisplayName: "Finder"
-                )
-            }
+            runDetached(action) { emptyTrashWithSafetyCheck() }
         }
     }
 
     @MainActor
     private static func runDetached(_ action: SystemPowerAction,
-                                    work: @escaping @Sendable () -> SystemPowerExecutionResult) {
+                                    work: @escaping @Sendable () -> SystemPowerExecutionResult,
+                                    onComplete: (@MainActor () -> Void)? = nil) {
         Task.detached(priority: .userInitiated) {
             let result = work()
             await MainActor.run {
+                onComplete?()
                 presentIfNeeded(result, for: action)
             }
+        }
+    }
+
+    @MainActor
+    private static func deliverFeedback(_ feedback: SystemPowerFeedback) {
+        if let onFeedback {
+            onFeedback(feedback)
+        } else {
+            SystemActionDialogController.shared.show(
+                title: feedback.title,
+                message: feedback.detail ?? "",
+                primaryTitle: L("知道了"),
+                secondaryTitle: nil,
+                isDestructive: false,
+                onConfirm: {}
+            )
         }
     }
 
@@ -270,32 +368,109 @@ enum SystemPowerExecutor {
     private static func presentIfNeeded(_ result: SystemPowerExecutionResult, for action: SystemPowerAction) {
         switch result {
         case .succeeded:
+            if action == .emptyTrash {
+                deliverFeedback(SystemPowerFeedback(
+                    title: L("已清空废纸篓"),
+                    detail: nil,
+                    tone: .success
+                ))
+            }
+            return
+        case .alreadyEmpty:
+            deliverFeedback(SystemPowerFeedback(
+                title: L("废纸篓已经是空的"),
+                detail: L("无需清空。"),
+                tone: .info
+            ))
+        case .canceled:
             return
         case .permissionDenied(let target):
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = L("需要自动化权限")
-            alert.informativeText = String(
+            let message = String(
                 format: L("执行「%@」需要允许 Trove 控制「%@」。请在「系统设置 > 隐私与安全性 > 自动化」中开启后重试。"),
                 action.title,
                 target
             )
-            alert.addButton(withTitle: L("打开自动化设置"))
-            alert.addButton(withTitle: L("取消"))
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertFirstButtonReturn,
-               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
-                NSWorkspace.shared.open(url)
+            SystemActionDialogController.shared.show(
+                title: L("需要自动化权限"),
+                message: message,
+                primaryTitle: L("打开自动化设置"),
+                secondaryTitle: L("取消"),
+                isDestructive: false
+            ) {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                    NSWorkspace.shared.open(url)
+                }
             }
         case .failed(let message):
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = L("系统操作失败")
-            alert.informativeText = message
-            alert.addButton(withTitle: L("知道了"))
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
+            deliverFeedback(SystemPowerFeedback(
+                title: action == .emptyTrash ? L("清空废纸篓未完成") : L("系统操作失败"),
+                detail: message,
+                tone: .warning
+            ))
         }
+    }
+
+    /// Inspects how many items are currently in Finder's Trash (across all mounted volumes).
+    static func inspectTrashItemCount() -> TrashInspectionResult {
+        if let denied = checkAutomationPermission(targetBundleID: "com.apple.finder", targetDisplayName: "Finder") {
+            return .permissionDenied(target: denied)
+        }
+        guard let script = NSAppleScript(source: "tell application \"Finder\" to count of items of trash") else {
+            return .failed(message: L("无法创建系统指令。"))
+        }
+        var errorInfo: NSDictionary?
+        let descriptor = script.executeAndReturnError(&errorInfo)
+        if let errorInfo {
+            let code = (errorInfo[NSAppleScript.errorNumber] as? NSNumber)?.intValue
+            if code == Int(errAEEventNotPermitted) {
+                return .permissionDenied(target: "Finder")
+            }
+            if code == -128 {
+                return .canceled
+            }
+            let detail = (errorInfo[NSAppleScript.errorMessage] as? String)
+                ?? (errorInfo[NSAppleScript.errorBriefMessage] as? String)
+                ?? L("无法读取废纸篓状态。")
+            return .failed(message: detail)
+        }
+        return .count(max(0, Int(descriptor.int32Value)))
+    }
+
+    /// Empties Trash via Finder while avoiding Finder's spurious `-10000` error when Trash is empty.
+    static func emptyTrashWithSafetyCheck() -> SystemPowerExecutionResult {
+        if let denied = checkAutomationPermission(targetBundleID: "com.apple.finder", targetDisplayName: "Finder") {
+            return .permissionDenied(target: denied)
+        }
+        let source = """
+        tell application "Finder"
+            if (count of items of trash) is 0 then
+                return 0
+            end if
+            empty trash
+            return 1
+        end tell
+        """
+        guard let script = NSAppleScript(source: source) else {
+            return .failed(message: L("无法创建系统指令。"))
+        }
+        var errorInfo: NSDictionary?
+        let descriptor = script.executeAndReturnError(&errorInfo)
+        if let errorInfo {
+            let code = (errorInfo[NSAppleScript.errorNumber] as? NSNumber)?.intValue
+            if code == Int(errAEEventNotPermitted) {
+                return .permissionDenied(target: "Finder")
+            }
+            if code == -128 {
+                return .canceled
+            }
+            // If Finder threw an error (e.g. -10000 "operation could not be completed")
+            // when the trash is actually empty now, report it cleanly as already empty.
+            if case .count(0) = inspectTrashItemCount() {
+                return .alreadyEmpty
+            }
+            return .failed(message: L("部分文件可能正在使用或被锁定，请在访达中查看。"))
+        }
+        return descriptor.int32Value == 0 ? .alreadyEmpty : .succeeded
     }
 
     private static func lockScreenImmediately() -> Bool {
@@ -390,9 +565,8 @@ enum SystemPowerExecutor {
         )
     }
 
-    private static func runAppleScript(_ source: String,
-                                       targetBundleID: String,
-                                       targetDisplayName: String) -> SystemPowerExecutionResult {
+    private static func checkAutomationPermission(targetBundleID: String,
+                                                  targetDisplayName: String) -> String? {
         let target = NSAppleEventDescriptor(bundleIdentifier: targetBundleID)
         if let targetDesc = target.aeDesc {
             let permission = AEDeterminePermissionToAutomateTarget(
@@ -402,8 +576,17 @@ enum SystemPowerExecutor {
                 true
             )
             if permission == OSStatus(errAEEventNotPermitted) {
-                return .permissionDenied(target: targetDisplayName)
+                return targetDisplayName
             }
+        }
+        return nil
+    }
+
+    private static func runAppleScript(_ source: String,
+                                       targetBundleID: String,
+                                       targetDisplayName: String) -> SystemPowerExecutionResult {
+        if let denied = checkAutomationPermission(targetBundleID: targetBundleID, targetDisplayName: targetDisplayName) {
+            return .permissionDenied(target: denied)
         }
         guard let script = NSAppleScript(source: source) else {
             return .failed(message: L("无法创建系统指令。"))
@@ -415,11 +598,170 @@ enum SystemPowerExecutor {
             if code == Int(errAEEventNotPermitted) {
                 return .permissionDenied(target: targetDisplayName)
             }
+            if code == -128 {
+                return .canceled
+            }
             let detail = (errorInfo[NSAppleScript.errorMessage] as? String)
                 ?? (errorInfo[NSAppleScript.errorBriefMessage] as? String)
                 ?? L("系统拒绝了此操作。")
             return .failed(message: detail)
         }
         return .succeeded
+    }
+}
+
+/// Non-modal floating confirmation/permission dialog that never runs `NSApp.runModal`,
+/// keeping global hotkeys (screenshots, launcher, clipboard) and menu bar responsive.
+@MainActor
+private final class SystemActionDialogController: NSObject, NSWindowDelegate {
+    static let shared = SystemActionDialogController()
+
+    private var panel: NSPanel?
+    private var confirmHandler: (() -> Void)?
+
+    func show(title: String,
+              message: String,
+              primaryTitle: String,
+              secondaryTitle: String?,
+              isDestructive: Bool,
+              onConfirm: @escaping () -> Void) {
+        dismiss()
+        confirmHandler = onConfirm
+
+        let width: CGFloat = 320
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 200),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
+        panel.standardWindowButton(.closeButton)?.isHidden = true
+        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        panel.standardWindowButton(.zoomButton)?.isHidden = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+
+        let content = NSVisualEffectView()
+        content.material = .popover
+        content.blendingMode = .behindWindow
+        content.state = .active
+        content.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconView = NSImageView()
+        iconView.image = NSApp.applicationIconImage
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 56),
+            iconView.heightAnchor.constraint(equalToConstant: 56),
+        ])
+
+        let titleField = NSTextField(labelWithString: title)
+        titleField.font = .systemFont(ofSize: 15, weight: .bold)
+        titleField.alignment = .center
+        titleField.lineBreakMode = .byWordWrapping
+        titleField.maximumNumberOfLines = 2
+        titleField.preferredMaxLayoutWidth = width - 44
+
+        let messageField = NSTextField(wrappingLabelWithString: message)
+        messageField.font = .systemFont(ofSize: 12.5)
+        messageField.textColor = .secondaryLabelColor
+        messageField.alignment = .center
+        messageField.preferredMaxLayoutWidth = width - 44
+
+        let primaryButton = NSButton(title: primaryTitle, target: self, action: #selector(confirmClicked))
+        primaryButton.bezelStyle = .rounded
+        primaryButton.controlSize = .large
+        primaryButton.keyEquivalent = "\r"
+        if isDestructive {
+            primaryButton.hasDestructiveAction = true
+            primaryButton.bezelColor = .systemRed
+        }
+
+        let buttonsRow = NSStackView()
+        buttonsRow.orientation = .horizontal
+        buttonsRow.distribution = .fillEqually
+        buttonsRow.spacing = 10
+        buttonsRow.translatesAutoresizingMaskIntoConstraints = false
+
+        if let secondaryTitle {
+            let cancelButton = NSButton(title: secondaryTitle, target: self, action: #selector(cancelClicked))
+            cancelButton.bezelStyle = .rounded
+            cancelButton.controlSize = .large
+            cancelButton.keyEquivalent = "\u{1b}"
+            buttonsRow.addArrangedSubview(cancelButton)
+        } else {
+            primaryButton.keyEquivalent = "\u{1b}"
+        }
+        buttonsRow.addArrangedSubview(primaryButton)
+
+        let stack = NSStackView(views: [iconView, titleField])
+        if !message.isEmpty {
+            stack.addArrangedSubview(messageField)
+        }
+        stack.addArrangedSubview(buttonsRow)
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 10
+        stack.setCustomSpacing(14, after: iconView)
+        stack.setCustomSpacing(18, after: message.isEmpty ? titleField : messageField)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        content.addSubview(stack)
+        panel.contentView = content
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
+            buttonsRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
+
+        content.layoutSubtreeIfNeeded()
+        let fitted = content.fittingSize
+        panel.setContentSize(NSSize(width: width, height: max(180, fitted.height)))
+
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+        if let visible = screen?.visibleFrame {
+            let x = (visible.midX - panel.frame.width / 2).rounded()
+            let y = (visible.midY - panel.frame.height / 2 + 40).rounded()
+            panel.setFrameOrigin(NSPoint(x: x, y: y))
+        } else {
+            panel.center()
+        }
+
+        self.panel = panel
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func confirmClicked() {
+        let handler = confirmHandler
+        dismiss()
+        handler?()
+    }
+
+    @objc private func cancelClicked() {
+        dismiss()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        confirmHandler = nil
+        panel = nil
+    }
+
+    private func dismiss() {
+        let existing = panel
+        panel = nil
+        confirmHandler = nil
+        existing?.delegate = nil
+        existing?.orderOut(nil)
+        existing?.contentView = nil
     }
 }

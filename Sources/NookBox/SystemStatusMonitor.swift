@@ -1195,9 +1195,16 @@ final class SystemStatusController: ObservableObject {
         Task.detached(priority: .userInitiated) {
             var errorInfo: NSDictionary?
             NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
+            let warning = SystemDisplayControls.appleScriptFailureMessage(
+                errorInfo,
+                fallback: L("无法切换 Dock 自动隐藏")
+            )
             try? await Task.sleep(for: .milliseconds(200))
             await MainActor.run { [weak self] in
                 self?.syncAppearanceAndDesktopState()
+                if let warning {
+                    self?.showBanner(warning, tone: .warning)
+                }
             }
         }
     }
@@ -1279,23 +1286,30 @@ final class SystemStatusController: ObservableObject {
         Task.detached(priority: .userInitiated) {
             var errorInfo: NSDictionary?
             NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
+            let warning = SystemDisplayControls.appleScriptFailureMessage(
+                errorInfo,
+                fallback: L("无法切换深色/浅色模式")
+            )
             try? await Task.sleep(for: .milliseconds(150))
             await MainActor.run { [weak self] in
                 self?.syncAppearanceAndDesktopState()
+                if let warning {
+                    self?.showBanner(warning, tone: .warning)
+                }
             }
         }
     }
 
     func toggleMenuBarAutoHide() {
         Task.detached(priority: .userInitiated) {
-            let ok = SystemDisplayControls.toggleMenuBarAutoHide()
+            let (ok, warning) = SystemDisplayControls.toggleMenuBarAutoHideResult()
             try? await Task.sleep(for: .milliseconds(200))
             let actual = SystemDisplayControls.isMenuBarAutoHidden()
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isMenuBarAutoHidden = actual
-                if !ok {
-                    self.showBanner(L("无法切换菜单栏自动隐藏"), tone: .warning)
+                if !ok, let warning {
+                    self.showBanner(warning, tone: .warning)
                 }
             }
         }

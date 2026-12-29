@@ -82,6 +82,7 @@ enum NativePluginID: String, Codable, CaseIterable, Identifiable, Hashable {
     case pdf = "dev.nookbox.native.pdf"
     case watermark = "dev.nookbox.native.watermark"
     case codeConvert = "dev.nookbox.native.code-convert"
+    case identityGenerator = "dev.nookbox.native.identity-generator"
     case clipboard = "dev.nookbox.native.clipboard"
     case quickActions = "dev.nookbox.native.quick-actions"
     case textTranslation = "dev.nookbox.native.text-translation"
@@ -314,6 +315,32 @@ enum NativePluginCatalog {
                 windowHeight: 620,
                 minWidth: 720,
                 minHeight: 460
+            ),
+            defaultEnabled: true,
+            isBackgroundService: false,
+            hasSettingsLink: false,
+            openButtonTitleKey: "独立打开",
+            openButtonSymbol: "macwindow.badge.plus"
+        ),
+        NativePluginDescriptor(
+            nativeID: .identityGenerator,
+            manifest: PluginManifest(
+                id: NativePluginID.identityGenerator.rawValue,
+                name: "身份·企业·地址生成器",
+                nameEn: "Identity, Company & Address Studio",
+                version: "1.0.0",
+                author: "Trove",
+                category: .developer,
+                description: "按省市区联动生成大陆/港澳台/海外合规身份证、统一社会信用代码与企业地址，内置全标准实时校验器",
+                descriptionEn: "Region-linked generator for Mainland/HK/MO/TW/International IDs, Chinese company USCC codes & addresses with built-in official checksum validator",
+                symbol: "person.text.rectangle",
+                accentHex: "#0D9488",
+                keywords: ["身份证", "公司", "企业", "地址", "省市区", "港澳台", "国外身份证", "海外", "统一社会信用代码", "税号", "五星卡", "sfz", "gs", "dz", "id", "hkid", "twid", "ssn", "nric", "identity", "company", "address"],
+                entry: "native://identity-generator",
+                windowWidth: 940,
+                windowHeight: 650,
+                minWidth: 780,
+                minHeight: 520
             ),
             defaultEnabled: true,
             isBackgroundService: false,

@@ -40,6 +40,8 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
     private static let favoritesKey = "finderActions.favoriteFolders"
     private static let appsKey = "finderActions.openWithApps"
 
+    var onStatusToast: ((String, String?, Bool) -> Void)?
+
     @Published private var grant = UserDefaults.standard.data(forKey: grantKey)
         .flatMap { try? PropertyListDecoder().decode(FinderFolderGrant.self, from: $0) }
     @Published private var allFoldersID = UserDefaults.standard.string(forKey: allFoldersKey).flatMap(UUID.init(uuidString:))
@@ -723,13 +725,17 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
         do {
             let suggestions = try FinderFiles.findGarbledNames(in: items, grant: grant)
             guard !suggestions.isEmpty else {
-                let alert = NSAlert()
-                alert.alertStyle = .informational
-                alert.messageText = L("未检测到乱码文件名")
-                alert.informativeText = L("所选项目的名称编码正常，无需修复。")
-                alert.addButton(withTitle: L("知道了"))
-                NSApp.activate(ignoringOtherApps: true)
-                alert.runModal()
+                if let onStatusToast {
+                    onStatusToast(L("未检测到乱码文件名"), L("所选项目的名称编码正常，无需修复。"), false)
+                } else {
+                    let alert = NSAlert()
+                    alert.alertStyle = .informational
+                    alert.messageText = L("未检测到乱码文件名")
+                    alert.informativeText = L("所选项目的名称编码正常，无需修复。")
+                    alert.addButton(withTitle: L("知道了"))
+                    NSApp.activate(ignoringOtherApps: true)
+                    alert.runModal()
+                }
                 return
             }
             let alert = NSAlert()
@@ -753,6 +759,10 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
     }
 
     private func presentError(_ message: String) {
+        if let onStatusToast {
+            onStatusToast(L("访达操作失败"), message, true)
+            return
+        }
         let alert = NSAlert()
         alert.messageText = L("访达操作失败")
         alert.informativeText = message

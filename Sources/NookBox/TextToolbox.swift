@@ -1108,3 +1108,280 @@ enum QuickLauncherTranslation {
         }
     }
 }
+
+// MARK: - Text Case & Chinese Financial Uppercase Converter
+
+enum TextCaseStyle: String, CaseIterable, Hashable, Identifiable, Sendable {
+    case uppercase
+    case lowercase
+    case titleCase
+    case sentenceCase
+    case swapCase
+    case chineseRMB
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .uppercase: return "全大写"
+        case .lowercase: return "全小写"
+        case .titleCase: return "首字母大写"
+        case .sentenceCase: return "句首大写"
+        case .swapCase: return "大小写反转"
+        case .chineseRMB: return "中文金额大写"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .uppercase: return "UPPER"
+        case .lowercase: return "lower"
+        case .titleCase: return "Title"
+        case .sentenceCase: return "Sentence"
+        case .swapCase: return "sWAP"
+        case .chineseRMB: return "RMB"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .uppercase: return "textformat.size.larger"
+        case .lowercase: return "textformat.size.smaller"
+        case .titleCase: return "textformat.abc"
+        case .sentenceCase: return "textformat"
+        case .swapCase: return "arrow.up.arrow.down"
+        case .chineseRMB: return "yensign.circle"
+        }
+    }
+}
+
+struct TextCaseConversionItem: Equatable, Identifiable, Sendable {
+    let style: TextCaseStyle
+    let value: String
+    var id: String { style.id }
+}
+
+enum TextCaseTransformer {
+    static func convert(_ input: String, style: TextCaseStyle) -> String? {
+        guard !input.isEmpty else { return nil }
+        switch style {
+        case .uppercase:
+            return input.uppercased()
+        case .lowercase:
+            return input.lowercased()
+        case .titleCase:
+            return toTitleCase(input)
+        case .sentenceCase:
+            return toSentenceCase(input)
+        case .swapCase:
+            return toSwapCase(input)
+        case .chineseRMB:
+            return toChineseRMB(input)
+        }
+    }
+
+    static func allConversions(for input: String, preferred: TextCaseStyle? = nil) -> [TextCaseConversionItem] {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        var styles: [TextCaseStyle] = []
+        if toChineseRMB(trimmed) != nil {
+            styles.append(.chineseRMB)
+        }
+        styles += [.uppercase, .lowercase, .titleCase, .sentenceCase, .swapCase]
+
+        if let preferred, let idx = styles.firstIndex(of: preferred) {
+            styles.remove(at: idx)
+            styles.insert(preferred, at: 0)
+        }
+
+        return styles.compactMap { style in
+            guard let value = convert(input, style: style), !value.isEmpty else { return nil }
+            return TextCaseConversionItem(style: style, value: value)
+        }
+    }
+
+    /// Parses inline launcher queries like `dx hello world`, `xx HELLO`, `case hello`, `金额大写 1234.56`.
+    static func parseInlineCommand(_ rawQuery: String) -> (preferred: TextCaseStyle?, input: String)? {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        guard parts.count == 2 else { return nil }
+        let token = String(parts[0]).lowercased()
+        let body = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return nil }
+
+        switch token {
+        case "dx", "大写", "转大写", "全大写":
+            return (.uppercase, body)
+        case "xx", "lower", "lowercase", "小写", "转小写", "全小写":
+            return (.lowercase, body)
+        case "title", "首字母大写":
+            return (.titleCase, body)
+        case "sentence", "句首大写":
+            return (.sentenceCase, body)
+        case "swap", "反转大小写", "大小写反转":
+            return (.swapCase, body)
+        case "rmb", "金额大写", "大写金额":
+            return (.chineseRMB, body)
+        case "case", "dxx", "大小写", "大小写转换":
+            return (nil, body)
+        default:
+            return nil
+        }
+    }
+
+    private static func toTitleCase(_ input: String) -> String {
+        var result = ""
+        result.reserveCapacity(input.count)
+        var startOfWord = true
+        for ch in input {
+            if ch.isLetter {
+                result += startOfWord ? ch.uppercased() : ch.lowercased()
+                startOfWord = false
+            } else if ch.isNumber {
+                result.append(ch)
+                startOfWord = false
+            } else {
+                result.append(ch)
+                startOfWord = true
+            }
+        }
+        return result
+    }
+
+    private static func toSentenceCase(_ input: String) -> String {
+        var result = ""
+        result.reserveCapacity(input.count)
+        var expectCapital = true
+        for ch in input {
+            if ch.isLetter {
+                result += expectCapital ? ch.uppercased() : ch.lowercased()
+                expectCapital = false
+            } else {
+                result.append(ch)
+                if ".!?。！？\n\r".contains(ch) {
+                    expectCapital = true
+                }
+            }
+        }
+        return result
+    }
+
+    private static func toSwapCase(_ input: String) -> String {
+        var result = ""
+        result.reserveCapacity(input.count)
+        for ch in input {
+            let s = String(ch)
+            let upper = s.uppercased()
+            let lower = s.lowercased()
+            if s == upper && s != lower {
+                result += lower
+            } else if s == lower && s != upper {
+                result += upper
+            } else {
+                result += s
+            }
+        }
+        return result
+    }
+
+    /// Converts a numeric string (e.g. `1234.56`, `10000`, `¥1,200.5`) to Chinese financial RMB uppercase.
+    static func toChineseRMB(_ raw: String) -> String? {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "¥", with: "")
+            .replacingOccurrences(of: "￥", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        guard !cleaned.isEmpty else { return nil }
+
+        let isNegative = cleaned.hasPrefix("-")
+        if isNegative { cleaned.removeFirst() }
+        if cleaned.hasPrefix("+") { cleaned.removeFirst() }
+        guard !cleaned.isEmpty else { return nil }
+
+        let parts = cleaned.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= 2 else { return nil }
+        let intPartStr = String(parts[0])
+        let fracPartStr = parts.count == 2 ? String(parts[1]) : ""
+        guard !intPartStr.isEmpty, intPartStr.allSatisfy(\.isNumber),
+              fracPartStr.allSatisfy(\.isNumber), fracPartStr.count <= 2 else {
+            return nil
+        }
+
+        // Normalize leading zeros and guard max supported range (< 10^12 = 1 trillion).
+        let trimmedInt = intPartStr.drop(while: { $0 == "0" })
+        guard trimmedInt.count <= 12 else { return nil }
+        let intDigits = trimmedInt.isEmpty ? [0] : trimmedInt.compactMap(\.wholeNumberValue)
+
+        let jiao = fracPartStr.count >= 1 ? (Array(fracPartStr)[0].wholeNumberValue ?? 0) : 0
+        let fen = fracPartStr.count >= 2 ? (Array(fracPartStr)[1].wholeNumberValue ?? 0) : 0
+
+        let cnDigits = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"]
+        let smallUnits = ["", "拾", "佰", "仟"]
+        let bigUnits = ["", "万", "亿"]
+
+        if intDigits == [0] && jiao == 0 && fen == 0 {
+            return "零元整"
+        }
+
+        var intResult = ""
+        if intDigits != [0] {
+            // Split into 4-digit groups from right to left.
+            var groups: [[Int]] = []
+            var idx = intDigits.count
+            while idx > 0 {
+                let start = max(0, idx - 4)
+                groups.insert(Array(intDigits[start..<idx]), at: 0)
+                idx = start
+            }
+
+            var pendingZero = false
+            for (gIndex, group) in groups.enumerated() {
+                let unitPos = groups.count - 1 - gIndex
+                let groupHasNonZero = group.contains { $0 != 0 }
+                if !groupHasNonZero {
+                    if !intResult.isEmpty { pendingZero = true }
+                    continue
+                }
+                if pendingZero || (!intResult.isEmpty && group.count == 4 && group[0] == 0) {
+                    intResult += "零"
+                    pendingZero = false
+                }
+                var groupStr = ""
+                var zeroInGroup = false
+                for (dIdx, d) in group.enumerated() {
+                    let pos = group.count - 1 - dIdx
+                    if d == 0 {
+                        if !groupStr.isEmpty { zeroInGroup = true }
+                    } else {
+                        if zeroInGroup {
+                            groupStr += "零"
+                            zeroInGroup = false
+                        }
+                        groupStr += cnDigits[d] + smallUnits[pos]
+                    }
+                }
+                intResult += groupStr + bigUnits[unitPos]
+            }
+            intResult += "元"
+        }
+
+        var fracResult = ""
+        if jiao == 0 && fen == 0 {
+            fracResult = "整"
+        } else {
+            if jiao > 0 {
+                fracResult += cnDigits[jiao] + "角"
+            } else if !intResult.isEmpty && fen > 0 {
+                fracResult += "零"
+            }
+            if fen > 0 {
+                fracResult += cnDigits[fen] + "分"
+            }
+        }
+
+        let prefix = isNegative ? "负" : ""
+        return prefix + intResult + fracResult
+    }
+}

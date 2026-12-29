@@ -8,6 +8,7 @@ enum LauncherActiveMode: Equatable, Hashable {
     case randomAll
     case color
     case timestamp
+    case textCase
     case files
     case web
 
@@ -18,6 +19,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return "mode.randomAll"
         case .color: return "mode.color"
         case .timestamp: return "mode.timestamp"
+        case .textCase: return "mode.textCase"
         case .files: return "mode.files"
         case .web: return "mode.web"
         }
@@ -30,6 +32,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return L("随机数据")
         case .color: return L("颜色转换")
         case .timestamp: return L("时间戳")
+        case .textCase: return L("大小写转换")
         case .files: return L("文件搜索")
         case .web: return L("快速网址")
         }
@@ -45,6 +48,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return "random"
         case .color: return "color"
         case .timestamp: return "ts"
+        case .textCase: return "case"
         case .files: return "file"
         case .web: return "web"
         }
@@ -57,6 +61,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return "dice"
         case .color: return "paintpalette"
         case .timestamp: return "clock"
+        case .textCase: return "textformat"
         case .files: return "doc.text.magnifyingglass"
         case .web: return "globe"
         }
@@ -80,6 +85,8 @@ enum LauncherActiveMode: Equatable, Hashable {
             return L("输入 #HEX、rgb() 或 hsl() 即时互转色值")
         case .timestamp:
             return L("输入时间戳或日期（如 2026-12-12 18:00:00）即时互转")
+        case .textCase:
+            return L("全大写 / 全小写 / 首字母大写 / 句首大写 / 反转 / 中文金额大写（留空自动读取剪贴板）")
         case .files:
             return L("使用本机索引快速检索文件名并打开")
         case .web:
@@ -105,6 +112,8 @@ enum LauncherActiveMode: Equatable, Hashable {
             return L("输入色值，例如 #0C6EF3 或 rgb(12, 110, 243)")
         case .timestamp:
             return L("留空取当前时间，或输入时间戳 / yyyy-MM-dd HH:mm:ss")
+        case .textCase:
+            return L("留空转换剪贴板内容，或输入任意文本 / 数字金额…")
         case .files:
             return L("输入文件名关键词搜索本机文件…")
         case .web:
@@ -119,6 +128,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return Palette.success
         case .color: return Color(nsColor: NSColor(srgbRed: 0.94, green: 0.45, blue: 0.14, alpha: 1))
         case .timestamp: return Color(nsColor: NSColor(srgbRed: 0.08, green: 0.62, blue: 0.68, alpha: 1))
+        case .textCase: return Color(nsColor: NSColor(srgbRed: 0.38, green: 0.40, blue: 0.95, alpha: 1))
         case .files: return Color(nsColor: NSColor(srgbRed: 0.25, green: 0.50, blue: 0.88, alpha: 1))
         case .web: return Color(nsColor: NSColor(srgbRed: 0.12, green: 0.58, blue: 0.95, alpha: 1))
         }
@@ -143,6 +153,9 @@ enum LauncherActiveMode: Equatable, Hashable {
             return .color
         case "ts", "time", "timestamp", "sjc", "时间戳":
             return .timestamp
+        case "case", "dxx", "dx", "xx", "lower", "lowercase", "title", "swap", "rmb",
+             "大小写", "大小写转换", "大写", "小写", "转大写", "转小写", "金额大写", "大写金额":
+            return .textCase
         case "file", "find", "wj", "文件", "找文件":
             return .files
         case "web", "site", "bm", "bookmark", "书签", "常用网址", "打开网址", "网址直达":
@@ -166,6 +179,7 @@ enum LauncherActiveMode: Equatable, Hashable {
             (.codec(.hex), ["hex"]),
             (.color, ["color", "rgb", "hsl", "ys", "颜色", "色值", "颜色转换"]),
             (.timestamp, ["ts", "time", "timestamp", "sjc", "时间戳"]),
+            (.textCase, ["case", "dxx", "dx", "xx", "lower", "lowercase", "title", "swap", "rmb", "大小写", "大小写转换", "大写", "小写", "转大写", "转小写", "金额大写", "大写金额"]),
             (.files, ["file", "find", "wj", "文件", "文件搜索"]),
             (.web, ["web", "site", "bm", "bookmark", "书签", "常用网址", "打开网址", "网址直达", "快速网址"]),
             (.randomAll, ["random", "mock", "faker", "sj", "随机", "随机数据", "假数据", "测试数据"])
@@ -413,6 +427,7 @@ struct QuickToolView: View {
         case codec(decoding: Bool)
         case color(LauncherColorPreview, LauncherColorPreview.Item)
         case timestamp(title: String, detail: String, value: String)
+        case textCase(item: TextCaseConversionItem, fromClipboard: Bool)
         case localIP(LocalIPAddress)
         case openURL(URL)
         case bookmark(QuickURLBookmark)
@@ -432,6 +447,7 @@ struct QuickToolView: View {
             case .codec(let decoding): return decoding ? "codec.decode" : "codec.encode"
             case .color(_, let item): return "color.\(item.id)"
             case .timestamp(let title, _, _): return "ts.\(title)"
+            case .textCase(let item, _): return "case.\(item.id)"
             case .localIP(let item): return "localip.\(item.id)"
             case .openURL(let url): return "openurl.\(url.absoluteString)"
             case .bookmark(let item): return "bookmark.\(item.id.uuidString)"
@@ -458,7 +474,7 @@ struct QuickToolView: View {
         switch activeMode {
         case .variable(let style):
             return QuickLauncherInvocation(command: .variable(style), argument: trimmedQuery)
-        case .codec, .randomAll, .color, .timestamp, .files, .web:
+        case .codec, .randomAll, .color, .timestamp, .textCase, .files, .web:
             return nil
         case nil:
             return QuickLauncherParser.invocation(from: query)
@@ -539,6 +555,20 @@ struct QuickToolView: View {
                     .timestamp(title: L("Unix 时间戳（秒）"), detail: L("10 位时间戳"), value: ts.unixSeconds),
                     .timestamp(title: L("Unix 时间戳（毫秒）"), detail: L("13 位时间戳"), value: ts.unixMilliseconds)
                 ]
+            case .textCase:
+                let clipboardText: String? = {
+                    guard trimmedQuery.isEmpty,
+                          let raw = NSPasteboard.general.string(forType: .string)?
+                            .trimmingCharacters(in: .whitespacesAndNewlines),
+                          !raw.isEmpty, raw.count <= 500 else { return nil }
+                    return raw
+                }()
+                let source = !trimmedQuery.isEmpty ? trimmedQuery : (clipboardText ?? "")
+                guard !source.isEmpty else { return [] }
+                let fromClipboard = trimmedQuery.isEmpty
+                return TextCaseTransformer.allConversions(for: source).map {
+                    .textCase(item: $0, fromClipboard: fromClipboard)
+                }
             case .files:
                 if trimmedQuery.isEmpty {
                     return index.recentLocalFiles(limit: maxVisibleRows).map(Row.entry)
@@ -567,6 +597,13 @@ struct QuickToolView: View {
         // 2. Direct codec commands (`b64 ...`, `url ...`, `unicode ...`, `hex ...`)
         if let request = effectiveCodecRequest {
             return request.input.isEmpty ? [.codec(decoding: false)] : [.codec(decoding: false), .codec(decoding: true)]
+        }
+
+        // 2b. Inline case conversion commands (`dx ...`, `xx ...`, `case ...`, `大小写 ...`, `金额大写 ...`)
+        if let inlineCase = TextCaseTransformer.parseInlineCommand(trimmedQuery) {
+            return TextCaseTransformer.allConversions(for: inlineCase.input, preferred: inlineCase.preferred).map {
+                .textCase(item: $0, fromClipboard: false)
+            }
         }
 
         // 3. Instant color converter (`#0C6EF3`, `rgb(...)`, `hsl(...)`)
@@ -1391,6 +1428,16 @@ struct QuickToolView: View {
                 trailingText: value,
                 actionLabel: L("复制")
             )
+        case .textCase(let item, let fromClipboard):
+            actionCardRow(
+                index: rowIndex,
+                symbol: item.style.symbol,
+                title: L(item.style.title),
+                badge: item.style.badge,
+                detail: fromClipboard ? L("来自当前剪贴板") : item.value,
+                trailingText: fromClipboard ? item.value : nil,
+                actionLabel: L("复制")
+            )
         case .localIP(let item):
             actionCardRow(
                 index: rowIndex,
@@ -1872,6 +1919,8 @@ struct QuickToolView: View {
             finishInsert(item.value)
         case .timestamp(_, _, let value):
             finishInsert(value)
+        case .textCase(let item, _):
+            finishInsert(item.value)
         case .localIP(let item):
             finishInsert(item.address)
         case .openURL(let url):
