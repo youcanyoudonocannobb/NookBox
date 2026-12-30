@@ -91,21 +91,8 @@ private struct QRCodePayloadRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 6))
-                .onHover { isHovering in
-                    guard linkHovered != isHovering else { return }
-                    linkHovered = isHovering
-                    if isHovering {
-                        NSCursor.pointingHand.push()
-                    } else {
-                        NSCursor.pop()
-                    }
-                }
-                .onDisappear {
-                    if linkHovered {
-                        linkHovered = false
-                        NSCursor.pop()
-                    }
-                }
+                .pointerStyle(.link)
+                .onHover { linkHovered = $0 }
                 .help(L("在浏览器中打开"))
                 .accessibilityLabel(L("在浏览器中打开") + " " + payload)
             } else {

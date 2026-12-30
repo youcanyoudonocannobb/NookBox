@@ -95,7 +95,7 @@ struct PermissionChecks {
             model.captureFailed(NSError(domain: SCStreamErrorDomain,
                                         code: SCStreamError.Code.userDeclined.rawValue))
             try require(!model.isBusy, "Actual permission denial must restore operation")
-            try require(model.showsPermissionHelp && model.errorMessage == nil, "Offer actionable permission help")
+            try require(model.errorMessage?.contains("屏幕访问") == true, "Offer actionable permission guidance without a blocking sheet")
             try require(model.image === original && model.sourceText == "Unfinished OCR edits" &&
                         model.translatedText == "尚未导出的译文" && model.marks.count == 1 && model.canUndo,
                         "Denied capture must preserve the current document and undo stack")
@@ -126,8 +126,8 @@ struct PermissionChecks {
             model.activity = "Capturing"
             model.captureFailed(NSError(domain: SCStreamErrorDomain,
                                         code: SCStreamError.Code.userDeclined.rawValue))
-            try require(!model.isBusy && model.showsPermissionHelp && model.errorMessage == nil,
-                        "Permission failures must lead to authorization help: busy=\(model.isBusy) " +
+            try require(!model.isBusy && model.errorMessage?.contains("屏幕访问") == true,
+                        "Permission failures must surface actionable guidance: busy=\(model.isBusy) " +
                         "help=\(model.showsPermissionHelp) error=\(model.errorMessage ?? "nil")")
             model.showsPermissionHelp = false
             model.activity = "Capturing"

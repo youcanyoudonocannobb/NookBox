@@ -1038,9 +1038,27 @@ final class PluginManager: ObservableObject {
                   fm.fileExists(atPath: entryURL.path) else { continue }
             let metaURL = dir.appendingPathComponent(".nookbox-meta.json")
             let meta = (try? Data(contentsOf: metaURL)).flatMap { try? decoder.decode(PluginInstallMeta.self, from: $0) }
+            var effectiveManifest = manifest
+            // Keep installed built-in store plugins synced with bundled PluginCatalog updates
+            // while preserving the user's storage.json and original installedAt timestamp.
+            if meta?.source == .store,
+               let catalogItem = catalog.first(where: { $0.id == manifest.id }),
+               let syncedEntryURL = Self.validatedEntryURL(catalogItem.manifest.entry, in: dir) {
+                let desiredHTML = Data(catalogItem.htmlProvider().utf8)
+                let desiredManifestData = try? Self.prettyJSONEncoder().encode(catalogItem.manifest)
+                let currentHTML = try? Data(contentsOf: syncedEntryURL)
+                if currentHTML != desiredHTML {
+                    try? fm.createDirectory(at: syncedEntryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? desiredHTML.write(to: syncedEntryURL, options: .atomic)
+                }
+                if let desiredManifestData, desiredManifestData != data {
+                    try? desiredManifestData.write(to: manifestURL, options: .atomic)
+                    effectiveManifest = catalogItem.manifest
+                }
+            }
             let fallbackDate = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
             loaded.append(InstalledPlugin(
-                manifest: manifest,
+                manifest: effectiveManifest,
                 directoryURL: dir,
                 installedAt: meta?.installedAt ?? fallbackDate,
                 source: meta?.source ?? .localImport,
@@ -1414,15 +1432,25 @@ final class PluginManager: ObservableObject {
                 errorMessage = err.localizedDescription
                 throw err
             }
+            let pkgDir = tempDir.appendingPathComponent("pkg", isDirectory: true)
+            try fm.createDirectory(at: pkgDir, withIntermediateDirectories: true)
+            guard let localEntry = Self.validatedEntryURL(manifest.entry, in: pkgDir) else {
+                let err = PluginError.unsafeEntryPath
+                errorMessage = err.localizedDescription
+                throw err
+            }
             let baseURL = url.deletingLastPathComponent()
-            guard let entryRemoteURL = URL(string: manifest.entry, relativeTo: baseURL)?.absoluteURL else {
-                let err = PluginError.missingEntryFile(manifest.entry)
+            guard let entryRemoteURL = URL(string: manifest.entry, relativeTo: baseURL)?.absoluteURL,
+                  let entryScheme = entryRemoteURL.scheme?.lowercased(),
+                  entryScheme == "http" || entryScheme == "https" else {
+                let err = PluginError.unsafeEntryPath
                 errorMessage = err.localizedDescription
                 throw err
             }
             let (entryData, entryResponse) = try await URLSession.shared.data(from: entryRemoteURL)
-            if let http = entryResponse as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                let err = PluginError.downloadFailed("Entry HTTP \(http.statusCode)")
+            guard let http = entryResponse as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                let code = (entryResponse as? HTTPURLResponse)?.statusCode ?? 0
+                let err = PluginError.downloadFailed("Entry HTTP \(code)")
                 errorMessage = err.localizedDescription
                 throw err
             }
@@ -1431,12 +1459,7 @@ final class PluginManager: ObservableObject {
                 errorMessage = err.localizedDescription
                 throw err
             }
-            let pkgDir = tempDir.appendingPathComponent("pkg", isDirectory: true)
-            try fm.createDirectory(at: pkgDir, withIntermediateDirectories: true)
             try Self.prettyJSONEncoder().encode(manifest).write(to: pkgDir.appendingPathComponent("plugin.json"))
-            guard let localEntry = Self.validatedEntryURL(manifest.entry, in: pkgDir) else {
-                throw PluginError.unsafeEntryPath
-            }
             try fm.createDirectory(at: localEntry.deletingLastPathComponent(), withIntermediateDirectories: true)
             try entryData.write(to: localEntry, options: .atomic)
             return try importPlugin(from: pkgDir, sourceKind: .remoteURL, sourceURLString: trimmed)
@@ -1552,7 +1575,11 @@ final class PluginManager: ObservableObject {
 
     nonisolated static func validatedEntryURL(_ entry: String, in directory: URL) -> URL? {
         let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.contains("..") else { return nil }
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("/"),
+              !trimmed.contains(".."),
+              !trimmed.contains(":"),
+              !trimmed.contains("\\") else { return nil }
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
         let resolved = root.appendingPathComponent(trimmed).standardizedFileURL
         guard resolved.path.hasPrefix(root.path + "/") else { return nil }

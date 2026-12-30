@@ -2,6 +2,36 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.4.2] - 2026-12-30
+
+### 中文
+
+#### 交互、搜索与视觉统一
+- **启动台拼音首字母搜索全面增强**：解析系统应用 `InfoPlist.loctable` 中文本地化名称并纳入「访达」，支持多音字拼音（如 `wyyyy` → 网易云音乐）、驼峰/缩写首字母（如 `ws` → WebStorm、`td` → ToDesk、`uuyc` → UU远程）与纯汉字首字母，并将精确/前缀匹配应用置前展示。
+- **全场景浮窗单击直达**：重构二维码结果浮窗及其他非激活浮窗（划词翻译、滚动长截图、录屏控制栏、菜单栏状态面板）的首击透传与滚动容器，单击链接或复制/操作按钮即可一次触发，无需先点击激活窗口。
+- **全应用状态标识统一跟随主题强调色**：系统权限「已授权」、菜单栏与系统监测「温控正常」及风扇表盘、快捷键「无冲突」、翻译服务「使用中」、访达扩展状态、插件中心提示、身份生成器校验通过徽章及各类成功 Toast/状态条全面同步主题强调色（浅/深色自动适配）。
+
+#### 样式与渲染性能优化
+- **Markdown 实时预览与内置 Web 插件性能升级**：编辑器输入增加 85ms 防抖与 `requestAnimationFrame` 合帧，支持 `text-wrap: balance/pretty`、图片懒加载、`contain: layout style`、视口外 `content-visibility: auto` 及主题化细滚动条；世界时钟复用 `Intl.DateTimeFormat` 与卡片 DOM 并在页面隐藏时暂停计时；番茄专注钟进度条改为合成层 `scaleX`；便签草稿本持久化防抖 250ms 且正文输入不再重建侧栏列表；内置商店插件启动时自动同步最新页面并保留本地存储。
+
+#### 稳定性、安全与缺陷修复
+- **核心崩溃与安全加固**：修复中文金额大写遇到 `⑩`/`½` 等非 ASCII 数字越界崩溃与双符号解析错误；修复自动更新 `URLSession` 并发回调队列数据竞争与进度覆盖卡死问题；阻断远程 `plugin.json` 中 `file://` 本地文件读取路径并修复插件窗口关闭丢草稿与同级目录前缀校验问题。
+- **截图、工具箱与系统监测修复**：修复框选忙碌态误点导致选区坍缩为 `8×8`、零位移拖动后画布失活、选区视图强引用泄漏、取色器与截图/录屏 Esc 热键冲突、取消重截后编辑器失焦与连续 Toast 淡出隐身问题；修复启动台 `xx`/`lower`/`title`/`swap`/`rmb` 触发词忽略目标样式及遮挡「身份·企业·地址生成器」问题；修复身份生成器误判 18 位纯数字前缀真实企业统一社会信用代码、女性顺序码偶现奇数、年龄未扣月日与东莞/港澳台区县重复 ID 问题；修复 Markdown 编辑态导出 PDF 白页竞态、带标题图片与含下划线链接解析错误；修复进程详情弹窗「终止/强制结束」无响应、多窗口/切色导致监测停刷、自动释放内存后台不生效、无谓 2s 后台蓝牙/Wi-Fi 轮询、`pmset` 阻塞主线程，以及访达彻底删除/乱码修复弹窗阻塞全局热键问题。
+
+### English
+
+#### Interaction, Search & Unified Accent Theming
+- **Enhanced Launcher Pinyin Initials Search**: Reads macOS `InfoPlist.loctable` localized app names (including Finder), adds polyphonic Hanzi initials, CamelCase/acronym initials (e.g., `ws` → WebStorm, `td` → ToDesk), and promotes exact/prefix app matches.
+- **Single-Click Floating Panels**: Rebuilt first-click delivery across the QR Code result panel (including multi-result scroll container) and non-activating floating panels (Selection Translation, Scroll Capture, Recording bar, Menu Bar Status Panel) so buttons and links fire immediately on the first click.
+- **Unified Accent Color Across Status Badges & Indicators**: System permission "Authorized" indicators, "Normal Thermal" pills & fan gauge, shortcut "No Conflicts" badge, active translation provider "In Use" indicators, Finder extension status, Plugin Center banners, Identity Studio verification pills, and success Toasts/status bars now dynamically follow the selected preset or custom accent color.
+
+#### Styling & Rendering Performance
+- **Markdown Preview & Built-in Web Plugin Optimizations**: Added 85ms debouncing + `requestAnimationFrame` coalescing for live Markdown previews, `text-wrap: balance/pretty`, lazy image loading, CSS `contain` / below-the-fold `content-visibility: auto`, and themed thin scrollbars. World Clock now reuses `Intl.DateTimeFormat` and card DOM nodes while pausing when hidden; Focus Timer animates progress via compositor-only `scaleX`; Sticky Notes debounces persistence (250ms) and avoids sidebar rebuilds on body edits; installed store plugins auto-sync bundled updates while preserving `storage.json`.
+
+#### Stability, Security & Bug Fixes
+- **Crash, Concurrency & Security Fixes**: Fixed out-of-bounds crash in `toChineseRMB` on Unicode numeric symbols (`⑩`, `½`); serialized `AppUpdater`'s `URLSession` delegate queue (`maxConcurrentOperationCount = 1`) and guarded late progress callbacks from overwriting `.failed`/`.preparing`; blocked `file://` local file reads in remote `plugin.json` downloads, flushed pending plugin storage on window close, and hardened sibling-directory `file://` prefix checks.
+- **Capture, Toolbox & System Monitor Fixes**: Fixed `ScreenRegionEditor` `8×8` collapse on busy clicks, disabled canvas after zero-delta drags, `SelectionView` retain cycle, Color Picker vs. Capture Esc hotkey conflicts, editor focus restoration after re-capture cancel, and overlapping Toast fade-out invisibility; fixed Launcher case-mode space triggers (`xx`/`lower`/`title`/`swap`/`rmb`) and plugin search shadowing; fixed `IdentityDataEngine` misclassifying all-numeric-prefix real USCCs as invalid Five-Star Cards, rare odd female sequence numbers, exact calendar age boundaries, duplicate district IDs, and validator edge cases; fixed Markdown PDF export race & inline image-title/underscore-URL parsing; fixed `ProcessDetailSheet` terminate alerts, System Monitor multi-window/accent-switch timer races, background auto-release memory, idle Bluetooth/Wi-Fi polling, main-thread `pmset` blocking, clipboard `.busy` clobbering, and non-modal Finder delete/garbled-name confirmations.
+
 ## [v0.4.1] - 2026-12-29
 
 ### 中文

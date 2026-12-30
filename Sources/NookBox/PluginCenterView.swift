@@ -258,7 +258,7 @@ struct PluginCenterView: View {
         } else if let status = manager.statusMessage, !status.isEmpty {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.accent)
                 Text(status)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Palette.ink)
@@ -272,8 +272,8 @@ struct PluginCenterView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(Palette.emeraldSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Palette.success.opacity(0.3)))
+            .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Palette.accent.opacity(0.3)))
         }
     }
 

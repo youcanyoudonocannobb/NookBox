@@ -651,7 +651,7 @@ struct ImageWatermarkView: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             Image(systemName: statusMessage == nil ? "photo" : statusIsError ? "exclamationmark.circle" : "checkmark.circle")
-                .foregroundStyle(statusMessage == nil ? Palette.muted : statusIsError ? Palette.danger : Palette.success)
+                .foregroundStyle(statusMessage == nil ? Palette.muted : statusIsError ? Palette.danger : Palette.accent)
             Text(statusMessage ?? (originalImage == nil ? L("等待导入图片") : (subMode == .remove ? L("用画笔涂抹或框选水印区域，再点击「开始去水印」") : L("调整右侧参数即可实时预览水印效果"))))
                 .font(.system(size: 11))
                 .foregroundStyle(statusIsError ? Palette.danger : Palette.muted)

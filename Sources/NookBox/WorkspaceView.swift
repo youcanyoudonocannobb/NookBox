@@ -354,7 +354,7 @@ struct HotkeyRow: View {
                 } else if let message {
                     Text(LocalizedStringKey(message))
                         .font(.system(size: 10.5))
-                        .foregroundStyle(message.hasPrefix(L("已应用")) ? Palette.success : Palette.accent)
+                        .foregroundStyle(Palette.accent)
                         .lineLimit(1)
                 }
             }

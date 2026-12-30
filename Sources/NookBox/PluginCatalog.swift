@@ -175,6 +175,7 @@ enum PluginCatalog {
         --line: rgba(15,25,46,0.10); --accent: #2563eb;
         --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
         --success: #0d9468; --danger: #dc2626; --warn: #d97706;
+        --scrollbar-thumb: #798395; --scrollbar-track: transparent;
         accent-color: var(--accent);
       }
       :root.dark {
@@ -184,15 +185,33 @@ enum PluginCatalog {
         --line: rgba(255,255,255,0.09); --accent: #3b82f6;
         --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
         --success: #34d399; --danger: #f87171; --warn: #fbbf24;
+        --scrollbar-thumb: #8b96a8; --scrollbar-track: transparent;
       }
       * { box-sizing: border-box; }
       ::selection { background: var(--accent-soft); color: inherit; }
+      html, textarea, pre, .match-list, .note-list {
+        scrollbar-width: thin;
+        scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      }
+      @supports not (scrollbar-color: auto) {
+        html, textarea, pre, .match-list, .note-list { scrollbar-width: auto; }
+        html::-webkit-scrollbar, textarea::-webkit-scrollbar, pre::-webkit-scrollbar,
+        .match-list::-webkit-scrollbar, .note-list::-webkit-scrollbar { width: 8px; height: 8px; }
+        html::-webkit-scrollbar-thumb, textarea::-webkit-scrollbar-thumb, pre::-webkit-scrollbar-thumb,
+        .match-list::-webkit-scrollbar-thumb, .note-list::-webkit-scrollbar-thumb {
+          background: var(--scrollbar-thumb); border-radius: 999px;
+        }
+        html::-webkit-scrollbar-track, textarea::-webkit-scrollbar-track, pre::-webkit-scrollbar-track,
+        .match-list::-webkit-scrollbar-track, .note-list::-webkit-scrollbar-track {
+          background: var(--scrollbar-track);
+        }
+      }
       html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--ink);
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
         font-size: 13px; -webkit-font-smoothing: antialiased; }
       .wrap { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-height: 100%;
         container-type: inline-size; container-name: plugin; }
-      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; contain: layout style; }
       .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
       input, textarea, select {
@@ -208,10 +227,13 @@ enum PluginCatalog {
       button {
         border: 1px solid var(--line); background: var(--control); color: var(--ink);
         border-radius: 8px; padding: 6px 12px; min-block-size: 28px; font-size: 12px; font-weight: 600; cursor: pointer;
-        transition: opacity .15s ease-out, background .15s ease-out, border-color .15s ease-out, scale .12s ease-out;
+        transition: opacity .15s ease-out, background .15s ease-out, border-color .15s ease-out;
       }
       button:hover { opacity: 0.9; border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
-      button:active { scale: 0.97; }
+      @media (prefers-reduced-motion: no-preference) {
+        button { transition: opacity .15s ease-out, background .15s ease-out, border-color .15s ease-out, scale .12s ease-out; }
+        button:active { scale: 0.97; }
+      }
       button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
       button.chip { padding: 4px 10px; min-block-size: 26px; border-radius: 999px; font-size: 11px; font-weight: 500; }
       button.chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -223,9 +245,6 @@ enum PluginCatalog {
       pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
       @container plugin (width < 560px) {
         .grid2 { grid-template-columns: 1fr; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
       }
     </style>
     <script>
@@ -314,8 +333,9 @@ enum PluginCatalog {
         min-height: 96px; white-space: pre-wrap; word-break: break-word; line-height: 1.65;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
       mark { background: var(--accent-soft); color: inherit; border-radius: 3px; padding: 0 2px; border-bottom: 2px solid var(--accent); }
-      .match-list { max-height: 160px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+      .match-list { max-height: 160px; overflow: auto; display: flex; flex-direction: column; gap: 6px; contain: layout style; }
       .match-item { padding: 7px 10px; border-radius: 8px; background: var(--input); border: 1px solid var(--line); font-size: 12px; }
+      .match-item:nth-child(n + 8) { content-visibility: auto; contain-intrinsic-size: auto none auto 34px; }
       .err { color: var(--danger); font-size: 12px; margin-top: 6px; }
     </style>
     </head><body>
@@ -390,14 +410,21 @@ enum PluginCatalog {
         hl.innerHTML = out;
         count.textContent = matches.length + ' 处匹配';
         try { repOut.textContent = text.replace(re, rep.value); } catch { repOut.textContent = text; }
+        const frag = document.createDocumentFragment();
         matches.forEach((m, i) => {
           const div = document.createElement('div'); div.className = 'match-item mono';
           const groups = m.slice(1).map((g, gi) => '$' + (gi + 1) + '=' + JSON.stringify(g)).join('  ');
           div.textContent = '#' + (i + 1) + ' @' + m.index + ': ' + JSON.stringify(m[0]) + (groups ? '  →  ' + groups : '');
-          list.appendChild(div);
+          frag.appendChild(div);
         });
+        list.replaceChildren(frag);
       }
-      [pat, flags, src, rep].forEach(el => el.addEventListener('input', run));
+      let rafId = 0;
+      function scheduleRun() {
+        if (rafId) return;
+        rafId = requestAnimationFrame(() => { rafId = 0; run(); });
+      }
+      [pat, flags, src, rep].forEach(el => el.addEventListener('input', scheduleRun));
       run();
     </script>
     </body></html>
@@ -481,7 +508,8 @@ enum PluginCatalog {
         if (parts.length !== 5) { summary.textContent = '请输入 5 段由空格分隔的字段'; runs.innerHTML = ''; return; }
         const mins = parseField(parts[0], 0, 59), hrs = parseField(parts[1], 0, 23),
               dom = parseField(parts[2], 1, 31), mon = parseField(parts[3], 1, 12),
-              dow = parseField(parts[4].replace(/7/g,'0'), 0, 6);
+              dowRaw = parseField(parts[4], 0, 7);
+        const dow = dowRaw ? new Set([...dowRaw].map(v => v === 7 ? 0 : v)) : null;
         if (!mins || !hrs || !dom || !mon || !dow) { summary.textContent = '表达式包含无效数值或范围'; runs.innerHTML = ''; return; }
         summary.textContent = `分钟 [${parts[0]}] · 小时 [${parts[1]}] · 日期 [${parts[2]}] · 月份 [${parts[3]}] · 星期 [${parts[4]}]`;
         const results = [];
@@ -619,7 +647,10 @@ enum PluginCatalog {
       .clock-face { font-size: clamp(2.5rem, 1.5rem + 5cqi, 4.25rem); font-weight: 700; letter-spacing: 2px; text-align: center;
         font-variant-numeric: tabular-nums; margin: 18px 0 8px; }
       .bar { height: 6px; border-radius: 999px; background: var(--input); overflow: hidden; margin: 14px 0 18px; }
-      .bar-fill { height: 100%; background: var(--accent); width: 0%; transition: width .25s linear; }
+      .bar-fill { height: 100%; width: 100%; background: var(--accent); transform-origin: left center; transform: scaleX(0); }
+      @media (prefers-reduced-motion: no-preference) {
+        .bar-fill { transition: transform .25s linear; }
+      }
     </style>
     </head><body>
     <main class="wrap">
@@ -652,8 +683,10 @@ enum PluginCatalog {
     <script>
       const MODES = [['番茄 25分', 25*60], ['短休 5分', 5*60], ['长休 15分', 15*60]];
       let total = 25*60, left = 25*60, timer = null, activeIdx = 0, doneToday = 0;
-      const todayKey = 'focus-' + new Date().toISOString().slice(0, 10);
+      const nowLocal = new Date();
+      const todayKey = `focus-${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
       const clock = document.getElementById('clock'), fill = document.getElementById('fill'),
+            barWrap = document.getElementById('barWrap'),
             toggleBtn = document.getElementById('toggleBtn'), modeLabel = document.getElementById('modeLabel'),
             doneCount = document.getElementById('doneCount'), modesEl = document.getElementById('modes');
       function renderModes() {
@@ -670,22 +703,27 @@ enum PluginCatalog {
         const m = String(Math.floor(left / 60)).padStart(2, '0');
         const s = String(left % 60).padStart(2, '0');
         clock.textContent = `${m}:${s}`;
-        const pct = Math.round((total - left) / Math.max(1, total) * 100);
-        fill.style.width = ((total - left) / Math.max(1, total) * 100).toFixed(1) + '%';
-        document.getElementById('barWrap')?.setAttribute('aria-valuenow', String(pct));
+        const ratio = Math.min(1, Math.max(0, (total - left) / Math.max(1, total)));
+        const pct = Math.round(ratio * 100);
+        fill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        barWrap?.setAttribute('aria-valuenow', String(pct));
       }
       function stop() { if (timer) { clearInterval(timer); timer = null; } toggleBtn.textContent = '开始专注'; }
       function toggle() {
         if (timer) { stop(); return; }
+        if (left <= 0) { left = total; renderClock(); }
         toggleBtn.textContent = '暂停';
         timer = setInterval(() => {
           if (left > 0) { left--; renderClock(); }
           else {
             stop();
-            doneToday++;
-            doneCount.textContent = doneToday + ' 次';
-            window.nookbox?.setStorage(todayKey, String(doneToday));
-            window.nookbox?.notify('计时完成！休息一下吧');
+            const isFocusSession = (activeIdx === 0 || activeIdx === -1);
+            if (isFocusSession) {
+              doneToday++;
+              doneCount.textContent = doneToday + ' 次';
+              window.nookbox?.setStorage(todayKey, String(doneToday));
+            }
+            window.nookbox?.notify(isFocusSession ? '计时完成！休息一下吧' : '休息结束，准备开始下一轮专注');
           }
         }, 1000);
       }
@@ -710,9 +748,10 @@ enum PluginCatalog {
     <html lang="zh-CN"><head><title>便签草稿本 · Sticky Notes</title>\(sharedShellHead)
     <style>
       .layout { display: grid; grid-template-columns: 210px 1fr; gap: 12px; flex: 1; min-height: 0; }
-      .note-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; flex: 1; min-height: 0; }
+      .note-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; flex: 1; min-height: 0; contain: layout style; }
       .note-item { width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px;
         border: 1px solid var(--line); background: var(--input); cursor: pointer; font-weight: 400; }
+      .note-item:nth-child(n + 10) { content-visibility: auto; contain-intrinsic-size: auto none auto 52px; }
       .note-item.active { border-color: var(--accent); background: var(--accent-soft); }
       .note-title { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       @container plugin (width < 520px) {
@@ -745,11 +784,24 @@ enum PluginCatalog {
       </div>
     </main>
     <script>
-      let notes = [], activeId = null;
+      let notes = [], activeId = null, saveTimer = null, dirty = false;
       const q = document.getElementById('q'), list = document.getElementById('list'),
             titleEl = document.getElementById('title'), body = document.getElementById('body'),
             stats = document.getElementById('stats');
-      function save() { window.nookbox?.setStorage('notes_v1', JSON.stringify(notes)); }
+      function flushSave() {
+        if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+        if (!dirty) return;
+        dirty = false;
+        window.nookbox?.setStorage('notes_v1', JSON.stringify(notes));
+      }
+      function save(immediate) {
+        dirty = true;
+        if (immediate) { flushSave(); return; }
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = setTimeout(flushSave, 250);
+      }
+      window.addEventListener('pagehide', flushSave);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
       function current() { return notes.find(n => n.id === activeId); }
       function updateStats() {
         const t = body.value;
@@ -757,10 +809,11 @@ enum PluginCatalog {
       }
       function render() {
         const kw = q.value.trim().toLowerCase();
-        list.replaceChildren();
+        const frag = document.createDocumentFragment();
         notes.filter(n => !kw || n.title.toLowerCase().includes(kw) || n.body.toLowerCase().includes(kw)).forEach(n => {
           const el = document.createElement('button');
           el.type = 'button';
+          el.dataset.id = n.id;
           el.className = 'note-item' + (n.id === activeId ? ' active' : '');
           if (n.id === activeId) el.setAttribute('aria-current', 'true');
           const tDiv = document.createElement('div');
@@ -771,8 +824,9 @@ enum PluginCatalog {
           dDiv.textContent = new Date(n.updatedAt).toLocaleDateString();
           el.append(tDiv, dDiv);
           el.onclick = () => select(n.id);
-          list.appendChild(el);
+          frag.appendChild(el);
         });
+        list.replaceChildren(frag);
       }
       function select(id) {
         activeId = id;
@@ -783,19 +837,31 @@ enum PluginCatalog {
       }
       function addNote() {
         const n = { id: 'n_' + Date.now(), title: '新便签', body: '', updatedAt: Date.now() };
-        notes.unshift(n); save(); select(n.id); titleEl.focus();
+        notes.unshift(n); save(true); select(n.id); titleEl.focus();
       }
       function delNote() {
         if (!activeId) return;
         notes = notes.filter(n => n.id !== activeId);
         if (!notes.length) notes.push({ id: 'n_' + Date.now(), title: '欢迎使用便签', body: '', updatedAt: Date.now() });
-        save(); select(notes[0].id);
+        save(true); select(notes[0].id);
       }
-      [titleEl, body].forEach(el => el.addEventListener('input', () => {
+      titleEl.addEventListener('input', () => {
         const n = current(); if (!n) return;
-        n.title = titleEl.value; n.body = body.value; n.updatedAt = Date.now();
-        updateStats(); save(); render();
-      }));
+        n.title = titleEl.value; n.updatedAt = Date.now();
+        save(false);
+        const activeBtn = list.querySelector('.note-item.active .note-title');
+        if (activeBtn && !q.value.trim()) {
+          activeBtn.textContent = n.title || '未命名便签';
+        } else {
+          render();
+        }
+      });
+      body.addEventListener('input', () => {
+        const n = current(); if (!n) return;
+        n.body = body.value; n.updatedAt = Date.now();
+        updateStats(); save(false);
+        if (q.value.trim()) render();
+      });
       q.addEventListener('input', render);
       (async () => {
         try {
@@ -993,7 +1059,12 @@ enum PluginCatalog {
       function makeURI() { return 'data:image/svg+xml;utf8,' + encodeURIComponent(code.value.trim()); }
       function copyDataURI() { nbCopy(makeURI(), '已复制 Data URI'); }
       function copyCSS() { nbCopy(`background-image: url("${makeURI()}");`, '已复制 CSS'); }
-      code.addEventListener('input', render);
+      let svgRaf = 0;
+      function scheduleRender() {
+        if (svgRaf) return;
+        svgRaf = requestAnimationFrame(() => { svgRaf = 0; render(); });
+      }
+      code.addEventListener('input', scheduleRender);
       render();
     </script>
     </body></html>
@@ -1038,6 +1109,32 @@ enum PluginCatalog {
         ['协调世界时', 'UTC', 'UTC']
       ];
       const slider = document.getElementById('slider'), badge = document.getElementById('offsetBadge'), grid = document.getElementById('cities');
+      const cityRows = CITIES.map(([name, tz, code]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'city';
+        const left = document.createElement('div');
+        const nameLine = document.createElement('div');
+        nameLine.style.fontWeight = '600';
+        nameLine.textContent = name + ' ';
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'muted';
+        codeSpan.textContent = code;
+        nameLine.appendChild(codeSpan);
+        const dateLine = document.createElement('div');
+        dateLine.className = 'muted';
+        left.append(nameLine, dateLine);
+        const timeDiv = document.createElement('div');
+        timeDiv.className = 'time mono';
+        btn.append(left, timeDiv);
+        return {
+          name, code, btn, dateLine, timeDiv,
+          liveFmt: new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
+          offsetFmt: new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }),
+          dateFmt: new Intl.DateTimeFormat('zh-CN', { timeZone: tz, month: '2-digit', day: '2-digit', weekday: 'short' })
+        };
+      });
+      grid.replaceChildren(...cityRows.map(r => r.btn));
       function resetOffset() { slider.value = 0; render(); }
       grid.addEventListener('click', (e) => {
         const btn = e.target.closest('button.city');
@@ -1045,40 +1142,38 @@ enum PluginCatalog {
       });
       function render() {
         const hrs = parseFloat(slider.value) || 0;
-        badge.textContent = hrs === 0 ? '当前实时' : `${hrs > 0 ? '+' : ''}${hrs} 小时`;
+        const isLive = hrs === 0;
+        badge.textContent = isLive ? '当前实时' : `${hrs > 0 ? '+' : ''}${hrs} 小时`;
         const target = new Date(Date.now() + hrs * 3600 * 1000);
-        const nodes = CITIES.map(([name, tz, code]) => {
-          const time = new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: hrs === 0 ? '2-digit' : undefined, hour12: false }).format(target);
-          const date = new Intl.DateTimeFormat('zh-CN', { timeZone: tz, month: '2-digit', day: '2-digit', weekday: 'short' }).format(target);
-          const copyVal = `${name} (${code}): ${date} ${time}`;
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'city';
-          btn.dataset.copy = copyVal;
-          btn.setAttribute('aria-label', `复制 ${copyVal}`);
-          const left = document.createElement('div');
-          const nameLine = document.createElement('div');
-          nameLine.style.fontWeight = '600';
-          nameLine.textContent = name + ' ';
-          const codeSpan = document.createElement('span');
-          codeSpan.className = 'muted';
-          codeSpan.textContent = code;
-          nameLine.appendChild(codeSpan);
-          const dateLine = document.createElement('div');
-          dateLine.className = 'muted';
-          dateLine.textContent = date;
-          left.append(nameLine, dateLine);
-          const timeDiv = document.createElement('div');
-          timeDiv.className = 'time mono';
-          timeDiv.textContent = time;
-          btn.append(left, timeDiv);
-          return btn;
-        });
-        grid.replaceChildren(...nodes);
+        for (const row of cityRows) {
+          const time = (isLive ? row.liveFmt : row.offsetFmt).format(target);
+          const date = row.dateFmt.format(target);
+          const copyVal = `${row.name} (${row.code}): ${date} ${time}`;
+          row.btn.dataset.copy = copyVal;
+          row.btn.setAttribute('aria-label', `复制 ${copyVal}`);
+          if (row.dateLine.textContent !== date) row.dateLine.textContent = date;
+          if (row.timeDiv.textContent !== time) row.timeDiv.textContent = time;
+        }
       }
+      let clockTimer = null;
+      function startClock() {
+        if (clockTimer) return;
+        clockTimer = setInterval(() => {
+          if (!document.hidden && parseFloat(slider.value) === 0) render();
+        }, 1000);
+      }
+      function stopClock() {
+        if (!clockTimer) return;
+        clearInterval(clockTimer);
+        clockTimer = null;
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { stopClock(); }
+        else { render(); startClock(); }
+      });
       slider.addEventListener('input', render);
       render();
-      setInterval(() => { if (parseFloat(slider.value) === 0) render(); }, 1000);
+      startClock();
     </script>
     </body></html>
     """

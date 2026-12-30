@@ -999,6 +999,7 @@ final class AppModel: ObservableObject {
     private var imageTranslationFeedbackTask: Task<Void, Never>?
     private var imageTranslationSegmentHandler: ((Int, String) -> Void)?
     private var qrCodeFeedbackTask: Task<Void, Never>?
+    private var qrRecognitionTask: Task<Void, Never>?
     private var translationWatchdog: Task<Void, Never>?
     private var aiTranslationTask: Task<Void, Never>?
     private var aiTestTask: Task<Void, Never>?
@@ -1577,6 +1578,7 @@ final class AppModel: ObservableObject {
                      inlineRect: NSRect? = nil, presentEditor: Bool = true) {
         if isRecognizing { cancelRecognition() }
         if translationJob != nil { cancelTranslation() }
+        cancelQRRecognition()
         stopImageTranslation()
         clearQRCodeFeedback()
         activity = nil
@@ -1673,6 +1675,7 @@ final class AppModel: ObservableObject {
     func confirmDraft() {
         finishPendingAnnotation?()
         guard draftImage != nil else { return }
+        cancelQRRecognition()
         // ✅ during 原图翻译 keeps the image as it is now.
         stopImageTranslation()
         guard let output = renderedImage() else { return }
@@ -1705,6 +1708,7 @@ final class AppModel: ObservableObject {
         guard draftImage != nil || image != nil else { return }
         if isRecognizing { cancelRecognition() }
         if translationJob != nil { cancelTranslation() }
+        cancelQRRecognition()
         stopImageTranslation()
         clearQRCodeFeedback()
         // Hide both hosts before clearing the image so cancellation cannot expose a text editor.
@@ -1732,6 +1736,7 @@ final class AppModel: ObservableObject {
         guard !isBusy else { return }
         if isRecognizing { cancelRecognition() }
         if translationJob != nil { cancelTranslation() }
+        cancelQRRecognition()
         persistCurrent()
         draftImage = nil
         captureRect = nil
@@ -1809,6 +1814,7 @@ final class AppModel: ObservableObject {
     func closeEditor() {
         if isRecognizing { cancelRecognition() }
         if translationJob != nil { cancelTranslation() }
+        cancelQRRecognition()
         stopImageTranslation()
         if draftImage != nil {
             discardDraft()
@@ -1846,18 +1852,28 @@ final class AppModel: ObservableObject {
         finishPendingAnnotation?()
         restoreOriginalImage()
         guard let cg = image?.cgImageValue else { return }
+        cancelQRRecognition()
         clearQRCodeFeedback()
         activity = "正在识别二维码…"
         errorMessage = nil
-        Task { [weak self] in
+        qrRecognitionTask = Task { [weak self] in
             let payloads = await Task.detached(priority: .userInitiated) { QRCodeTools.codes(in: cg) }.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.qrRecognitionTask = nil
             activity = nil
             notice = payloads.isEmpty ? "没有识别到二维码" : "识别到 \(payloads.count) 个二维码"
             if payloads.isEmpty {
                 showQRCodeFeedback(L("没有识别到二维码"))
             }
             showQRCodes?(payloads)
+        }
+    }
+
+    private func cancelQRRecognition() {
+        if qrRecognitionTask != nil {
+            qrRecognitionTask?.cancel()
+            qrRecognitionTask = nil
+            if activity == "正在识别二维码…" { activity = nil }
         }
     }
 

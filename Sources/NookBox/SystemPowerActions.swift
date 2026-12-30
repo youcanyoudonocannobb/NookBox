@@ -613,7 +613,7 @@ enum SystemPowerExecutor {
 /// Non-modal floating confirmation/permission dialog that never runs `NSApp.runModal`,
 /// keeping global hotkeys (screenshots, launcher, clipboard) and menu bar responsive.
 @MainActor
-private final class SystemActionDialogController: NSObject, NSWindowDelegate {
+final class SystemActionDialogController: NSObject, NSWindowDelegate {
     static let shared = SystemActionDialogController()
 
     private var panel: NSPanel?

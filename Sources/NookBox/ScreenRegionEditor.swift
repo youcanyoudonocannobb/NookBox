@@ -507,6 +507,7 @@ private final class ScreenRegionEditorView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard isLiveDraggingSelection else { return }
         let point = convert(event.locationInWindow, from: nil)
         activeDragModifiers = event.modifierFlags
         // A click without a meaningful drag keeps the current selection.
@@ -649,6 +650,9 @@ private final class ScreenRegionEditorView: NSView {
             canvas.frame = selection
             syncSelectionChrome()
             CATransaction.commit()
+            if !model.marks.isEmpty {
+                refresh()
+            }
             return
         }
         selection = aligned

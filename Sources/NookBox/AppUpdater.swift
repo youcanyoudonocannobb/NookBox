@@ -502,7 +502,8 @@ final class AppUpdater: ObservableObject {
                     userAgent: userAgent,
                     to: archiveURL
                 ) { [weak self] progress in
-                    self?.state = .downloading(release, progress: progress)
+                    guard let self, case .downloading = self.state else { return }
+                    self.state = .downloading(release, progress: progress)
                 }
 
                 guard !Task.isCancelled else {
@@ -850,7 +851,7 @@ enum AppUpdateDownloader {
             config.httpMaximumConnectionsPerHost = 8
             let queue = OperationQueue()
             queue.name = "dev.nookbox.updater.download"
-            queue.maxConcurrentOperationCount = 6
+            queue.maxConcurrentOperationCount = 1
             queue.qualityOfService = .userInitiated
             self.session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
         }

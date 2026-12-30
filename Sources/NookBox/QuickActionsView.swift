@@ -489,7 +489,7 @@ struct QuickActionsView: View {
                 .foregroundStyle(value.isEmpty ? Palette.muted : .white)
                 .padding(.horizontal, 10)
                 .frame(height: 25)
-                .background(value.isEmpty ? Palette.ink.opacity(0.06) : (isCopied ? Palette.success : Palette.accent),
+                .background(value.isEmpty ? Palette.ink.opacity(0.06) : (isCopied ? Palette.accentDeep : Palette.accent),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }

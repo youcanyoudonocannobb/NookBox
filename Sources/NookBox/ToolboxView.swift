@@ -1586,7 +1586,7 @@ struct ToolboxView: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             Image(systemName: jsonStatus == nil ? "ellipsis.circle" : jsonStatusIsError ? "exclamationmark.circle" : "checkmark.circle")
-                .foregroundStyle(jsonStatus == nil ? Palette.muted : jsonStatusIsError ? Palette.danger : Palette.success)
+                .foregroundStyle(jsonStatus == nil ? Palette.muted : jsonStatusIsError ? Palette.danger : Palette.accent)
             Text(jsonStatus ?? (jsonText.isEmpty ? L("等待输入") : "…"))
                 .font(.system(size: 11))
                 .foregroundStyle(jsonStatusIsError ? Palette.danger : Palette.muted)
@@ -1701,7 +1701,7 @@ struct ToolboxView: View {
                     Text(encodingError).font(.system(size: 11)).foregroundStyle(Palette.danger)
                 } else if let encodingStatus {
                     Image(systemName: "checkmark.circle")
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                     Text(encodingStatus).font(.system(size: 11)).foregroundStyle(Palette.muted)
                 } else {
                     Text("所有转换都在本机完成").font(.system(size: 11)).foregroundStyle(Palette.muted)
@@ -1781,10 +1781,10 @@ struct ToolboxView: View {
                 if QRCodeTools.link(for: qrTrimmedInput) != nil {
                     Text("网址")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Palette.success.opacity(0.12), in: Capsule())
+                        .background(Palette.accentSoft, in: Capsule())
                 } else if let suggested = QRCodeGenerator.normalizedURLSuggestion(for: qrInput) {
                     Button {
                         qrInput = suggested
@@ -2057,7 +2057,7 @@ struct ToolboxView: View {
                 Text("已校验 · 可正常扫码")
                     .font(.system(size: 10.5, weight: .medium))
             }
-            .foregroundStyle(Palette.success)
+            .foregroundStyle(Palette.accent)
         } else if qrScanVerified == false {
             HStack(spacing: 5) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -2077,7 +2077,7 @@ struct ToolboxView: View {
                 Text(qrError).font(.system(size: 11)).foregroundStyle(Palette.danger)
             } else if let qrStatus {
                 Image(systemName: "checkmark.circle")
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.accent)
                 Text(qrStatus).font(.system(size: 11)).foregroundStyle(Palette.muted)
             } else {
                 Text("本地生成，支持 PNG 与矢量 SVG 导出")

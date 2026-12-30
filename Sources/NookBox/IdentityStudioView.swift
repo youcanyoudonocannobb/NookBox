@@ -53,7 +53,7 @@ struct IdentityStudioView: View {
     // Shared 省 / 市 / 区 selection (nil = random)
     @StoredState private var selectedProvinceCode: String? = "440000"
     @StoredState private var selectedCityCode: String? = "440300"
-    @StoredState private var selectedDistrictCode: String? = "440305"
+    @StoredState private var selectedDistrictCode: String? = "440305-南山区"
 
     enum BirthFilterMode: String, CaseIterable, Identifiable {
         case ageRange
@@ -139,7 +139,7 @@ struct IdentityStudioView: View {
 
     private var currentDistrict: ChinaDistrict? {
         guard let code = selectedDistrictCode else { return nil }
-        return availableDistricts.first(where: { $0.code == code })
+        return availableDistricts.first(where: { $0.id == code || $0.code == code })
     }
 
     private var tabOptions: [MSnipSegmentOption<Tab>] {
@@ -368,25 +368,25 @@ struct IdentityStudioView: View {
 
                     Text(idKind.standardLabel)
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Palette.success.opacity(0.12), in: Capsule())
+                        .background(Palette.accentSoft, in: Capsule())
                 }
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 11))
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                     Text(L("校验标准"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Palette.secondaryInk)
                     Text(idKind.standardLabel)
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2.5)
-                        .background(Palette.success.opacity(0.12), in: Capsule())
+                        .background(Palette.accentSoft, in: Capsule())
                     Spacer()
                 }
             }
@@ -431,7 +431,7 @@ struct IdentityStudioView: View {
                         selectedProvinceCode = newValue
                         let firstCity = availableProvinces.first(where: { $0.code == newValue })?.cities.first
                         selectedCityCode = firstCity?.code
-                        selectedDistrictCode = firstCity?.districts.first?.code
+                        selectedDistrictCode = firstCity?.districts.first?.id
                     }
                     regenerateCurrent()
                 }
@@ -454,7 +454,7 @@ struct IdentityStudioView: View {
                             selectedDistrictCode = nil
                         } else {
                             selectedCityCode = newValue
-                            selectedDistrictCode = availableCities.first(where: { $0.code == newValue })?.districts.first?.code
+                            selectedDistrictCode = availableCities.first(where: { $0.code == newValue })?.districts.first?.id
                         }
                         regenerateCurrent()
                     }
@@ -470,7 +470,7 @@ struct IdentityStudioView: View {
 
                 // District picker
                 Picker("", selection: Binding<String>(
-                    get: { selectedDistrictCode ?? "__RANDOM__" },
+                    get: { currentDistrict?.id ?? "__RANDOM__" },
                     set: { newValue in
                         selectedDistrictCode = (newValue == "__RANDOM__") ? nil : newValue
                         regenerateCurrent()
@@ -478,7 +478,7 @@ struct IdentityStudioView: View {
                 )) {
                     Text(L("随机区县")).tag("__RANDOM__")
                     ForEach(availableDistricts) { dist in
-                        Text(dist.name).tag(dist.code)
+                        Text(dist.name).tag(dist.id)
                     }
                 }
                 .labelsHidden()
@@ -529,10 +529,10 @@ struct IdentityStudioView: View {
 
             Text("GB 32100-2015 · MOD-31")
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(Palette.accent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Palette.success.opacity(0.12), in: Capsule())
+                .background(Palette.accentSoft, in: Capsule())
         }
     }
 
@@ -590,10 +590,10 @@ struct IdentityStudioView: View {
                     Text(record.verified ? L("校验通过") : L("校验异常"))
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .foregroundStyle(record.verified ? Palette.success : Palette.danger)
+                .foregroundStyle(record.verified ? Palette.accent : Palette.danger)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
-                .background((record.verified ? Palette.success : Palette.danger).opacity(0.12), in: Capsule())
+                .background((record.verified ? Palette.accent : Palette.danger).opacity(0.12), in: Capsule())
 
                 Spacer(minLength: 6)
 
@@ -649,10 +649,10 @@ struct IdentityStudioView: View {
                     Text(L("信用代码已验"))
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(Palette.accent)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
-                .background(Palette.success.opacity(0.12), in: Capsule())
+                .background(Palette.accentSoft, in: Capsule())
 
                 Spacer(minLength: 6)
 
@@ -824,10 +824,10 @@ struct IdentityStudioView: View {
                     HStack(spacing: 8) {
                         Image(systemName: report.isValid ? "checkmark.seal.fill" : "xmark.octagon.fill")
                             .font(.system(size: 18))
-                            .foregroundStyle(report.isValid ? Palette.success : Palette.danger)
+                            .foregroundStyle(report.isValid ? Palette.accent : Palette.danger)
                         Text(report.summary)
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(report.isValid ? Palette.success : Palette.danger)
+                            .foregroundStyle(report.isValid ? Palette.accent : Palette.danger)
                     }
 
                     if !report.details.isEmpty {
@@ -843,12 +843,12 @@ struct IdentityStudioView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    (report.isValid ? Palette.success : Palette.danger).opacity(0.08),
+                    (report.isValid ? Palette.accent : Palette.danger).opacity(0.08),
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke((report.isValid ? Palette.success : Palette.danger).opacity(0.3), lineWidth: 1)
+                        .stroke((report.isValid ? Palette.accent : Palette.danger).opacity(0.3), lineWidth: 1)
                 )
             }
 
@@ -864,10 +864,10 @@ struct IdentityStudioView: View {
         HStack(spacing: 10) {
             if let copiedHint {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.accent)
                 Text(copiedHint)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.accent)
             } else {
                 Text(L("仅用于软件开发与表单校验测试，所有数据均在本地按官方算法实时生成"))
                     .font(.system(size: 11))

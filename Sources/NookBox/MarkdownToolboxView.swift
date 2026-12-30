@@ -120,6 +120,8 @@ enum MarkdownDocumentTools {
             --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
             --code-bg: #f3f5f9;
             --quote-bg: color-mix(in srgb, var(--accent) 7%, transparent);
+            --scrollbar-thumb: #7a8599;
+            --scrollbar-track: transparent;
             accent-color: var(--accent);
           }
           :root.dark {
@@ -129,47 +131,72 @@ enum MarkdownDocumentTools {
             --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
             --code-bg: #1e232d;
             --quote-bg: color-mix(in srgb, var(--accent) 11%, transparent);
+            --scrollbar-thumb: #8b96a8;
+            --scrollbar-track: transparent;
           }
           * { box-sizing: border-box; }
           ::selection { background: var(--accent-soft); color: inherit; }
+          html, pre, .table-wrapper {
+            scrollbar-width: thin;
+            scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+          }
+          @supports not (scrollbar-color: auto) {
+            html, pre, .table-wrapper { scrollbar-width: auto; }
+            html::-webkit-scrollbar, pre::-webkit-scrollbar, .table-wrapper::-webkit-scrollbar { width: 8px; height: 8px; }
+            html::-webkit-scrollbar-thumb, pre::-webkit-scrollbar-thumb, .table-wrapper::-webkit-scrollbar-thumb {
+              background: var(--scrollbar-thumb); border-radius: 999px;
+            }
+            html::-webkit-scrollbar-track, pre::-webkit-scrollbar-track, .table-wrapper::-webkit-scrollbar-track {
+              background: var(--scrollbar-track);
+            }
+          }
           html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink);
             font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
             font-size: 14px; line-height: 1.72; -webkit-font-smoothing: antialiased; }
           #md-root { max-width: 820px; margin: 0 auto; padding: 22px 28px 48px; }
-          h1, h2, h3, h4, h5, h6 { margin: 1.35em 0 0.55em; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
+          h1, h2, h3, h4, h5, h6 { margin: 1.35em 0 0.55em; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
           h1 { font-size: 1.85em; padding-bottom: 0.3em; border-bottom: 1px solid var(--line); margin-top: 0.2em; }
           h2 { font-size: 1.42em; padding-bottom: 0.25em; border-bottom: 1px solid var(--line); }
           h3 { font-size: 1.18em; }
-          p { margin: 0.7em 0; }
-          a { color: var(--accent); text-decoration: none; }
+          p { margin: 0.7em 0; text-wrap: pretty; overflow-wrap: break-word; }
+          a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
           a:hover { text-decoration: underline; text-decoration-thickness: 1.5px; }
           :where(a, button, .table-wrapper):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
           code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em;
             background: var(--code-bg); padding: 2px 5px; border-radius: 5px; border: 1px solid var(--line); }
           .code-wrap { position: relative; margin: 1em 0; border-radius: 10px; overflow: hidden;
-            border: 1px solid var(--line); background: var(--code-bg); }
+            border: 1px solid var(--line); background: var(--code-bg); contain: layout style; }
           .code-bar { display: flex; justify-content: space-between; align-items: center;
             padding: 5px 10px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line);
             background: var(--surface); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
           .code-copy { border: 1px solid var(--line); background: var(--bg); color: var(--secondary);
             border-radius: 6px; padding: 3px 9px; min-block-size: 24px; font-size: 10.5px; cursor: pointer;
-            transition: color .15s ease-out, border-color .15s ease-out, scale .12s ease-out; }
+            transition: color .15s ease-out, border-color .15s ease-out; }
           .code-copy:hover { color: var(--accent); border-color: var(--accent); }
-          .code-copy:active { scale: 0.96; }
+          @media (prefers-reduced-motion: no-preference) {
+            .code-copy { transition: color .15s ease-out, border-color .15s ease-out, scale .12s ease-out; }
+            .code-copy:active { scale: 0.96; }
+          }
           pre { margin: 0; padding: 12px 14px; overflow-x: auto; line-height: 1.55; }
           pre code { background: none; border: none; padding: 0; font-size: 12.5px; }
           blockquote { margin: 0.9em 0; padding: 8px 14px; border-left: 3.5px solid var(--accent);
-            background: var(--quote-bg); border-radius: 0 8px 8px 0; color: var(--secondary); }
+            background: var(--quote-bg); border-radius: 0 8px 8px 0; color: var(--secondary); text-wrap: pretty; overflow-wrap: break-word; }
           blockquote p { margin: 0.3em 0; }
           ul, ol { padding-left: 1.65em; margin: 0.65em 0; }
-          li { margin: 0.28em 0; }
+          li { margin: 0.28em 0; text-wrap: pretty; overflow-wrap: break-word; }
           li.task { list-style: none; margin-left: -1.35em; display: flex; align-items: baseline; gap: 7px; }
           li.task input { accent-color: var(--accent); pointer-events: none; }
           hr { border: none; border-top: 1px solid var(--line); margin: 1.5em 0; }
           .table-wrapper { overflow-x: auto; max-inline-size: 100%; margin: 1em 0;
-            border: 1px solid var(--line); border-radius: 8px; }
+            border: 1px solid var(--line); border-radius: 8px; contain: layout style; }
+          #md-root > .code-wrap:nth-child(n + 8),
+          #md-root > .table-wrapper:nth-child(n + 8) {
+            content-visibility: auto;
+            contain-intrinsic-size: auto none auto 180px;
+          }
           table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
           th, td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 11px; text-align: left; }
+          th { text-wrap: balance; }
           th:last-child, td:last-child { border-right: none; }
           tbody tr:last-child td { border-bottom: none; }
           thead th { position: sticky; inset-block-start: 0; background: var(--surface); font-weight: 600; z-index: 1; }
@@ -177,9 +204,6 @@ enum MarkdownDocumentTools {
           img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
           del { opacity: 0.65; }
           .empty { color: var(--muted); text-align: center; padding: 64px 20px; }
-          @media (prefers-reduced-motion: reduce) {
-            *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
-          }
         </style>
         </head>
         <body class="\(dark ? "dark" : "")">
@@ -188,30 +212,36 @@ enum MarkdownDocumentTools {
           document.documentElement.classList.toggle('dark', \(dark ? "true" : "false"));
           function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
           function renderInline(raw) {
-            const codes = [];
-            let s = raw.replace(/`([^`]+)`/g, (_, c) => {
-              codes.push('<code>' + esc(c) + '</code>');
-              return '\\u0000CODE' + (codes.length - 1) + '\\u0000';
-            });
-            s = esc(s);
+            const tokens = [];
+            const stash = (html) => {
+              const id = tokens.length;
+              tokens.push(html);
+              return `\\u0000TOK${id}\\u0000`;
+            };
+            let s = raw.replace(/`([^`]+)`/g, (_, c) => stash('<code>' + esc(c) + '</code>'));
             s = s.replace(/!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+"([^"]*)")?\\)/g, (_, alt, url, title) => {
               const safe = /^(https?:|data:image\\/|file:)/i.test(url) ? url : '';
-              return safe ? `<img src="${safe}" alt="${alt}" title="${title||''}" />` : alt;
+              return safe
+                ? stash(`<img src="${esc(safe)}" alt="${esc(alt)}" title="${esc(title || '')}" loading="lazy" decoding="async" />`)
+                : esc(alt);
             });
             s = s.replace(/\\[([^\\]]+)\\]\\(([^)\\s]+)\\)/g, (_, text, url) => {
               const safe = /^(https?:|mailto:|#)/i.test(url) ? url : '';
-              return safe ? `<a href="${safe}">${text}</a>` : text;
+              return safe
+                ? stash(`<a href="${esc(safe)}">${esc(text)}</a>`)
+                : esc(text);
             });
+            s = esc(s);
             s = s.replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>');
             s = s.replace(/__(.+?)__/g, '<strong>$1</strong>');
             s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
             s = s.replace(/(^|[^\\*])\\*([^\\*\\n]+)\\*(?!\\*)/g, '$1<em>$2</em>');
             s = s.replace(/(^|[^_])_([^_\\n]+)_(?!_)/g, '$1<em>$2</em>');
-            s = s.replace(/\\u0000CODE(\\d+)\\u0000/g, (_, i) => codes[+i]);
+            s = s.replace(/\\u0000TOK(\\d+)\\u0000/g, (_, i) => tokens[+i]);
             return s;
           }
-          function parseMarkdown(md) {
-            if (!md || !md.trim()) return '<div class="empty">开始编写 Markdown，这里将实时呈现渲染结果</div>';
+          function parseMarkdown(md, assignHeadingIDs = true) {
+            if (!md || !md.trim()) return assignHeadingIDs ? '<div class="empty">开始编写 Markdown，这里将实时呈现渲染结果</div>' : '';
             const lines = md.replace(/\\r\\n/g, '\\n').split('\\n');
             let html = '', i = 0, headingIdx = 0;
             const splitRow = (line) => line.trim().replace(/^\\|/, '').replace(/\\|$/, '').split('|').map(c => c.trim());
@@ -236,14 +266,15 @@ enum MarkdownDocumentTools {
                 continue;
               }
               // Heading
-              const hMatch = trim.match(/^(#{1,6})\\s+(.+?)\\s*#*$/);
+              const hMatch = trim.match(/^(#{1,6})\\s+(.+?)(?:\\s+#+)?\\s*$/);
               if (hMatch) {
                 const lvl = hMatch[1].length;
-                html += `<h${lvl} id="h-${headingIdx++}">${renderInline(hMatch[2])}</h${lvl}>`;
+                const idAttr = assignHeadingIDs ? ` id="h-${headingIdx++}"` : '';
+                html += `<h${lvl}${idAttr}>${renderInline(hMatch[2])}</h${lvl}>`;
                 i++; continue;
               }
               // Horizontal rule
-              if (/^([-*_])\\s*\\1\\s*\\1[\\s\\1]*$/.test(trim)) {
+              if (/^([-*_])(?:\\s*\\1){2,}\\s*$/.test(trim)) {
                 html += '<hr />'; i++; continue;
               }
               // Blockquote
@@ -252,7 +283,7 @@ enum MarkdownDocumentTools {
                 while (i < lines.length && lines[i].trim().startsWith('>')) {
                   qLines.push(lines[i].trim().replace(/^>\\s?/, '')); i++;
                 }
-                html += '<blockquote>' + parseMarkdown(qLines.join('\\n')) + '</blockquote>';
+                html += '<blockquote>' + parseMarkdown(qLines.join('\\n'), false) + '</blockquote>';
                 continue;
               }
               // Table
@@ -325,8 +356,29 @@ enum MarkdownDocumentTools {
             btn.textContent = 'Copied';
             setTimeout(() => { btn.textContent = prev; }, 1200);
           });
-          window.__setMarkdown = function(md) {
+          let __lastMd = null;
+          let __rafId = 0;
+          let __pendingMd = null;
+          function applyMarkdownNow(md) {
+            if (md === __lastMd) return;
+            __lastMd = md;
             document.getElementById('md-root').innerHTML = parseMarkdown(md);
+          }
+          window.__setMarkdown = function(md, immediate) {
+            if (immediate) {
+              if (__rafId) { cancelAnimationFrame(__rafId); __rafId = 0; }
+              __pendingMd = null;
+              applyMarkdownNow(md);
+              return;
+            }
+            __pendingMd = md;
+            if (__rafId) return;
+            __rafId = requestAnimationFrame(() => {
+              __rafId = 0;
+              const next = __pendingMd;
+              __pendingMd = null;
+              if (next !== null) applyMarkdownNow(next);
+            });
           };
           window.__setTheme = function(dark, accent) {
             document.documentElement.classList.toggle('dark', !!dark);
@@ -337,7 +389,7 @@ enum MarkdownDocumentTools {
             const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             if (el) el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
           };
-          window.__setMarkdown(\(encodedInitial));
+          window.__setMarkdown(\(encodedInitial), true);
         </script>
         </body>
         </html>
@@ -751,7 +803,7 @@ struct MarkdownToolboxView: View {
                     .foregroundStyle(Palette.muted)
                 Text(statusText)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(statusIsError ? Palette.danger : Palette.success)
+                    .foregroundStyle(statusIsError ? Palette.danger : Palette.accent)
                     .lineLimit(1)
             }
             Spacer()
@@ -1098,40 +1150,29 @@ private struct MarkdownPreviewWebView: NSViewRepresentable {
         if context.coordinator.lastDark != dark || context.coordinator.lastAccentHex != accentHex {
             context.coordinator.lastDark = dark
             context.coordinator.lastAccentHex = accentHex
-            let safeAccent = accentHex.replacingOccurrences(of: "\"", with: "")
-            webView.evaluateJavaScript("window.__setTheme && window.__setTheme(\(dark ? "true" : "false"), \"\(safeAccent)\");")
+            if context.coordinator.isLoaded {
+                let safeAccent = accentHex.replacingOccurrences(of: "\"", with: "")
+                webView.evaluateJavaScript("window.__setTheme && window.__setTheme(\(dark ? "true" : "false"), \"\(safeAccent)\");")
+            }
         }
         if context.coordinator.lastMarkdown != markdown {
-            context.coordinator.lastMarkdown = markdown
-            let lit = MarkdownDocumentTools.jsStringLiteral(markdown)
-            webView.evaluateJavaScript("window.__setMarkdown && window.__setMarkdown(\(lit));")
+            context.coordinator.scheduleMarkdownUpdate(markdown, in: webView)
         }
         if let target = scrollToHeadingTarget, context.coordinator.lastScrollID != target.id {
             context.coordinator.lastScrollID = target.id
-            let safeAnchor = target.anchor.replacingOccurrences(of: "'", with: "")
-            webView.evaluateJavaScript("window.__scrollToHeading && window.__scrollToHeading('\(safeAnchor)');")
+            context.coordinator.scrollToAnchor(target.anchor, in: webView)
         }
         if let trigger = exportPDFTrigger, context.coordinator.lastExportID != trigger.id {
             context.coordinator.lastExportID = trigger.id
-            let targetURL = trigger.url
-            let config = WKPDFConfiguration()
-            webView.createPDF(configuration: config) { result in
-                switch result {
-                case .success(let data):
-                    do {
-                        try data.write(to: targetURL, options: .atomic)
-                        context.coordinator.onExportPDFDone(.success(targetURL))
-                    } catch {
-                        context.coordinator.onExportPDFDone(.failure(error))
-                    }
-                case .failure(let error):
-                    context.coordinator.onExportPDFDone(.failure(error))
-                }
-            }
+            context.coordinator.requestPDFExport(to: trigger.url, in: webView)
         }
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        coordinator.markdownUpdateTask?.cancel()
+        coordinator.markdownUpdateTask = nil
+        coordinator.pendingExportURL = nil
+        coordinator.pendingScrollAnchor = nil
         nsView.stopLoading()
         nsView.configuration.userContentController.removeAllUserScripts()
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "mdBridge")
@@ -1143,7 +1184,12 @@ private struct MarkdownPreviewWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         weak var webView: WKWebView?
+        var isLoaded = false
         var lastMarkdown = ""
+        var pendingMarkdown: String?
+        var markdownUpdateTask: Task<Void, Never>?
+        var pendingScrollAnchor: String?
+        var pendingExportURL: URL?
         var lastDark = false
         var lastAccentHex = ""
         var lastScrollID: UUID?
@@ -1154,6 +1200,82 @@ private struct MarkdownPreviewWebView: NSViewRepresentable {
         init(onCopyCode: @escaping (String) -> Void, onExportPDFDone: @escaping (Result<URL, Error>) -> Void) {
             self.onCopyCode = onCopyCode
             self.onExportPDFDone = onExportPDFDone
+        }
+
+        func scheduleMarkdownUpdate(_ markdown: String, in webView: WKWebView) {
+            lastMarkdown = markdown
+            pendingMarkdown = markdown
+            markdownUpdateTask?.cancel()
+            guard isLoaded else { return }
+            markdownUpdateTask = Task { @MainActor [weak self, weak webView] in
+                do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
+                guard let self, let webView, self.isLoaded, let next = self.pendingMarkdown else { return }
+                self.pendingMarkdown = nil
+                let lit = MarkdownDocumentTools.jsStringLiteral(next)
+                _ = try? await webView.evaluateJavaScript("window.__setMarkdown && window.__setMarkdown(\(lit));")
+            }
+        }
+
+        func scrollToAnchor(_ anchor: String, in webView: WKWebView) {
+            let safeAnchor = anchor.replacingOccurrences(of: "'", with: "")
+            guard isLoaded else {
+                pendingScrollAnchor = safeAnchor
+                return
+            }
+            webView.evaluateJavaScript("window.__scrollToHeading && window.__scrollToHeading('\(safeAnchor)');")
+        }
+
+        func requestPDFExport(to targetURL: URL, in webView: WKWebView) {
+            guard isLoaded else {
+                pendingExportURL = targetURL
+                return
+            }
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView else { return }
+                self.markdownUpdateTask?.cancel()
+                self.markdownUpdateTask = nil
+                if let next = self.pendingMarkdown {
+                    self.pendingMarkdown = nil
+                    let lit = MarkdownDocumentTools.jsStringLiteral(next)
+                    _ = try? await webView.evaluateJavaScript("window.__setMarkdown && window.__setMarkdown(\(lit), true);")
+                }
+                // Let WebKit finish painting the flushed DOM before capturing PDF.
+                try? await Task.sleep(for: .milliseconds(50))
+                let config = WKPDFConfiguration()
+                webView.createPDF(configuration: config) { [weak self] result in
+                    guard let self else { return }
+                    switch result {
+                    case .success(let data):
+                        do {
+                            try data.write(to: targetURL, options: .atomic)
+                            self.onExportPDFDone(.success(targetURL))
+                        } catch {
+                            self.onExportPDFDone(.failure(error))
+                        }
+                    case .failure(let error):
+                        self.onExportPDFDone(.failure(error))
+                    }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isLoaded = true
+            let safeAccent = lastAccentHex.replacingOccurrences(of: "\"", with: "")
+            webView.evaluateJavaScript("window.__setTheme && window.__setTheme(\(lastDark ? "true" : "false"), \"\(safeAccent)\");")
+            if let next = pendingMarkdown {
+                pendingMarkdown = nil
+                let lit = MarkdownDocumentTools.jsStringLiteral(next)
+                webView.evaluateJavaScript("window.__setMarkdown && window.__setMarkdown(\(lit), true);")
+            }
+            if let anchor = pendingScrollAnchor {
+                pendingScrollAnchor = nil
+                webView.evaluateJavaScript("window.__scrollToHeading && window.__scrollToHeading('\(anchor)');")
+            }
+            if let exportURL = pendingExportURL {
+                pendingExportURL = nil
+                requestPDFExport(to: exportURL, in: webView)
+            }
         }
 
         func webView(

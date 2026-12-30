@@ -1296,16 +1296,20 @@ enum TextCaseTransformer {
         guard !cleaned.isEmpty else { return nil }
 
         let isNegative = cleaned.hasPrefix("-")
-        if isNegative { cleaned.removeFirst() }
-        if cleaned.hasPrefix("+") { cleaned.removeFirst() }
+        if isNegative {
+            cleaned.removeFirst()
+        } else if cleaned.hasPrefix("+") {
+            cleaned.removeFirst()
+        }
         guard !cleaned.isEmpty else { return nil }
 
         let parts = cleaned.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count <= 2 else { return nil }
         let intPartStr = String(parts[0])
         let fracPartStr = parts.count == 2 ? String(parts[1]) : ""
-        guard !intPartStr.isEmpty, intPartStr.allSatisfy(\.isNumber),
-              fracPartStr.allSatisfy(\.isNumber), fracPartStr.count <= 2 else {
+        let isASCIIDigit: (Character) -> Bool = { $0.isASCII && $0.isNumber }
+        guard !intPartStr.isEmpty, intPartStr.allSatisfy(isASCIIDigit),
+              fracPartStr.allSatisfy(isASCIIDigit), fracPartStr.count <= 2 else {
             return nil
         }
 
@@ -1313,9 +1317,11 @@ enum TextCaseTransformer {
         let trimmedInt = intPartStr.drop(while: { $0 == "0" })
         guard trimmedInt.count <= 12 else { return nil }
         let intDigits = trimmedInt.isEmpty ? [0] : trimmedInt.compactMap(\.wholeNumberValue)
+        guard !intDigits.isEmpty, intDigits.allSatisfy({ (0...9).contains($0) }) else { return nil }
 
         let jiao = fracPartStr.count >= 1 ? (Array(fracPartStr)[0].wholeNumberValue ?? 0) : 0
         let fen = fracPartStr.count >= 2 ? (Array(fracPartStr)[1].wholeNumberValue ?? 0) : 0
+        guard (0...9).contains(jiao), (0...9).contains(fen) else { return nil }
 
         let cnDigits = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"]
         let smallUnits = ["", "拾", "佰", "仟"]

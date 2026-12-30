@@ -943,7 +943,7 @@ private struct SettingsDetailView: View {
         case .upToDate(let date):
             Text("\(L("当前已是最新版本")) · \(date.formatted(date: .omitted, time: .shortened))")
                 .font(.system(size: 11))
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(Palette.accent)
         case .available(let release):
             Text("\(L("GitHub 已发布")) v\(release.version)")
                 .font(.system(size: 11, weight: .medium))
@@ -1025,7 +1025,7 @@ private struct SettingsDetailView: View {
     private func permissionStatusRow(title: String, granted: Bool, action: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(granted ? Palette.success : Palette.inactiveDot)
+                .fill(granted ? Palette.accent : Palette.inactiveDot)
                 .frame(width: 8, height: 8)
             Text(LocalizedStringKey(title))
                 .font(.system(size: 13, weight: .medium))
@@ -1034,7 +1034,7 @@ private struct SettingsDetailView: View {
             if granted {
                 Text("已授权")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.accent)
             } else {
                 Button("去授权", action: action)
                     .buttonStyle(AccentButton())
@@ -1078,7 +1078,7 @@ private struct SettingsDetailView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Label("配置已导出", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(Palette.success)
+                            .foregroundStyle(Palette.accent)
                         Text(url.lastPathComponent).foregroundStyle(Palette.muted)
                             .textSelection(.enabled)
                     }
@@ -1252,10 +1252,10 @@ private struct SettingsDetailView: View {
                     ))
                     .font(.system(size: 12, weight: .semibold))
                 }
-                .foregroundStyle(shortcutsConflictFree ? Palette.success : Palette.warning)
+                .foregroundStyle(shortcutsConflictFree ? Palette.accent : Palette.warning)
                 .padding(.horizontal, 11)
                 .frame(height: 28)
-                .background(shortcutsConflictFree ? Palette.emeraldSoft : Palette.warning.opacity(0.14),
+                .background(shortcutsConflictFree ? Palette.accentSoft : Palette.warning.opacity(0.14),
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 Spacer(minLength: 12)
@@ -1554,7 +1554,7 @@ private struct SettingsDetailView: View {
         } label: {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(active ? Palette.success : (ready ? Palette.accent.opacity(0.6) : Palette.inactiveDot))
+                    .fill(active ? Palette.accent : (ready ? Palette.accent.opacity(0.45) : Palette.inactiveDot))
                     .frame(width: 7.5, height: 7.5)
                 Text(LocalizedStringKey(title))
                     .font(.system(size: 12.5, weight: active ? .semibold : .medium))
@@ -1564,10 +1564,10 @@ private struct SettingsDetailView: View {
                 if active {
                     Text("使用中")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 6)
                         .frame(height: 19)
-                        .background(Palette.emeraldSoft, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                        .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                 }
             }
             .padding(.horizontal, 10)
@@ -1593,13 +1593,13 @@ private struct SettingsDetailView: View {
             Text("使用中")
                 .font(.system(size: 11.5, weight: .semibold))
         }
-        .foregroundStyle(Palette.success)
+        .foregroundStyle(Palette.accent)
         .padding(.horizontal, 11)
         .frame(height: 28)
-        .background(Palette.emeraldSoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(Palette.accentSoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(Palette.success.opacity(0.28), lineWidth: 1)
+                .stroke(Palette.accent.opacity(0.28), lineWidth: 1)
         )
     }
 
@@ -1936,7 +1936,7 @@ private struct SettingsDetailView: View {
                 }
                 .font(.system(size: 10.5))
                 .foregroundStyle(message.hasPrefix("已获取")
-                                 ? Palette.success
+                                 ? Palette.accent
                                  : message.hasPrefix("正在") ? Palette.muted : Palette.danger)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -2336,7 +2336,7 @@ private struct SettingsDetailView: View {
                 if finderActions.coverage == .allFolders {
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(finderActions.fullDiskAccessGranted ? Palette.success : Palette.inactiveDot)
+                            .fill(finderActions.fullDiskAccessGranted ? Palette.accent : Palette.inactiveDot)
                             .frame(width: 8, height: 8)
                         SettingsRowLabel(
                             title: "完整磁盘访问",
@@ -2348,7 +2348,7 @@ private struct SettingsDetailView: View {
                         if finderActions.fullDiskAccessGranted {
                             Text("已授权")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Palette.success)
+                                .foregroundStyle(Palette.accent)
                         } else {
                             Button("打开系统设置") {
                                 PermissionDragCompanionController.shared.arm(
@@ -2373,7 +2373,7 @@ private struct SettingsDetailView: View {
                 }
                 HStack(spacing: 10) {
                     Circle()
-                        .fill(finderActions.extensionEnabled ? Palette.success : Palette.inactiveDot)
+                        .fill(finderActions.extensionEnabled ? Palette.accent : Palette.inactiveDot)
                         .frame(width: 8, height: 8)
                     SettingsRowLabel(
                         title: "右键增强",

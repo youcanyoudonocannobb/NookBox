@@ -1,15 +1,36 @@
 import AppKit
 import SwiftUI
 
-// Only FinderNameView's compile-time UI dependencies; the test never creates its window.
+// Compile-time UI stubs for FinderActionsCoordinator; the test never creates its windows.
 // Keep the application entry point and the rest of WorkspaceView out of this executable.
 enum Palette {
     static let muted = Color.gray
     static let danger = Color.red
     static let background = Color.white
     static let accent = Color.blue
+    static let ink = Color.primary
+    static let secondaryInk = Color.secondary
+    static let panel = Color.white
+    static let line = Color.gray.opacity(0.2)
+    static let controlBg = Color.gray.opacity(0.1)
+    static let success = Color.green
 }
 typealias StoredState<Value> = SwiftUI.State<Value>
+struct QuietButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+struct AccentButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+struct FullHitPlainButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 7
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+@MainActor
+final class SystemActionDialogController {
+    static let shared = SystemActionDialogController()
+    func show(title: String, message: String, primaryTitle: String, secondaryTitle: String?, isDestructive: Bool, onConfirm: @escaping () -> Void) {}
+}
 
 private struct ImportCheckFailure: LocalizedError {
     let message: String

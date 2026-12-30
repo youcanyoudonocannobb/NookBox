@@ -340,7 +340,7 @@ private struct PermissionDragCompanionView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 38, weight: .semibold))
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                     Text(completed)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Palette.ink)

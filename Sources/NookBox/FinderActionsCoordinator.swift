@@ -269,6 +269,10 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                 pb.writeObjects(items.map { $0.url as NSURL })
                 publishSettings()
             case .pasteCut:
+                guard pendingFileOperation == nil else {
+                    presentError(L("请等当前的文件操作完成。"))
+                    return
+                }
                 guard cutScopeID == grant.scope.id, !cutPaths.isEmpty else {
                     presentError(L("没有待粘贴的剪切项目。"))
                     return
@@ -515,29 +519,33 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
             presentError(L("请等当前的文件操作完成。"))
             return
         }
-        let alert = NSAlert()
-        alert.alertStyle = .critical
+        let title: String
+        let message: String
         if items.count == 1 {
-            alert.messageText = String(format: L("彻底删除「%@」？"), items[0].url.lastPathComponent)
-            alert.informativeText = L("此操作将直接从磁盘永久删除，不会移入废纸篓，且无法撤销。")
+            title = String(format: L("彻底删除「%@」？"), items[0].url.lastPathComponent)
+            message = L("此操作将直接从磁盘永久删除，不会移入废纸篓，且无法撤销。")
         } else {
-            alert.messageText = String(format: L("彻底删除所选的 %ld 个项目？"), items.count)
+            title = String(format: L("彻底删除所选的 %ld 个项目？"), items.count)
             let preview = items.prefix(5).map { "• \($0.url.lastPathComponent)" }.joined(separator: "\n")
             let suffix = items.count > 5 ? "\n…" : ""
-            alert.informativeText = "\(L("此操作将直接从磁盘永久删除，不会移入废纸篓，且无法撤销。"))\n\n\(preview)\(suffix)"
+            message = "\(L("此操作将直接从磁盘永久删除，不会移入废纸篓，且无法撤销。"))\n\n\(preview)\(suffix)"
         }
-        alert.addButton(withTitle: L("取消"))
-        let deleteButton = alert.addButton(withTitle: L("彻底删除"))
-        deleteButton.hasDestructiveAction = true
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        guard activeScope?.id == grant.scope.id, FIFinderSyncController.isExtensionEnabled else {
-            presentError(FinderFileError.unavailableFolder.localizedDescription)
-            return
-        }
-        performFileOperation {
-            try FinderFiles.permanentlyDelete(items: items, in: grant)
-            return []
+        SystemActionDialogController.shared.show(
+            title: title,
+            message: message,
+            primaryTitle: L("彻底删除"),
+            secondaryTitle: L("取消"),
+            isDestructive: true
+        ) { [weak self] in
+            guard let self else { return }
+            guard self.activeScope?.id == grant.scope.id, FIFinderSyncController.isExtensionEnabled else {
+                self.presentError(FinderFileError.unavailableFolder.localizedDescription)
+                return
+            }
+            self.performFileOperation {
+                try FinderFiles.permanentlyDelete(items: items, in: grant)
+                return []
+            }
         }
     }
 
@@ -708,8 +716,16 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                 item: item,
                 grant: grant,
                 onReveal: { NSWorkspace.shared.activateFileViewerSelecting([item.url]) },
-                onGrantWrite: {
-                    _ = try? FinderFiles.grantWritePermission(items: [item], in: grant)
+                onGrantWrite: { [weak self] in
+                    Task.detached(priority: .userInitiated) {
+                        do {
+                            _ = try FinderFiles.grantWritePermission(items: [item], in: grant)
+                        } catch {
+                            await MainActor.run { [weak self] in
+                                self?.presentError(error.localizedDescription)
+                            }
+                        }
+                    }
                 },
                 onClose: { [weak self] in self?.window?.close() }
             )
@@ -722,39 +738,57 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
     }
 
     private func presentGarbledNamesFix(items: [FinderSelectedItem], in grant: FinderFolderGrant) {
-        do {
-            let suggestions = try FinderFiles.findGarbledNames(in: items, grant: grant)
-            guard !suggestions.isEmpty else {
-                if let onStatusToast {
-                    onStatusToast(L("未检测到乱码文件名"), L("所选项目的名称编码正常，无需修复。"), false)
-                } else {
-                    let alert = NSAlert()
-                    alert.alertStyle = .informational
-                    alert.messageText = L("未检测到乱码文件名")
-                    alert.informativeText = L("所选项目的名称编码正常，无需修复。")
-                    alert.addButton(withTitle: L("知道了"))
-                    NSApp.activate(ignoringOtherApps: true)
-                    alert.runModal()
+        guard pendingFileOperation == nil, !items.isEmpty else {
+            presentError(L("请等当前的文件操作完成。"))
+            return
+        }
+        Task.detached(priority: .userInitiated) {
+            do {
+                let suggestions = try FinderFiles.findGarbledNames(in: items, grant: grant)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    guard !suggestions.isEmpty else {
+                        if let onStatusToast = self.onStatusToast {
+                            onStatusToast(L("未检测到乱码文件名"), L("所选项目的名称编码正常，无需修复。"), false)
+                        } else {
+                            SystemActionDialogController.shared.show(
+                                title: L("未检测到乱码文件名"),
+                                message: L("所选项目的名称编码正常，无需修复。"),
+                                primaryTitle: L("知道了"),
+                                secondaryTitle: nil,
+                                isDestructive: false,
+                                onConfirm: {}
+                            )
+                        }
+                        return
+                    }
+                    let title = String(format: L("发现 %ld 个可修复的乱码文件名"), suggestions.count)
+                    let preview = suggestions.prefix(8).map {
+                        "• \($0.originalName)  →  \($0.suggestedName)  [\($0.encodingLabel)]"
+                    }.joined(separator: "\n")
+                    let suffix = suggestions.count > 8 ? "\n…" : ""
+                    SystemActionDialogController.shared.show(
+                        title: title,
+                        message: preview + suffix,
+                        primaryTitle: L("确认修复"),
+                        secondaryTitle: L("取消"),
+                        isDestructive: false
+                    ) { [weak self] in
+                        guard let self else { return }
+                        guard self.activeScope?.id == grant.scope.id, FIFinderSyncController.isExtensionEnabled else {
+                            self.presentError(FinderFileError.unavailableFolder.localizedDescription)
+                            return
+                        }
+                        self.performFileOperation {
+                            try FinderFiles.applyGarbledNameFixes(suggestions, in: grant)
+                        }
+                    }
                 }
-                return
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.presentError(error.localizedDescription)
+                }
             }
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = String(format: L("发现 %ld 个可修复的乱码文件名"), suggestions.count)
-            let preview = suggestions.prefix(8).map {
-                "• \($0.originalName)  →  \($0.suggestedName)  [\($0.encodingLabel)]"
-            }.joined(separator: "\n")
-            let suffix = suggestions.count > 8 ? "\n…" : ""
-            alert.informativeText = preview + suffix
-            alert.addButton(withTitle: L("确认修复"))
-            alert.addButton(withTitle: L("取消"))
-            NSApp.activate(ignoringOtherApps: true)
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            performFileOperation {
-                try FinderFiles.applyGarbledNameFixes(suggestions, in: grant)
-            }
-        } catch {
-            presentError(error.localizedDescription)
         }
     }
 
@@ -1061,7 +1095,7 @@ private struct FinderFileInfoView: View {
                 } label: {
                     Image(systemName: copiedField == copyKey ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(copiedField == copyKey ? Palette.success : Palette.muted)
+                        .foregroundStyle(copiedField == copyKey ? Palette.accent : Palette.muted)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }

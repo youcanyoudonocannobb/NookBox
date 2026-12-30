@@ -406,11 +406,11 @@ private struct RecordingConfirmStyle: ButtonStyle {
     @StoredState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let foreground = active ? Palette.success : Palette.secondaryInk
+        let foreground = active ? Palette.accent : Palette.secondaryInk
         let background = active
-            ? (configuration.isPressed ? Palette.success.opacity(0.24) : (hovered ? Palette.success.opacity(0.18) : Palette.emeraldSoft))
+            ? (configuration.isPressed ? Palette.accent.opacity(0.24) : (hovered ? Palette.accent.opacity(0.18) : Palette.accentSoft))
             : Palette.sidebar
-        let border = active ? Palette.success.opacity(0.38) : Palette.borderStrong
+        let border = active ? Palette.accent.opacity(0.38) : Palette.borderStrong
         return configuration.label
             .foregroundStyle(foreground)
             .frame(width: 28, height: 28)

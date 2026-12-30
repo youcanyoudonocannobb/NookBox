@@ -31,10 +31,11 @@ enum SystemThermalStatus: Equatable, Sendable {
     var badgeNSColor: NSColor {
         switch self {
         case .normal:
+            let choice = AppAccentColor.stored
             return NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor(srgbRed: 0.29, green: 0.89, blue: 0.66, alpha: 1) // #4BE3A8
-                    : NSColor(srgbRed: 0.04, green: 0.42, blue: 0.29, alpha: 1) // #0A6B4A
+                    ? choice.darkNSColor
+                    : choice.lightNSColor
             }
         case .warm:
             return NSColor(name: nil) { appearance in
@@ -422,6 +423,7 @@ enum SystemCleanupScanner {
 /// without requiring root privileges or private compile-time headers.
 final class SystemHardwareSensors: @unchecked Sendable {
     private let lock = NSLock()
+    private let sampleLock = NSLock()
     private var prevCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
     private var prevNetBytes: (inBytes: UInt64, outBytes: UInt64, time: TimeInterval)?
     private var cachedHostName: String
@@ -476,6 +478,8 @@ final class SystemHardwareSensors: @unchecked Sendable {
     }
 
     func sample() -> SystemStatusSnapshot {
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
         let cpu = readCPUUsage()
         let mem = readMemory()
         let swap = readSwapUsage()
@@ -852,7 +856,15 @@ final class SystemStatusController: ObservableObject {
     @Published private(set) var isUpdatingLidSleep: Bool = false
     @Published private(set) var cpuHistory: [Double] = []
     @Published private(set) var copiedLocalIP: Bool = false
-    @Published var autoReleaseMemoryEnabled: Bool = false
+    @Published var autoReleaseMemoryEnabled: Bool = false {
+        didSet {
+            if autoReleaseMemoryEnabled {
+                startMonitoring(reason: "autoReleaseMemory")
+            } else {
+                stopMonitoring(reason: "autoReleaseMemory")
+            }
+        }
+    }
     @Published var autoReleaseMemoryThreshold: Int = 85
     @Published var selectedFanMode: FanControlMode = .automatic
     @Published var appliedFanMode: FanControlMode = .automatic
@@ -865,6 +877,7 @@ final class SystemStatusController: ObservableObject {
 
     private let sensors = SystemHardwareSensors()
     private var monitorReasons = Set<String>()
+    private var isSampling = false
     private var sampleTimer: Timer?
     private var keepAwakeTimer: Timer?
     private var keepAwakeEndDate: Date?
@@ -904,41 +917,50 @@ final class SystemStatusController: ObservableObject {
     }
 
     func refreshNow() {
-        sampleOnce()
+        sampleOnce(forceQuickControls: true)
         syncAppearanceAndDesktopState()
-        refreshQuickControls()
         if !isScanningCleanup && !isCleaning {
             scanCleanup()
         }
     }
 
-    func sampleOnce() {
+    private var needsQuickControlsPolling: Bool {
+        monitorReasons.contains("popover") || monitorReasons.contains(where: { $0.hasPrefix("systemTab") })
+    }
+
+    func sampleOnce(forceQuickControls: Bool = false) {
+        guard !isSampling else { return }
+        isSampling = true
         let sensors = self.sensors
-        let inputSource = SystemInputSourceControls.read()
+        let pollQuickControls = forceQuickControls || needsQuickControlsPolling
+        let inputSource = pollQuickControls ? SystemInputSourceControls.read() : nil
         let keepRecentVolume = Date().timeIntervalSince(lastVolumeEditAt) < 0.8
         Task.detached(priority: .utility) {
             let next = sensors.sample()
-            let wifi = SystemWiFiControls.read()
-            let bt = SystemBluetoothControls.read()
-            let audio = SystemAudioControls.read()
+            let wifi = pollQuickControls ? SystemWiFiControls.read() : nil
+            let bt = pollQuickControls ? SystemBluetoothControls.read() : nil
+            let audio = pollQuickControls ? SystemAudioControls.read() : nil
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                self.isSampling = false
                 self.snapshot = next
                 self.cpuHistory.append(next.cpuUsage)
                 if self.cpuHistory.count > 30 {
                     self.cpuHistory.removeFirst(self.cpuHistory.count - 30)
                 }
-                var updatedControls = SystemQuickControlsSnapshot(
-                    wifi: wifi,
-                    bluetooth: bt,
-                    audio: audio,
-                    inputSource: inputSource
-                )
-                if keepRecentVolume {
-                    updatedControls.audio.volume = self.quickControls.audio.volume
-                    updatedControls.audio.isMuted = self.quickControls.audio.isMuted
+                if pollQuickControls, let wifi, let bt, let audio, let inputSource {
+                    var updatedControls = SystemQuickControlsSnapshot(
+                        wifi: wifi,
+                        bluetooth: bt,
+                        audio: audio,
+                        inputSource: inputSource
+                    )
+                    if keepRecentVolume {
+                        updatedControls.audio.volume = self.quickControls.audio.volume
+                        updatedControls.audio.isMuted = self.quickControls.audio.isMuted
+                    }
+                    self.quickControls = updatedControls
                 }
-                self.quickControls = updatedControls
                 self.checkAutoReleaseMemoryIfNeeded(next)
             }
         }
@@ -1372,7 +1394,12 @@ final class SystemStatusController: ObservableObject {
         }
         isDockAutoHidden = UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") ?? false
         isMenuBarAutoHidden = SystemDisplayControls.isMenuBarAutoHidden()
-        isLidSleepDisabled = SystemDisplayControls.isLidSleepDisabled()
+        Task.detached(priority: .utility) {
+            let lidSleepDisabled = SystemDisplayControls.isLidSleepDisabled()
+            await MainActor.run { [weak self] in
+                self?.isLidSleepDisabled = lidSleepDisabled
+            }
+        }
     }
 
     func shutdown() {

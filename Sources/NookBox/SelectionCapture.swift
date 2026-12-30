@@ -285,7 +285,10 @@ final class SelectionCaptureController: NSObject {
 
     func cancel() {
         let oldWindows = detachWindowsForHandoff()
-        for window in oldWindows { window.orderOut(nil) }
+        for window in oldWindows {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
     }
 
     /// Resets selection state and returns the overlay windows still on screen
@@ -581,7 +584,10 @@ final class SelectionCaptureController: NSObject {
                 if let onScreenSelected = self.onScreenSelected {
                     let handoffWindows = self.detachWindowsForHandoff()
                     onScreenSelected(frozenSnapshot, screen, global, isolatedWindowImage)
-                    for window in handoffWindows { window.orderOut(nil) }
+                    for window in handoffWindows {
+                        window.orderOut(nil)
+                        window.contentView = nil
+                    }
                     return
                 }
                 self.cancel()
@@ -955,7 +961,7 @@ final class SelectionWindow: NSPanel {
 }
 
 final class SelectionView: NSView {
-    var controller: SelectionCaptureController?
+    weak var controller: SelectionCaptureController?
     var screenFrame = CGRect.zero
     var backingScale: CGFloat = 1 {
         didSet {

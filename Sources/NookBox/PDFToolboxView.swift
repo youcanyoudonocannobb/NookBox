@@ -154,7 +154,7 @@ struct PDFToolboxView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                 }
-                .foregroundStyle(statusIsError ? Palette.danger : Palette.success)
+                .foregroundStyle(statusIsError ? Palette.danger : Palette.accent)
             }
 
             if subMode == .convert {

@@ -415,12 +415,16 @@ struct PluginWebView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
-        nsView.stopLoading()
-        nsView.configuration.userContentController.removeAllUserScripts()
-        nsView.configuration.userContentController.removeScriptMessageHandler(forName: "nookboxBridge")
-        nsView.navigationDelegate = nil
-        nsView.loadHTMLString("", baseURL: nil)
-        coordinator.webView = nil
+        // Trigger pagehide/flush before detaching the message bridge so debounced
+        // plugin saves (e.g., Sticky Notes) are not silently dropped on window close.
+        nsView.evaluateJavaScript("window.dispatchEvent(new Event('pagehide'));") { _, _ in
+            nsView.stopLoading()
+            nsView.configuration.userContentController.removeAllUserScripts()
+            nsView.configuration.userContentController.removeScriptMessageHandler(forName: "nookboxBridge")
+            nsView.navigationDelegate = nil
+            nsView.loadHTMLString("", baseURL: nil)
+            coordinator.webView = nil
+        }
     }
 
     private static func bridgeJS(initialTheme: PluginThemePayload) -> String {
@@ -513,7 +517,7 @@ struct PluginWebView: NSViewRepresentable {
             if url.isFileURL {
                 let rootPath = plugin.directoryURL.standardizedFileURL.resolvingSymlinksInPath().path
                 let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
-                decisionHandler(targetPath.hasPrefix(rootPath) ? .allow : .cancel)
+                decisionHandler((targetPath == rootPath || targetPath.hasPrefix(rootPath + "/")) ? .allow : .cancel)
                 return
             }
             if let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https"),

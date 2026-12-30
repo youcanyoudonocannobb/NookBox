@@ -63,10 +63,10 @@ struct OCRWorkspaceView: View {
                 if let exportHint {
                     Text(LocalizedStringKey(exportHint))
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 7)
                         .frame(height: 20)
-                        .background(Palette.emeraldSoft, in: Capsule())
+                        .background(Palette.accentSoft, in: Capsule())
                         .lineLimit(1)
                 } else if model.isBusy {
                     HStack(spacing: 5) {

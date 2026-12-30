@@ -79,9 +79,17 @@ final class SystemToolkitViewModel: ObservableObject {
 
     private var didScanDisk = false
     private var didScanApps = false
+    private var isFetchingProcesses = false
+    private var processPollingTokens = Set<String>()
     private var processRefreshTimer: Timer?
     private var processNoticeTask: Task<Void, Never>?
     private var copiedPIDTask: Task<Void, Never>?
+
+    deinit {
+        processRefreshTimer?.invalidate()
+        processNoticeTask?.cancel()
+        copiedPIDTask?.cancel()
+    }
 
     var filteredSortedProcesses: [SystemProcessEntry] {
         let filtered = SystemProcessMonitor.filter(processes, query: processSearchQuery)
@@ -97,7 +105,8 @@ final class SystemToolkitViewModel: ObservableObject {
         }
     }
 
-    func startProcessPolling() {
+    func startProcessPolling(token: String = "default") {
+        processPollingTokens.insert(token)
         refreshProcesses(showSpinner: processes.isEmpty)
         guard processRefreshTimer == nil else { return }
         let timer = Timer(timeInterval: 2.5, repeats: true) { [weak self] _ in
@@ -110,13 +119,20 @@ final class SystemToolkitViewModel: ObservableObject {
         processRefreshTimer = timer
     }
 
-    func stopProcessPolling() {
+    func stopProcessPolling(token: String? = nil) {
+        if let token {
+            processPollingTokens.remove(token)
+            guard processPollingTokens.isEmpty else { return }
+        } else {
+            processPollingTokens.removeAll()
+        }
         processRefreshTimer?.invalidate()
         processRefreshTimer = nil
     }
 
     func refreshProcesses(showSpinner: Bool = false) {
-        if isLoadingProcesses { return }
+        if isFetchingProcesses { return }
+        isFetchingProcesses = true
         if showSpinner { isLoadingProcesses = true }
         let runningApps = SystemProcessMonitor.captureRunningAppSnapshots()
         Task.detached(priority: .utility) {
@@ -124,6 +140,7 @@ final class SystemToolkitViewModel: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.processes = list
+                self.isFetchingProcesses = false
                 self.isLoadingProcesses = false
             }
         }
@@ -239,6 +256,8 @@ struct SystemToolkitView: View {
     var onScreenSaver: () -> Void
     var onEmptyTrash: () -> Void
 
+    @StoredState private var monitorReason = "systemTab-\(UUID().uuidString)"
+
     private var thermalTint: Color {
         status.snapshot.thermalStatus.badgeColor
     }
@@ -259,22 +278,22 @@ struct SystemToolkitView: View {
             .background(Palette.background)
         }
         .onAppear {
-            status.startMonitoring(reason: "systemTab")
+            status.startMonitoring(reason: monitorReason)
             if viewModel.selectedSection == .memory && viewModel.isProcessesExpanded {
-                viewModel.startProcessPolling()
+                viewModel.startProcessPolling(token: monitorReason)
             }
             if viewModel.selectedSection == .diskAnalyzer { viewModel.ensureDiskScan() }
             if viewModel.selectedSection == .uninstaller { viewModel.ensureAppScan() }
         }
         .onDisappear {
-            status.stopMonitoring(reason: "systemTab")
-            viewModel.stopProcessPolling()
+            status.stopMonitoring(reason: monitorReason)
+            viewModel.stopProcessPolling(token: monitorReason)
         }
         .onChange(of: viewModel.selectedSection) { _, section in
             if section == .memory && viewModel.isProcessesExpanded {
-                viewModel.startProcessPolling()
+                viewModel.startProcessPolling(token: monitorReason)
             } else {
-                viewModel.stopProcessPolling()
+                viewModel.stopProcessPolling(token: monitorReason)
             }
             if section == .diskAnalyzer { viewModel.ensureDiskScan() }
             if section == .uninstaller { viewModel.ensureAppScan() }
@@ -282,9 +301,9 @@ struct SystemToolkitView: View {
         }
         .onChange(of: viewModel.isProcessesExpanded) { _, expanded in
             if viewModel.selectedSection == .memory && expanded {
-                viewModel.startProcessPolling()
+                viewModel.startProcessPolling(token: monitorReason)
             } else {
-                viewModel.stopProcessPolling()
+                viewModel.stopProcessPolling(token: monitorReason)
             }
         }
         .sheet(item: $viewModel.selectedProcessDetail) { detail in
@@ -292,10 +311,16 @@ struct SystemToolkitView: View {
                 detail: detail,
                 onCopyPID: { viewModel.copyPID(detail.entry.pid) },
                 onTerminate: {
-                    viewModel.pendingProcessAction = .init(entry: detail.entry, force: false)
+                    viewModel.selectedProcessDetail = nil
+                    Task { @MainActor in
+                        viewModel.pendingProcessAction = .init(entry: detail.entry, force: false)
+                    }
                 },
                 onForceKill: {
-                    viewModel.pendingProcessAction = .init(entry: detail.entry, force: true)
+                    viewModel.selectedProcessDetail = nil
+                    Task { @MainActor in
+                        viewModel.pendingProcessAction = .init(entry: detail.entry, force: true)
+                    }
                 },
                 onClose: { viewModel.selectedProcessDetail = nil }
             )
@@ -1281,7 +1306,7 @@ struct SystemToolkitView: View {
                     if let msg = viewModel.processActionMessage {
                         HStack(spacing: 6) {
                             Image(systemName: viewModel.processActionIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                .foregroundStyle(viewModel.processActionIsError ? Palette.danger : Palette.success)
+                                .foregroundStyle(viewModel.processActionIsError ? Palette.danger : Palette.accent)
                             Text(msg)
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(Palette.ink)
@@ -1290,7 +1315,7 @@ struct SystemToolkitView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(
-                            (viewModel.processActionIsError ? Palette.danger.opacity(0.1) : Palette.emeraldSoft),
+                            (viewModel.processActionIsError ? Palette.danger.opacity(0.1) : Palette.accentSoft),
                             in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                         )
                     }
@@ -1417,7 +1442,7 @@ struct SystemToolkitView: View {
                 }
                 processIconAction(
                     symbol: isCopied ? "checkmark" : "doc.on.doc",
-                    tint: isCopied ? Palette.success : Palette.secondaryInk,
+                    tint: isCopied ? Palette.accent : Palette.secondaryInk,
                     help: L("复制 PID")
                 ) {
                     viewModel.copyPID(entry.pid)
@@ -1709,7 +1734,7 @@ struct SystemToolkitView: View {
                 }
 
                 if let banner = status.fanControlBanner {
-                    let tint: Color = banner.tone == .success ? Color(red: 0.08, green: 0.68, blue: 0.48) : Color.orange
+                    let tint: Color = banner.tone == .success ? Palette.accent : Color.orange
                     HStack(spacing: 7) {
                         Image(systemName: banner.tone == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .font(.system(size: 12))
@@ -2078,7 +2103,7 @@ struct SystemToolkitView: View {
 
     private func bannerRow(_ banner: SystemStatusBanner) -> some View {
         let tint: Color = switch banner.tone {
-        case .success: Color(red: 0.08, green: 0.68, blue: 0.48)
+        case .success: Palette.accent
         case .info: Palette.accent
         case .warning: Color.orange
         }
@@ -2160,10 +2185,10 @@ private struct FanGaugeView: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(Color.green.opacity(0.18), lineWidth: 7)
+                .stroke(Palette.accent.opacity(0.18), lineWidth: 7)
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(Color(red: 0.08, green: 0.72, blue: 0.52), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                .stroke(Palette.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Image(systemName: "fan.fill")
                 .font(.system(size: 26, weight: .semibold))

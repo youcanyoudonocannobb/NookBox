@@ -666,13 +666,12 @@ final class ClipboardHistory: ObservableObject {
         switch previousOutcome {
         case .value(let snapshot):
             previous = snapshot
-        case .timedOut, .busy:
-            previous = nil
-            if case .timedOut = previousOutcome {
-                recordReadTimeout(changeCount: before)
-                lastSelectionReadTimedOut = true
-                return nil
-            }
+        case .timedOut:
+            recordReadTimeout(changeCount: before)
+            lastSelectionReadTimedOut = true
+            return nil
+        case .busy:
+            return nil
         }
 
         guard pasteboard.changeCount == before, stillFocused() else { return nil }

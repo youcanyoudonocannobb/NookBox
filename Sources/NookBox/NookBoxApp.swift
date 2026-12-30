@@ -43,6 +43,8 @@ final class RoundedVisualEffectView: NSVisualEffectView {
         super.init(frame: .zero)
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -575,6 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        screenColorPicker.cancel(notify: false)
         systemStatus.shutdown()
         closeStatusPanel()
         menuBarCollapse.stop()
@@ -1037,12 +1040,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false
         panel.delegate = self
         applyPanelPinState(panel, pinned: model.selectionTranslationPinned)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.appearance = model.appearanceMode.nsAppearance
-        panel.contentView = NSHostingView(rootView: SelectionTranslationView(
+        panel.contentView = QRCodeHostingView(rootView: SelectionTranslationView(
             model: model,
             text: selection.text,
             onClose: { [weak self] in self?.closeSelectionTranslation() }
@@ -1549,6 +1552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func scrollManual() { model.captureScrolling(.manual) }
 
     private func dismissActiveCaptureForPanel() {
+        screenColorPicker.cancel(notify: false)
         regionAction?.cancel()
         regionAction = nil
         // Opening a NookBox panel intentionally takes focus; do not bounce
@@ -2021,7 +2025,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let statusPanel { return statusPanel }
         let content = makeSystemStatusPopoverView()
 
-        let hosting = NSHostingView(rootView: content)
+        let hosting = QRCodeHostingView(rootView: content)
         hosting.translatesAutoresizingMaskIntoConstraints = false
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
@@ -3453,6 +3457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func beginSelection(translate: Bool, recognizeOnly: Bool = false, copyToClipboardOnly: Bool = false) {
+        screenColorPicker.cancel(notify: false)
         preparedCapture = nil
         regionAction?.cancel()
         regionAction = nil
@@ -3472,7 +3477,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if wasEditorVisible, let editor = self.editorWindow {
                 self.presentManagedWindow(editor, pinned: false)
             }
-            if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
+            if wasOverlayVisible {
+                if let regionEditor = self.screenRegionEditor {
+                    regionEditor.show()
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.overlayWindow?.makeKeyAndOrderFront(nil)
+                }
+            }
             if !wasEditorVisible && !wasOverlayVisible,
                let previousOwnKeyWindow, previousOwnKeyWindow.isVisible {
                 previousOwnKeyWindow.makeKeyAndOrderFront(nil)
@@ -3481,7 +3493,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let excludedIDs = captureExcludedChromeWindowIDs()
         closeQRCodeResult()
         hideEditorWindow()
-        overlayWindow?.orderOut(nil)
+        if let regionEditor = screenRegionEditor {
+            regionEditor.hide()
+        } else {
+            overlayWindow?.orderOut(nil)
+        }
         let controller = SelectionCaptureController { [weak self] image, rect in
             guard let self else { return }
             if copyToClipboardOnly {
@@ -3489,7 +3505,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.model.screenPermission.captureSucceeded()
                 restoreWindows()
                 if hideBackgroundSettingsAfterCapture { self.hideSettingsWindowIfUnpinned() }
-                self.restoreCaptureApplication()
+                if !wasOverlayVisible && !wasEditorVisible {
+                    self.restoreCaptureApplication()
+                }
                 self.runSilentOCRCapture(image, anchorRect: rect)
                 return
             }
@@ -3706,6 +3724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func beginRecording(_ format: RecordingFormat, region: CGRect? = nil) {
         guard recordingSession == nil, recordingClipboardTask == nil else { return }
+        screenColorPicker.cancel(notify: false)
         captureController?.cancel()
         let targetApp = captureTargetApplicationForSelection()
         let ownCapturable = visibleOwnCapturableWindows()
@@ -3721,7 +3740,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if wasEditorVisible, let editor = self.editorWindow {
                 self.presentManagedWindow(editor, pinned: false)
             }
-            if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
+            if wasOverlayVisible {
+                if let regionEditor = self.screenRegionEditor {
+                    regionEditor.show()
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.overlayWindow?.makeKeyAndOrderFront(nil)
+                }
+            }
             if !wasEditorVisible && !wasOverlayVisible,
                let previousOwnKeyWindow, previousOwnKeyWindow.isVisible {
                 previousOwnKeyWindow.makeKeyAndOrderFront(nil)
@@ -3730,7 +3756,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.activity = "拖动选择\(format.title)录制区域 · Esc 取消"
         closeQRCodeResult()
         hideEditorWindow()
-        overlayWindow?.orderOut(nil)
+        if let regionEditor = screenRegionEditor {
+            regionEditor.hide()
+        } else {
+            overlayWindow?.orderOut(nil)
+        }
         if useCurrentRegion(region, action: { [weak self] screen, local, global in
             self?.startRecording(screen: screen, local: local, global: global, format: format, autoStart: true)
         }) { return }
@@ -3776,6 +3806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
+        screenColorPicker.cancel(notify: false)
         captureController?.cancel()
         if model.draftImage != nil { model.discardDraft(restoreFocus: false) }
         model.activity = "选择长截图区域"
@@ -3793,7 +3824,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if wasEditorVisible, let editor = self.editorWindow {
                 self.presentManagedWindow(editor, pinned: false)
             }
-            if wasOverlayVisible { self.overlayWindow?.makeKeyAndOrderFront(nil) }
+            if wasOverlayVisible {
+                if let regionEditor = self.screenRegionEditor {
+                    regionEditor.show()
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.overlayWindow?.makeKeyAndOrderFront(nil)
+                }
+            }
             if !wasEditorVisible && !wasOverlayVisible,
                let previousOwnKeyWindow, previousOwnKeyWindow.isVisible {
                 previousOwnKeyWindow.makeKeyAndOrderFront(nil)
@@ -3801,7 +3839,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         closeQRCodeResult()
         hideEditorWindow()
-        overlayWindow?.orderOut(nil)
+        if let regionEditor = screenRegionEditor {
+            regionEditor.hide()
+        } else {
+            overlayWindow?.orderOut(nil)
+        }
         if useCurrentRegion(region, action: { [weak self] screen, local, global in
             self?.startScrollCapture(mode, screen: screen, local: local, global: global, restore: {})
         }) { return }
@@ -3867,7 +3909,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.isMovableByWindowBackground = true
         panel.level = scrollOverlayLevel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(
+        panel.contentView = QRCodeHostingView(
             rootView: ScrollCaptureStatusView(capture: capture)
                 .environment(\.locale, AppLanguage.stored.locale)
         )
@@ -3964,7 +4006,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         bar.isMovableByWindowBackground = true
         bar.hidesOnDeactivate = false
         bar.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        bar.contentView = NSHostingView(rootView: RecordingStatusView(
+        bar.contentView = QRCodeHostingView(rootView: RecordingStatusView(
             session: session,
             recorder: recorder,
             annotations: annotations,
@@ -4689,6 +4731,13 @@ extension AppDelegate {
     /// Launches NookBox's compact screen eyedropper, copies the sampled HEX
     /// color to the clipboard, and shows a brief confirmation toast.
     func startScreenColorPicker() {
+        guard recordingSession == nil, scrollCapture == nil else {
+            showStatusToast(title: L("无法启动取色器"), detail: L("请先完成或取消当前的录制/长截图"), tone: .info)
+            return
+        }
+        if captureController?.isActive == true {
+            captureController?.cancelByUser()
+        }
         var excluded = Set<CGWindowID>()
         if let launcherID = quickToolWindow?.windowNumber, launcherID > 0 {
             excluded.insert(CGWindowID(launcherID))
@@ -4748,6 +4797,10 @@ extension AppDelegate {
         let originX = (visible.midX - fitted.width / 2).rounded()
         let originY = (visible.maxY - fitted.height - 28).rounded()
         panel.setFrameOrigin(NSPoint(x: originX, y: originY))
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
+        }
         panel.alphaValue = 1
         panel.orderFrontRegardless()
 
@@ -4809,6 +4862,10 @@ extension AppDelegate {
         let originX = (visible.midX - fitted.width / 2).rounded()
         let originY = (visible.maxY - fitted.height - 28).rounded()
         panel.setFrameOrigin(NSPoint(x: originX, y: originY))
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
+        }
         panel.alphaValue = 1
         panel.orderFrontRegardless()
 
@@ -4843,7 +4900,7 @@ enum StatusToastTone {
 
     var color: Color {
         switch self {
-        case .success: return Palette.success
+        case .success: return Palette.accent
         case .info: return Palette.accent
         case .warning: return Color(red: 0.94, green: 0.58, blue: 0.12)
         }
@@ -4914,7 +4971,7 @@ private struct ColorPickedToastView: View {
                         Text(L("已复制到剪贴板"))
                             .font(.system(size: 11, weight: .medium))
                     }
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.accent)
                 }
                 Text(preview.rgbString)
                     .font(.system(size: 10.5, weight: .regular, design: .monospaced))
@@ -5055,7 +5112,7 @@ private struct OCRToastView: View {
             case .success:
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.accent)
             case .info:
                 Image(systemName: "info.circle.fill")
                     .font(.system(size: 15, weight: .semibold))

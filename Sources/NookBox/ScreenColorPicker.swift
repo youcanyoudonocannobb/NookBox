@@ -241,10 +241,13 @@ final class ScreenColorPickerController: NSObject {
             self.escapeHotKey = nil
         }
         let sampler = NSColorSampler()
+        let samplerID = ObjectIdentifier(sampler)
         fallbackSampler = sampler
         sampler.show { [weak self] selectedColor in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self,
+                      let active = self.fallbackSampler,
+                      ObjectIdentifier(active) == samplerID else { return }
                 self.fallbackSampler = nil
                 if let selectedColor,
                    let preview = ScreenColorPickerFormatter.preview(from: selectedColor) {

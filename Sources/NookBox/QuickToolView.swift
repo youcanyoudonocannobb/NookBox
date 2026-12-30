@@ -8,7 +8,7 @@ enum LauncherActiveMode: Equatable, Hashable {
     case randomAll
     case color
     case timestamp
-    case textCase
+    case textCase(preferred: TextCaseStyle? = nil)
     case files
     case web
 
@@ -19,7 +19,8 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return "mode.randomAll"
         case .color: return "mode.color"
         case .timestamp: return "mode.timestamp"
-        case .textCase: return "mode.textCase"
+        case .textCase(let preferred):
+            return preferred.map { "mode.textCase.\($0.rawValue)" } ?? "mode.textCase"
         case .files: return "mode.files"
         case .web: return "mode.web"
         }
@@ -32,7 +33,7 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return L("随机数据")
         case .color: return L("颜色转换")
         case .timestamp: return L("时间戳")
-        case .textCase: return L("大小写转换")
+        case .textCase(let preferred): return preferred.map { L($0.title) } ?? L("大小写转换")
         case .files: return L("文件搜索")
         case .web: return L("快速网址")
         }
@@ -48,7 +49,13 @@ enum LauncherActiveMode: Equatable, Hashable {
         case .randomAll: return "random"
         case .color: return "color"
         case .timestamp: return "ts"
-        case .textCase: return "case"
+        case .textCase(.uppercase): return "dx"
+        case .textCase(.lowercase): return "xx"
+        case .textCase(.titleCase): return "title"
+        case .textCase(.sentenceCase): return "sent"
+        case .textCase(.swapCase): return "swap"
+        case .textCase(.chineseRMB): return "rmb"
+        case .textCase(nil): return "case"
         case .files: return "file"
         case .web: return "web"
         }
@@ -153,9 +160,18 @@ enum LauncherActiveMode: Equatable, Hashable {
             return .color
         case "ts", "time", "timestamp", "sjc", "时间戳":
             return .timestamp
-        case "case", "dxx", "dx", "xx", "lower", "lowercase", "title", "swap", "rmb",
-             "大小写", "大小写转换", "大写", "小写", "转大写", "转小写", "金额大写", "大写金额":
-            return .textCase
+        case "case", "dxx", "大小写", "大小写转换":
+            return .textCase()
+        case "dx", "upper", "uppercase", "大写", "转大写":
+            return .textCase(preferred: .uppercase)
+        case "xx", "lower", "lowercase", "小写", "转小写":
+            return .textCase(preferred: .lowercase)
+        case "title", "首字母大写":
+            return .textCase(preferred: .titleCase)
+        case "swap", "反转大小写":
+            return .textCase(preferred: .swapCase)
+        case "rmb", "金额大写", "大写金额":
+            return .textCase(preferred: .chineseRMB)
         case "file", "find", "wj", "文件", "找文件":
             return .files
         case "web", "site", "bm", "bookmark", "书签", "常用网址", "打开网址", "网址直达":
@@ -179,7 +195,7 @@ enum LauncherActiveMode: Equatable, Hashable {
             (.codec(.hex), ["hex"]),
             (.color, ["color", "rgb", "hsl", "ys", "颜色", "色值", "颜色转换"]),
             (.timestamp, ["ts", "time", "timestamp", "sjc", "时间戳"]),
-            (.textCase, ["case", "dxx", "dx", "xx", "lower", "lowercase", "title", "swap", "rmb", "大小写", "大小写转换", "大写", "小写", "转大写", "转小写", "金额大写", "大写金额"]),
+            (.textCase(), ["case", "dxx", "dx", "xx", "lower", "lowercase", "title", "swap", "rmb", "大小写", "大小写转换", "大写", "小写", "转大写", "转小写", "金额大写", "大写金额"]),
             (.files, ["file", "find", "wj", "文件", "文件搜索"]),
             (.web, ["web", "site", "bm", "bookmark", "书签", "常用网址", "打开网址", "网址直达", "快速网址"]),
             (.randomAll, ["random", "mock", "faker", "sj", "随机", "随机数据", "假数据", "测试数据"])
@@ -555,7 +571,7 @@ struct QuickToolView: View {
                     .timestamp(title: L("Unix 时间戳（秒）"), detail: L("10 位时间戳"), value: ts.unixSeconds),
                     .timestamp(title: L("Unix 时间戳（毫秒）"), detail: L("13 位时间戳"), value: ts.unixMilliseconds)
                 ]
-            case .textCase:
+            case .textCase(let preferred):
                 let clipboardText: String? = {
                     guard trimmedQuery.isEmpty,
                           let raw = NSPasteboard.general.string(forType: .string)?
@@ -566,7 +582,7 @@ struct QuickToolView: View {
                 let source = !trimmedQuery.isEmpty ? trimmedQuery : (clipboardText ?? "")
                 guard !source.isEmpty else { return [] }
                 let fromClipboard = trimmedQuery.isEmpty
-                return TextCaseTransformer.allConversions(for: source).map {
+                return TextCaseTransformer.allConversions(for: source, preferred: preferred).map {
                     .textCase(item: $0, fromClipboard: fromClipboard)
                 }
             case .files:
@@ -685,6 +701,8 @@ struct QuickToolView: View {
             if pluginManager.isNativeEnabled(.quickActions) {
                 combined += matchingCustomActions.map(Row.custom)
             }
+            combined += pluginManager.matchingEnabledNativePlugins(trimmedQuery, limit: 3).map(Row.nativePlugin)
+            combined += pluginManager.matchingInstalledPlugins(trimmedQuery, limit: 3).map(Row.plugin)
             combined += index.matchingApplications(trimmedQuery, limit: 3, allowFuzzy: false).map(Row.entry)
             return combined
         }

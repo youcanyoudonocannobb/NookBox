@@ -6,7 +6,7 @@ struct ChinaDistrict: Identifiable, Hashable, Sendable {
     let code: String       // Authentic 6-digit GB/T 2260 code
     let name: String
     let postalCode: String
-    var id: String { code }
+    var id: String { "\(code)-\(name)" }
 }
 
 struct ChinaCity: Identifiable, Hashable, Sendable {
@@ -476,7 +476,7 @@ enum ChinaRegionDatabase {
             ?? pool.randomElement()!
         let city = cityCode.flatMap { code in province.cities.first(where: { $0.code == code }) }
             ?? province.cities.randomElement()!
-        let district = districtCode.flatMap { code in city.districts.first(where: { $0.code == code }) }
+        let district = districtCode.flatMap { code in city.districts.first(where: { $0.id == code || $0.code == code }) }
             ?? city.districts.randomElement()!
         return SelectedChinaRegion(province: province, city: city, district: district)
     }
@@ -601,7 +601,7 @@ enum IdentityDocumentKind: String, CaseIterable, Identifiable, Sendable {
     }
 
     var usesMainlandRegionPicker: Bool {
-        self == .chinaMainlandID
+        self == .chinaMainlandID || self == .chinaForeignPermanentID
     }
 
     static func kinds(in group: IdentityDocumentGroup) -> [IdentityDocumentKind] {
@@ -1043,25 +1043,34 @@ enum IdentityDataEngine {
 
     private static func birthComponents(from date: Date) -> BirthComponents {
         let cal = Calendar(identifier: .gregorian)
+        let today = Date()
+        let nowYear = cal.component(.year, from: today)
         let comps = cal.dateComponents([.year, .month, .day], from: date)
-        let nowYear = cal.component(.year, from: Date())
         let year = max(1900, min(nowYear, comps.year ?? 1995))
         let month = max(1, min(12, comps.month ?? 1))
         let day = max(1, min(daysInMonth(year: year, month: month), comps.day ?? 1))
-        return BirthComponents(year: year, month: month, day: day, age: max(0, nowYear - year))
+        let normalized = cal.date(from: DateComponents(year: year, month: month, day: day)) ?? date
+        let exactAge = cal.dateComponents([.year], from: normalized, to: today).year ?? (nowYear - year)
+        return BirthComponents(year: year, month: month, day: day, age: max(0, exactAge))
     }
 
     private static func randomBirthDate(minAge: Int, maxAge: Int) -> BirthComponents {
         let cal = Calendar(identifier: .gregorian)
-        let nowYear = cal.component(.year, from: Date())
+        let today = cal.startOfDay(for: Date())
         let lo = max(1, min(minAge, maxAge))
         let hi = max(lo, max(minAge, maxAge))
+        if let latest = cal.date(byAdding: .year, value: -lo, to: today),
+           let earliestExclusive = cal.date(byAdding: .year, value: -(hi + 1), to: today),
+           let earliest = cal.date(byAdding: .day, value: 1, to: earliestExclusive),
+           let spanDays = cal.dateComponents([.day], from: earliest, to: latest).day,
+           spanDays >= 0,
+           let picked = cal.date(byAdding: .day, value: Int.random(in: 0...spanDays), to: earliest) {
+            return birthComponents(from: picked)
+        }
+        let nowYear = cal.component(.year, from: today)
         let age = Int.random(in: lo...hi)
         let year = nowYear - age
-        let month = Int.random(in: 1...12)
-        let maxDay = daysInMonth(year: year, month: month)
-        let day = Int.random(in: 1...maxDay)
-        return BirthComponents(year: year, month: month, day: day, age: age)
+        return BirthComponents(year: year, month: 1, day: 1, age: age)
     }
 
     private static func daysInMonth(year: Int, month: Int) -> Int {
@@ -1082,8 +1091,8 @@ enum IdentityDataEngine {
 
     /// 18-digit GB 11643-1999 builder (Mainland, HK/MO/TW Residence Permits, 2023 Five-Star Card).
     private static func buildGB11643ID(prefix6: String, birth: BirthComponents, isMale: Bool) -> String {
-        let baseSeq = Int.random(in: 0...499) * 2 + (isMale ? 1 : 2)
-        let seq = String(format: "%03d", min(999, baseSeq))
+        let baseSeq = isMale ? (Int.random(in: 0...499) * 2 + 1) : (Int.random(in: 0...498) * 2 + 2)
+        let seq = String(format: "%03d", baseSeq)
         let body = prefix6 + birth.compact + seq
         let check = gb11643CheckDigit(for17Digits: body)
         return body + String(check)
@@ -1120,16 +1129,40 @@ enum IdentityDataEngine {
         return formatted ? "\(prefix)\(num)(\(check))" : "\(prefix)\(num)\(check)"
     }
 
+    private static func asciiDigits(from raw: String, allowedSeparators: Set<Character> = ["-", " "]) -> [Int]? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var out: [Int] = []
+        for ch in trimmed {
+            if ch.isASCII, ch.isNumber, let val = ch.wholeNumberValue {
+                out.append(val)
+            } else if allowedSeparators.contains(ch) {
+                continue
+            } else {
+                return nil
+            }
+        }
+        return out
+    }
+
     static func hkidCheckDigit(prefix: String, digits: [Int]) -> Character {
         let letters = Array(prefix.uppercased())
+        let aVal = Int(Character("A").asciiValue!)
+        guard !letters.isEmpty, letters.count <= 2,
+              let firstASCII = letters[0].asciiValue, firstASCII >= 65, firstASCII <= 90 else {
+            return "0"
+        }
         let v0: Int
         let v1: Int
         if letters.count == 1 {
             v0 = 36
-            v1 = Int(letters[0].asciiValue! - Character("A").asciiValue!) + 10
+            v1 = Int(firstASCII) - aVal + 10
         } else {
-            v0 = Int(letters[0].asciiValue! - Character("A").asciiValue!) + 10
-            v1 = Int(letters[1].asciiValue! - Character("A").asciiValue!) + 10
+            guard let secondASCII = letters[1].asciiValue, secondASCII >= 65, secondASCII <= 90 else {
+                return "0"
+            }
+            v0 = Int(firstASCII) - aVal + 10
+            v1 = Int(secondASCII) - aVal + 10
         }
         let values = [v0, v1] + digits
         let weights = [9, 8, 7, 6, 5, 4, 3, 2]
@@ -1151,9 +1184,12 @@ enum IdentityDataEngine {
         let chars = Array(cleaned)
         let prefixLen = cleaned.count == 9 ? 2 : 1
         let prefixChars = chars[0..<prefixLen]
-        guard prefixChars.allSatisfy({ $0 >= "A" && $0 <= "Z" }) else { return false }
+        guard prefixChars.allSatisfy({ ch in
+            guard let ascii = ch.asciiValue else { return false }
+            return ascii >= 65 && ascii <= 90
+        }) else { return false }
         let digitChars = chars[prefixLen..<(prefixLen + 6)]
-        guard digitChars.allSatisfy(\.isNumber) else { return false }
+        guard digitChars.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
         let digits = digitChars.compactMap(\.wholeNumberValue)
         let expected = hkidCheckDigit(prefix: String(prefixChars), digits: digits)
         return chars.last == expected
@@ -1220,12 +1256,10 @@ enum IdentityDataEngine {
     }
 
     static func validateUSSSN(_ raw: String) -> Bool {
-        let digits = raw.filter(\.isNumber)
-        guard digits.count == 9 else { return false }
-        let chars = Array(digits)
-        guard let area = Int(String(chars[0...2])),
-              let group = Int(String(chars[3...4])),
-              let serial = Int(String(chars[5...8])) else { return false }
+        guard let digits = asciiDigits(from: raw), digits.count == 9 else { return false }
+        let area = digits[0] * 100 + digits[1] * 10 + digits[2]
+        let group = digits[3] * 10 + digits[4]
+        let serial = digits[5] * 1000 + digits[6] * 100 + digits[7] * 10 + digits[8]
         return area >= 1 && area <= 899 && area != 666 && group >= 1 && serial >= 1
     }
 
@@ -1296,8 +1330,7 @@ enum IdentityDataEngine {
     }
 
     static func validateJapanMyNumber(_ raw: String) -> Bool {
-        let digits = raw.filter(\.isNumber).compactMap(\.wholeNumberValue)
-        guard digits.count == 12 else { return false }
+        guard let digits = asciiDigits(from: raw), digits.count == 12 else { return false }
         return digits[11] == japanMyNumberCheckDigit(body11: Array(digits[0...10]))
     }
 
@@ -1320,10 +1353,14 @@ enum IdentityDataEngine {
     }
 
     static func validateKoreaRRN(_ raw: String) -> Bool {
-        let digits = raw.filter(\.isNumber).compactMap(\.wholeNumberValue)
-        guard digits.count == 13 else { return false }
+        guard let digits = asciiDigits(from: raw), digits.count == 13 else { return false }
         let g = digits[6]
         guard (1...8).contains(g) else { return false }
+        let yy = digits[0] * 10 + digits[1]
+        let mm = digits[2] * 10 + digits[3]
+        let dd = digits[4] * 10 + digits[5]
+        let century = (g == 3 || g == 4 || g == 7 || g == 8) ? 2000 : 1900
+        guard isValidDate(year: century + yy, month: mm, day: dd) else { return false }
         return digits[12] == koreaRRNCheckDigit(body12: Array(digits[0...11]))
     }
 
@@ -1392,8 +1429,7 @@ enum IdentityDataEngine {
     }
 
     static func validateGermanyTaxID(_ raw: String) -> Bool {
-        let digits = raw.filter(\.isNumber).compactMap(\.wholeNumberValue)
-        guard digits.count == 11, digits[0] != 0 else { return false }
+        guard let digits = asciiDigits(from: raw), digits.count == 11, digits[0] != 0 else { return false }
         let body = Array(digits[0...9])
         var counts: [Int: Int] = [:]
         for d in body { counts[d, default: 0] += 1 }
@@ -1415,12 +1451,10 @@ enum IdentityDataEngine {
     }
 
     static func validateMalaysiaMyKad(_ raw: String) -> Bool {
-        let digits = raw.filter(\.isNumber)
-        guard digits.count == 12 else { return false }
-        let chars = Array(digits)
-        guard let yy = Int(String(chars[0...1])),
-              let mm = Int(String(chars[2...3])),
-              let dd = Int(String(chars[4...5])) else { return false }
+        guard let digits = asciiDigits(from: raw), digits.count == 12 else { return false }
+        let yy = digits[0] * 10 + digits[1]
+        let mm = digits[2] * 10 + digits[3]
+        let dd = digits[4] * 10 + digits[5]
         let year = yy <= 26 ? (2000 + yy) : (1900 + yy)
         return isValidDate(year: year, month: mm, day: dd)
     }
@@ -1435,36 +1469,41 @@ enum IdentityDataEngine {
         let upper = trimmed.uppercased()
 
         // 1. 18-digit GB 11643-1999 (Mainland / HK-MO-TW Residence / Five-Star Card)
-        if upper.count == 18 && upper.prefix(17).allSatisfy(\.isNumber) {
+        if upper.count == 18 && upper.prefix(17).allSatisfy({ $0.isASCII && $0.isNumber }) {
             let valid = validateGB11643ID(upper)
-            let prefix6 = String(upper.prefix(6))
-            let kind: IdentityDocumentKind
-            let region: String
-            if prefix6.hasPrefix("9") {
-                kind = .chinaForeignPermanentID
-                region = "外国人永久居留身份证"
-            } else if prefix6 == "810000" {
-                kind = .hongKongResidencePermit
-                region = "香港特别行政区"
-            } else if prefix6 == "820000" {
-                kind = .macauResidencePermit
-                region = "澳门特别行政区"
-            } else if prefix6 == "830000" {
-                kind = .taiwanResidencePermit
-                region = "台湾省"
-            } else {
-                kind = .chinaMainlandID
-                region = ChinaRegionDatabase.lookupAreaName(forSixDigitCode: prefix6) ?? "区划码 \(prefix6)"
+            // Real GB 32100-2015 company USCCs often start with "91" and have all-numeric
+            // positions 1..17. If GB 11643 validation fails and USCC passes, fall through to Branch 2.
+            let isLikelyValidUSCC = !valid && ["1", "5", "9", "Y"].contains(upper.first!) && validateUSCC(upper)
+            if !isLikelyValidUSCC {
+                let prefix6 = String(upper.prefix(6))
+                let kind: IdentityDocumentKind
+                let region: String
+                if prefix6.hasPrefix("9") {
+                    kind = .chinaForeignPermanentID
+                    region = "外国人永久居留身份证"
+                } else if prefix6 == "810000" {
+                    kind = .hongKongResidencePermit
+                    region = "香港特别行政区"
+                } else if prefix6 == "820000" {
+                    kind = .macauResidencePermit
+                    region = "澳门特别行政区"
+                } else if prefix6 == "830000" {
+                    kind = .taiwanResidencePermit
+                    region = "台湾省"
+                } else {
+                    kind = .chinaMainlandID
+                    region = ChinaRegionDatabase.lookupAreaName(forSixDigitCode: prefix6) ?? "区划码 \(prefix6)"
+                }
+                let chars = Array(upper)
+                let birth = "\(String(chars[6...9]))-\(String(chars[10...11]))-\(String(chars[12...13]))"
+                let gender = ((chars[16].wholeNumberValue ?? 0) % 2 == 1) ? "男" : "女"
+                return IdentityValidationReport(
+                    isValid: valid,
+                    detectedKind: kind,
+                    summary: valid ? "校验通过 · \(kind.title)" : "校验位或日期无效（\(kind.title)）",
+                    details: valid ? ["归属地：\(region)", "出生日期：\(birth)", "性别：\(gender)"] : ["期望校验位：\(gb11643CheckDigit(for17Digits: String(chars[0...16])))"]
+                )
             }
-            let chars = Array(upper)
-            let birth = "\(String(chars[6...9]))-\(String(chars[10...11]))-\(String(chars[12...13]))"
-            let gender = ((chars[16].wholeNumberValue ?? 0) % 2 == 1) ? "男" : "女"
-            return IdentityValidationReport(
-                isValid: valid,
-                detectedKind: kind,
-                summary: valid ? "校验通过 · \(kind.title)" : "校验位或日期无效（\(kind.title)）",
-                details: valid ? ["归属地：\(region)", "出生日期：\(birth)", "性别：\(gender)"] : ["期望校验位：\(gb11643CheckDigit(for17Digits: String(chars[0...16])))"]
-            )
         }
 
         // 2. 18-char GB 32100-2015 Unified Social Credit Code
@@ -1481,10 +1520,11 @@ enum IdentityDataEngine {
         }
 
         // 3. Taiwan ID (10 chars, letter + 9 digits)
-        if upper.count == 10 && upper.first?.isLetter == true && upper.dropFirst().allSatisfy(\.isNumber) {
+        if upper.count == 10 && upper.first?.isLetter == true && upper.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) {
             let valid = validateTaiwanID(upper)
             let city = taiwanCities.first(where: { $0.letter == upper.first })?.name ?? "未知"
-            let gender = Array(upper)[1] == "1" ? "男" : "女"
+            let genderCode = Array(upper)[1]
+            let gender = (genderCode == "1" || genderCode == "8") ? "男" : "女"
             return IdentityValidationReport(
                 isValid: valid, detectedKind: .taiwanID,
                 summary: valid ? "校验通过 · 台湾国民身份证 (MOD-10)" : "台湾身份证校验位无效",
@@ -1528,8 +1568,17 @@ enum IdentityDataEngine {
             )
         }
 
-        // 8. Japan My Number (12 digits) or Malaysia MyKad
-        if upper.filter(\.isNumber).count == 12 {
+        // 8. Malaysia MyKad (6-2-4 formatted) or Japan My Number (12 digits)
+        if let digits12 = asciiDigits(from: upper), digits12.count == 12 {
+            let parts = upper.split(separator: "-")
+            let looksLikeMyKad = parts.count == 3 && parts[0].count == 6 && parts[1].count == 2 && parts[2].count == 4
+            if looksLikeMyKad && validateMalaysiaMyKad(upper) {
+                return IdentityValidationReport(
+                    isValid: true, detectedKind: .malaysiaMyKad,
+                    summary: "校验通过 · 马来西亚 MyKad",
+                    details: []
+                )
+            }
             if validateJapanMyNumber(upper) {
                 return IdentityValidationReport(
                     isValid: true, detectedKind: .japanMyNumber,

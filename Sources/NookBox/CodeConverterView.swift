@@ -219,7 +219,7 @@ struct CodeConverterView: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             Image(systemName: statusMessage == nil ? "chevron.left.forwardslash.chevron.right" : statusIsError ? "exclamationmark.circle" : "checkmark.circle")
-                .foregroundStyle(statusMessage == nil ? Palette.muted : statusIsError ? Palette.danger : Palette.success)
+                .foregroundStyle(statusMessage == nil ? Palette.muted : statusIsError ? Palette.danger : Palette.accent)
             Text(statusMessage ?? (sourceLanguage == .json
                 ? L("JSON 转代码支持离线即时生成模型；其余语言互转将使用已配置的 AI 服务")
                 : L("支持 JS ↔ TS、Java ↔ Go、Python、Swift、Kotlin、Rust、C# 等语言互转")))
