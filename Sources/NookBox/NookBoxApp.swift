@@ -1156,7 +1156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.isMovableByWindowBackground = false
         applyQRCodePanelLevel(panel)
         panel.appearance = model.appearanceMode.nsAppearance
-        panel.contentView = NSHostingView(rootView: QRCodeResultView(
+        panel.contentView = QRCodeHostingView(rootView: QRCodeResultView(
             model: model,
             payloads: payloads,
             onClose: { [weak self] in self?.closeQRCodeResult() },
