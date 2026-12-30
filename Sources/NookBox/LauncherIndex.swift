@@ -57,6 +57,11 @@ final class LauncherIndex: ObservableObject {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
     ]
 
+    /// Standalone core system apps that live outside the standard Applications folders.
+    private nonisolated static let extraSystemApps = [
+        URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
+    ]
+
     /// Folders where newly downloaded `.app` bundles often land before users
     /// drag them into `/Applications` (scanned at top level only so it stays instant).
     private nonisolated static func topLevelAppFolders(
@@ -217,44 +222,57 @@ final class LauncherIndex: ObservableObject {
             seen.insert(path)
             let bundle = Bundle(url: url)
             let localizedName = Self.localizedDisplayName(for: url, bundle: bundle)
-            let bundleName = (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                ?? url.deletingPathExtension().lastPathComponent
-            let pinyin = localizedName.applyingTransform(.mandarinToLatin, reverse: false)?
-                .applyingTransform(.stripDiacritics, reverse: false) ?? ""
-            let compactPinyin = pinyin.replacingOccurrences(of: " ", with: "").lowercased()
-            let initials = pinyin.split(whereSeparator: \.isWhitespace)
-                .compactMap { $0.first.map(String.init) }
-                .joined()
-                .lowercased()
             let fileStem = url.deletingPathExtension().lastPathComponent
-            var terms = [
-                localizedName,
-                localizedName.replacingOccurrences(of: " ", with: ""),
-                bundleName,
-                fileStem,
-                fileStem.replacingOccurrences(of: " ", with: ""),
-                compactPinyin,
-                initials
-            ]
+            let bundleName = (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? fileStem
+            let bundleDisplayName = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+
+            // Collect localized names across zh-Hans, zh_CN, zh-Hant, en, and bundle metadata
+            // (including modern Apple InfoPlist.loctable) so Pinyin & English searches always work.
+            var candidateNames: [String] = [localizedName, bundleName, fileStem]
+            if let bundleDisplayName, !bundleDisplayName.isEmpty {
+                candidateNames.append(bundleDisplayName)
+            }
+            candidateNames += Self.allLocalizedAppNames(for: url)
+
+            var terms: [String] = []
+            for rawCandidate in Set(candidateNames) {
+                let candidate = Self.stripAppSuffix(rawCandidate)
+                guard !candidate.isEmpty else { continue }
+                terms += Self.buildSearchTerms(for: candidate)
+            }
             if let lastBundleComponent = bundle?.bundleIdentifier?.split(separator: ".").last.map(String.init),
                lastBundleComponent.count >= 2 {
-                terms.append(lastBundleComponent)
+                terms += Self.buildSearchTerms(for: lastBundleComponent)
             }
             switch bundle?.bundleIdentifier?.lowercased() {
             case "com.tencent.xinwechat", "com.tencent.wechat":
                 terms += ["微信", "wechat", "weixin", "wx"]
+            case "com.bytedance.macos.feishu", "com.electron.lark":
+                terms += ["飞书", "feishu", "fs", "lark"]
+            case "com.alibaba.dingtalkmac":
+                terms += ["钉钉", "dingding", "dd", "dingtalk"]
+            case "com.tencent.weworkmac":
+                terms += ["企业微信", "qywx", "wecom", "wxwork"]
+            case "com.tencent.qq":
+                terms += ["qq", "腾讯qq"]
+            case "com.tencent.meeting":
+                terms += ["腾讯会议", "txhy", "voov", "meeting"]
+            case "com.netease.163music":
+                terms += ["网易云音乐", "wyyyy", "wyyyl", "wyy", "netease"]
             case "com.microsoft.vscode":
-                terms += ["vscode", "code", "vs"]
+                terms += ["vscode", "code", "vs", "vsc"]
             case "com.google.chrome":
-                terms += ["chrome", "google", "浏览器"]
+                terms += ["chrome", "google", "浏览器", "llq", "gc"]
             case "com.apple.safari":
-                terms += ["safari", "浏览器"]
+                terms += ["safari", "浏览器", "llq"]
+            case "com.apple.finder":
+                terms += ["finder", "访达", "fd"]
             case "com.apple.terminal":
                 terms += ["terminal", "终端", "zd"]
             case "com.googlecode.iterm2":
-                terms += ["iterm", "iterm2", "终端"]
+                terms += ["iterm", "iterm2", "终端", "zd"]
             case "com.apple.systempreferences":
-                terms += ["settings", "preferences", "系统设置", "设置"]
+                terms += ["settings", "preferences", "系统设置", "xtsz", "设置", "sz"]
             case "com.apple.notes":
                 terms += ["notes", "备忘录", "bwl"]
             case "com.apple.activitymonitor":
@@ -269,6 +287,10 @@ final class LauncherIndex: ObservableObject {
                                          subtitle: url.deletingLastPathComponent().path,
                                          url: url,
                                          searchTerms: searchTerms))
+        }
+
+        for extraApp in Self.extraSystemApps where FileManager.default.fileExists(atPath: extraApp.path) {
+            appendApp(at: extraApp)
         }
 
         for root in roots {
@@ -299,23 +321,268 @@ final class LauncherIndex: ObservableObject {
         return results.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
-    private nonisolated static func localizedDisplayName(for url: URL, bundle: Bundle?) -> String {
-        let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
-        let preferredLanguages: [String]
-        switch AppLanguage.stored.resolved {
-        case .simplifiedChinese: preferredLanguages = ["zh-Hans", "zh_CN", "zh-Hant", "en"]
-        case .english: preferredLanguages = ["en", "Base"]
-        case .japanese: preferredLanguages = ["ja", "en", "Base"]
-        case .korean: preferredLanguages = ["ko", "en", "Base"]
-        case .system: preferredLanguages = ["en", "Base"]
+    /// Common polyphonic Chinese characters in app names where CoreFoundation's
+    /// `.mandarinToLatin` often picks only one pronunciation (e.g. 乐 -> le instead of yue).
+    private nonisolated static let polyphonicInitials: [Character: [String]] = [
+        "乐": ["yue", "le"],
+        "行": ["xing", "hang"],
+        "重": ["chong", "zhong"],
+        "长": ["chang", "zhang"],
+        "调": ["tiao", "diao"],
+        "传": ["chuan", "zhuan"],
+        "藏": ["cang", "zang"],
+        "便": ["bian", "pian"],
+        "单": ["dan", "shan"],
+        "卡": ["ka", "qia"],
+        "校": ["xiao", "jiao"],
+        "绿": ["lv", "lu"],
+        "秘": ["mi", "bi"],
+        "解": ["jie", "xie"],
+        "省": ["sheng", "xing"],
+        "奇": ["qi", "ji"],
+        "朝": ["chao", "zhao"],
+        "厦": ["xia", "sha"],
+        "率": ["lv", "shuai"],
+        "参": ["can", "shen"],
+        "读": ["du"],
+        "数": ["shu"],
+        "查": ["cha"],
+        "称": ["cheng"],
+        "觉": ["jue", "jiao"],
+        "广": ["guang"],
+        "和": ["he", "huo"],
+        "合": ["he"],
+        "会": ["hui", "kuai"],
+        "还": ["hai", "huan"],
+        "都": ["du", "dou"],
+        "系": ["xi", "ji"],
+    ]
+
+    private nonisolated static func stripAppSuffix(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasSuffix(".app") {
+            return String(trimmed.dropLast(4)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        for language in preferredLanguages {
+        return trimmed
+    }
+
+    private nonisolated static func isHanzi(_ scalar: UnicodeScalar) -> Bool {
+        (0x3400...0x4DBF).contains(scalar.value)
+            || (0x4E00...0x9FFF).contains(scalar.value)
+            || (0xF900...0xFAFF).contains(scalar.value)
+    }
+
+    private nonisolated static func isHanzi(_ character: Character) -> Bool {
+        character.unicodeScalars.count == 1 && character.unicodeScalars.allSatisfy(isHanzi)
+    }
+
+    /// Generates rich search terms for an app name: exact/compact forms, full Pinyin,
+    /// Pinyin initials (including polyphonic alternatives like `wyyyy` & `wyyyl`),
+    /// CamelCase initials (`ws`, `td`, `hbx`, `qtp`), acronym-expanded initials (`uuyc`, `wpso`),
+    /// and Chinese-only initials (`llq` for `Safari浏览器`).
+    nonisolated static func buildSearchTerms(for rawName: String) -> [String] {
+        let clean = stripAppSuffix(rawName)
+        guard !clean.isEmpty else { return [] }
+
+        var terms: [String] = [
+            clean,
+            clean.replacingOccurrences(of: " ", with: "")
+        ]
+
+        // Segment into Hanzi characters and ASCII/Latin word tokens (splitting CamelCase).
+        enum Segment {
+            case hanzi(Character, [String])   // candidate pinyin syllables
+            case latin(String)                // original-case ASCII/Latin token
+        }
+
+        var segments: [Segment] = []
+        var latinBuffer = ""
+
+        func flushLatinBuffer() {
+            guard !latinBuffer.isEmpty else { return }
+            for word in splitCamelCaseTokens(latinBuffer) {
+                segments.append(.latin(word))
+            }
+            latinBuffer.removeAll(keepingCapacity: true)
+        }
+
+        for ch in clean {
+            if isHanzi(ch) {
+                flushLatinBuffer()
+                let syllables = pinyinSyllables(forHanzi: ch)
+                if !syllables.isEmpty {
+                    segments.append(.hanzi(ch, syllables))
+                }
+            } else if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                latinBuffer.append(ch)
+            } else {
+                flushLatinBuffer()
+            }
+        }
+        flushLatinBuffer()
+
+        guard !segments.isEmpty else { return terms }
+
+        // 1. Combine full Pinyin & initials across all segments (cap polyphonic branching at 16).
+        var fullVariants: [String] = [""]
+        var initialVariants: [String] = [""]
+        var expandedInitialVariants: [String] = [""]
+        var hanziOnlyInitials: [String] = [""]
+        var hasHanzi = false
+        var hasLatin = false
+
+        for segment in segments {
+            switch segment {
+            case .hanzi(_, let syllables):
+                hasHanzi = true
+                let initials = Array(Set(syllables.compactMap { $0.first.map(String.init) })).sorted()
+                fullVariants = cartesianAppend(fullVariants, choices: syllables, limit: 16)
+                initialVariants = cartesianAppend(initialVariants, choices: initials, limit: 16)
+                expandedInitialVariants = cartesianAppend(expandedInitialVariants, choices: initials, limit: 16)
+                hanziOnlyInitials = cartesianAppend(hanziOnlyInitials, choices: initials, limit: 16)
+            case .latin(let word):
+                hasLatin = true
+                let lower = word.lowercased()
+                let first = String(lower.prefix(1))
+                fullVariants = cartesianAppend(fullVariants, choices: [lower], limit: 16)
+                initialVariants = cartesianAppend(initialVariants, choices: [first], limit: 16)
+                // For short all-caps acronyms (e.g. "UU" in "UU远程", "WPS" in "WPS Office", "GPT" in "ChatGPT"),
+                // also expand letter-by-letter so both `uyc` and `uuyc`, `wo` and `wpso`, `cg` and `cgpt` match.
+                let isShortAcronym = word.count >= 2 && word.count <= 4 && word.allSatisfy { $0.isUppercase || $0.isNumber }
+                let expandedChoice = isShortAcronym ? lower : first
+                expandedInitialVariants = cartesianAppend(expandedInitialVariants, choices: [expandedChoice], limit: 16)
+            }
+        }
+
+        terms += fullVariants
+        terms += initialVariants
+        terms += expandedInitialVariants
+        if hasHanzi && hasLatin {
+            terms += hanziOnlyInitials
+        }
+
+        // Also add whitespace-level first-letter initials (e.g. `qp` for `QuickTime Player`, `wo` for `WPS Office`).
+        let spaceTokens = clean.split(whereSeparator: \.isWhitespace)
+        if spaceTokens.count >= 2 {
+            let spaceInitials = spaceTokens.compactMap { token -> String? in
+                guard let first = token.first else { return nil }
+                if isHanzi(first), let py = pinyinSyllables(forHanzi: first).first, let c = py.first {
+                    return String(c)
+                }
+                return String(first).lowercased()
+            }.joined()
+            if spaceInitials.count >= 2 {
+                terms.append(spaceInitials)
+            }
+        }
+
+        return terms
+    }
+
+    private nonisolated static func pinyinSyllables(forHanzi ch: Character) -> [String] {
+        var result: [String] = []
+        if let custom = polyphonicInitials[ch] {
+            result += custom
+        }
+        if let transformed = String(ch)
+            .applyingTransform(.mandarinToLatin, reverse: false)?
+            .applyingTransform(.stripDiacritics, reverse: false)?
+            .lowercased()
+            .filter(\.isLetter),
+           !transformed.isEmpty,
+           !result.contains(transformed) {
+            result.append(transformed)
+        }
+        return result
+    }
+
+    private nonisolated static func splitCamelCaseTokens(_ token: String) -> [String] {
+        let pattern = #"[A-Z]+(?=[A-Z][a-z]|[0-9]|$)|[A-Z]?[a-z]+|[A-Z]+|[0-9]+"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [token] }
+        let range = NSRange(token.startIndex..<token.endIndex, in: token)
+        let matches = regex.matches(in: token, range: range).compactMap { match in
+            Range(match.range, in: token).map { String(token[$0]) }
+        }
+        return matches.isEmpty ? [token] : matches
+    }
+
+    private nonisolated static func cartesianAppend(_ prefixes: [String], choices: [String], limit: Int) -> [String] {
+        guard !choices.isEmpty else { return prefixes }
+        var next: [String] = []
+        next.reserveCapacity(min(limit, prefixes.count * choices.count))
+        for prefix in prefixes {
+            for choice in choices {
+                next.append(prefix + choice)
+                if next.count >= limit { return next }
+            }
+        }
+        return next
+    }
+
+    private nonisolated static func loctableDisplayName(in resources: URL, languages: [String]) -> String? {
+        let loctable = resources.appendingPathComponent("InfoPlist.loctable")
+        guard let dict = NSDictionary(contentsOf: loctable) as? [String: Any] else { return nil }
+        for lang in languages {
+            if let table = dict[lang] as? [String: Any] {
+                for key in ["CFBundleDisplayName", "CFBundleName"] {
+                    if let name = table[key] as? String, !name.isEmpty {
+                        return stripAppSuffix(name)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func lprojDisplayName(in resources: URL, languages: [String]) -> String? {
+        for language in languages {
             let file = resources.appendingPathComponent("\(language).lproj/InfoPlist.strings")
             if let values = NSDictionary(contentsOf: file) as? [String: String],
                let name = values["CFBundleDisplayName"] ?? values["CFBundleName"],
                !name.isEmpty {
-                return name
+                return stripAppSuffix(name)
             }
+        }
+        return nil
+    }
+
+    private nonisolated static func allLocalizedAppNames(for url: URL) -> [String] {
+        let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
+        var names: [String] = []
+        let langGroups = [
+            ["zh_CN", "zh-Hans", "zh_Hans"],
+            ["zh_TW", "zh-Hant", "zh_HK"],
+            ["en", "Base"],
+        ]
+        for group in langGroups {
+            if let loc = loctableDisplayName(in: resources, languages: group) {
+                names.append(loc)
+            }
+            if let str = lprojDisplayName(in: resources, languages: group) {
+                names.append(str)
+            }
+        }
+        if let resName = (try? url.resourceValues(forKeys: [.localizedNameKey]))?.localizedName, !resName.isEmpty {
+            names.append(stripAppSuffix(resName))
+        }
+        return names
+    }
+
+    private nonisolated static func localizedDisplayName(for url: URL, bundle: Bundle?) -> String {
+        let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
+        let preferredLanguages: [String]
+        switch AppLanguage.stored.resolved {
+        case .simplifiedChinese: preferredLanguages = ["zh_CN", "zh-Hans", "zh_Hans", "zh_TW", "zh-Hant", "en", "Base"]
+        case .english: preferredLanguages = ["en", "Base"]
+        case .japanese: preferredLanguages = ["ja", "en", "Base"]
+        case .korean: preferredLanguages = ["ko", "en", "Base"]
+        case .system: preferredLanguages = ["zh_CN", "zh-Hans", "en", "Base"]
+        }
+        if let name = loctableDisplayName(in: resources, languages: preferredLanguages) {
+            return name
+        }
+        if let name = lprojDisplayName(in: resources, languages: preferredLanguages) {
+            return name
         }
         let candidates = [
             (try? url.resourceValues(forKeys: [.localizedNameKey]))?.localizedName,
@@ -324,7 +591,7 @@ final class LauncherIndex: ObservableObject {
             bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String
         ]
         for case let name? in candidates where !name.isEmpty {
-            return name.replacingOccurrences(of: ".app", with: "")
+            return stripAppSuffix(name)
         }
         return url.deletingPathExtension().lastPathComponent
     }

@@ -654,7 +654,10 @@ struct QuickToolView: View {
 
         // 6. All-random keyword (`random`, `随机数据`, `假数据`)
         if QuickLauncherCommand.isAllRandomKeyword(trimmedQuery) {
-            return RandomDataType.allCases.map { .command(.random($0)) }
+            let matchingApps = index.matchingApplications(trimmedQuery, limit: 3, allowFuzzy: false)
+                .filter { $0.searchTerms.contains(trimmedQuery.lowercased()) }
+                .map(Row.entry)
+            return matchingApps + RandomDataType.allCases.map { .command(.random($0)) }
         }
 
         // 7. Exact custom action keyword (`testuser`) wins over everything below.
@@ -729,26 +732,32 @@ struct QuickToolView: View {
         let otherNatives = nativePluginMatches.filter { desc in
             desc.manifest.matchScore(for: trimmedQuery) != 0
         }
-        result += promotedNatives.map(Row.nativePlugin)
-        result += pluginMatches.map(Row.plugin)
-        result += otherNatives.map(Row.nativePlugin)
-        if pluginManager.isNativeEnabled(.quickActions) {
-            result += matchingCustomActions.map(Row.custom)
-        }
-        result += model.matchingQuickURLBookmarks(trimmedQuery).prefix(4).map(Row.bookmark)
-        result += highPrioritySystem.prefix(4).map { .system($0.action) }
-        let entryModes = LauncherActiveMode.matchingEntryModes(trimmedQuery)
-        result += entryModes.prefix(2).map(Row.modeEntry)
         let appMatches = index.matchingApplications(trimmedQuery, limit: maximumEntries)
         let exactApps = appMatches.filter { app in
             app.title.lowercased() == lower || app.searchTerms.contains(lower)
         }
-        let nonExactApps = appMatches.filter { app in
-            !(app.title.lowercased() == lower || app.searchTerms.contains(lower))
+        let exactAppIDs = Set(exactApps.map(\.id))
+        let prefixApps = appMatches.filter { app in
+            !exactAppIDs.contains(app.id) && lower.count >= 2 &&
+                (app.title.lowercased().hasPrefix(lower) || app.searchTerms.contains(where: { $0.hasPrefix(lower) }))
+        }
+        let strongAppIDs = exactAppIDs.union(prefixApps.map(\.id))
+        let otherApps = appMatches.filter { !strongAppIDs.contains($0.id) }
+
+        result += promotedNatives.map(Row.nativePlugin)
+        result += pluginMatches.map(Row.plugin)
+        if pluginManager.isNativeEnabled(.quickActions) {
+            result += matchingCustomActions.map(Row.custom)
         }
         result += exactApps.map(Row.entry)
+        result += otherNatives.map(Row.nativePlugin)
+        result += model.matchingQuickURLBookmarks(trimmedQuery).prefix(4).map(Row.bookmark)
+        result += highPrioritySystem.prefix(4).map { .system($0.action) }
+        let entryModes = LauncherActiveMode.matchingEntryModes(trimmedQuery)
+        result += entryModes.prefix(2).map(Row.modeEntry)
+        result += prefixApps.map(Row.entry)
         result += highPrioritySettings.prefix(4).map { .systemSetting($0.entry) }
-        result += nonExactApps.map(Row.entry)
+        result += otherApps.map(Row.entry)
         result += otherSystem.prefix(2).map { .system($0.action) }
         result += otherSettings.prefix(4).map { .systemSetting($0.entry) }
         let remainingBuiltins = exactPlugins
