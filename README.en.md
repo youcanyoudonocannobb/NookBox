@@ -25,7 +25,7 @@
 
 > Earlier releases were named **PawShot** and **NookBox**. Trove migrates the existing settings directory and preferences automatically on first launch while preserving the bundle identifier, so your configuration and macOS permissions carry over seamlessly.
 >
-> *Documentation and feature details below reflect **Trove v0.4.2**.*
+> *Documentation and feature details below reflect **Trove v0.4.3**.*
 
 ## Why Trove
 

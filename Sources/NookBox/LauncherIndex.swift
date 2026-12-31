@@ -40,9 +40,11 @@ final class LauncherIndex: ObservableObject {
     private var pendingApplicationRescan = false
     private var lastApplicationsScan: Date?
     private var lastApplicationsSignature: [String: Date] = [:]
+    private var lastTopLevelAppsSignature: [String: Date] = [:]
     private var directoryWatchers: [DispatchSourceFileSystemObject] = []
     private var watchedDirectoryPaths: Set<String> = []
     private var watcherDebounceTask: Task<Void, Never>?
+    private var idleTrimTask: Task<Void, Never>?
     private var isLoadingFiles = false
     private var lastLocalFilesScan: Date?
 
@@ -70,16 +72,40 @@ final class LauncherIndex: ObservableObject {
         ["Downloads", "Desktop"].map { home.appendingPathComponent($0, isDirectory: true) }
     }
 
-    private nonisolated static func watchedApplicationFolders(
+    private nonisolated static func watchedCoreApplicationFolders(
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [URL] {
         [
             URL(fileURLWithPath: "/Applications", isDirectory: true),
             URL(fileURLWithPath: "/Applications/Utilities", isDirectory: true),
-            home.appendingPathComponent("Applications", isDirectory: true),
-            home.appendingPathComponent("Downloads", isDirectory: true),
-            home.appendingPathComponent("Desktop", isDirectory: true)
+            home.appendingPathComponent("Applications", isDirectory: true)
         ]
+    }
+
+    private nonisolated static func watchedApplicationFolders(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [URL] {
+        watchedCoreApplicationFolders(home: home) + topLevelAppFolders(home: home)
+    }
+
+    /// Signature of only top-level `.app` bundles inside Downloads/Desktop so
+    /// saving ordinary files (screenshots, PDFs, downloads) never triggers a
+    /// full application rescan and ICU Pinyin churn.
+    private nonisolated static func topLevelAppsSignature(for directories: [URL]) -> [String: Date] {
+        var signature: [String: Date] = [:]
+        let fm = FileManager.default
+        for directory in directories {
+            guard let items = try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for item in items where item.pathExtension.lowercased() == "app" {
+                let mtime = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                signature[item.standardizedFileURL.path] = mtime
+            }
+        }
+        return signature
     }
 
     nonisolated static func directoryModificationSignature(for directories: [URL]) -> [String: Date] {
@@ -148,20 +174,51 @@ final class LauncherIndex: ObservableObject {
         watcherDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, let self else { return }
+            let coreSig = Self.directoryModificationSignature(for: Self.watchedCoreApplicationFolders())
+            let topAppSig = Self.topLevelAppsSignature(for: Self.topLevelAppFolders())
+            guard self.applications.isEmpty
+                    || coreSig != self.lastApplicationsSignature
+                    || topAppSig != self.lastTopLevelAppsSignature else {
+                return
+            }
             self.refreshApplicationsIfNeeded(force: true)
         }
     }
 
+    func cancelIdleTrim() {
+        idleTrimTask?.cancel()
+        idleTrimTask = nil
+    }
+
+    /// Releases the cached user-folder file list once Launcher stays closed,
+    /// freeing file entry strings & metadata until Launcher is opened again.
+    func scheduleIdleTrim(after seconds: TimeInterval = 60) {
+        idleTrimTask?.cancel()
+        idleTrimTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            if !self.localFiles.isEmpty {
+                self.localFiles.removeAll(keepingCapacity: false)
+                self.lastLocalFilesScan = nil
+            }
+            self.idleTrimTask = nil
+        }
+    }
+
     func loadIfNeeded() {
+        cancelIdleTrim()
         startMonitoring()
         refreshApplicationsIfNeeded()
         refreshLocalFilesIfNeeded()
     }
 
     func refreshApplicationsIfNeeded(maxAge: TimeInterval = 20, force: Bool = false) {
-        let watched = Self.watchedApplicationFolders()
-        let currentSignature = Self.directoryModificationSignature(for: watched)
-        let signatureChanged = !lastApplicationsSignature.isEmpty && currentSignature != lastApplicationsSignature
+        let coreWatched = Self.watchedCoreApplicationFolders()
+        let topLevel = Self.topLevelAppFolders()
+        let currentSignature = Self.directoryModificationSignature(for: coreWatched)
+        let currentTopApps = Self.topLevelAppsSignature(for: topLevel)
+        let signatureChanged = (!lastApplicationsSignature.isEmpty && currentSignature != lastApplicationsSignature)
+            || (!lastApplicationsSignature.isEmpty && currentTopApps != lastTopLevelAppsSignature)
         let stale = lastApplicationsScan.map { Date().timeIntervalSince($0) >= maxAge } ?? true
         guard force || applications.isEmpty || signatureChanged || stale else { return }
 
@@ -172,17 +229,18 @@ final class LauncherIndex: ObservableObject {
         isLoading = true
         pendingApplicationRescan = false
         let roots = Self.roots
-        let topLevel = Self.topLevelAppFolders()
         Task.detached(priority: .userInitiated) {
             let entries = Self.scanApplications(roots: roots, topLevelAppFolders: topLevel)
             let extraPanes = SystemSettingsCatalog.scanThirdPartyPreferencePanes()
             let allSettings = SystemSettingsCatalog.allEntries(extraPreferencePanes: extraPanes)
-            let scannedSignature = Self.directoryModificationSignature(for: watched)
+            let scannedSignature = Self.directoryModificationSignature(for: coreWatched)
+            let scannedTopApps = Self.topLevelAppsSignature(for: topLevel)
             await MainActor.run {
                 self.applications = entries
                 self.systemSettings = allSettings
                 self.lastApplicationsScan = Date()
                 self.lastApplicationsSignature = scannedSignature
+                self.lastTopLevelAppsSignature = scannedTopApps
                 self.isLoading = false
                 if self.pendingApplicationRescan {
                     self.pendingApplicationRescan = false
@@ -216,77 +274,93 @@ final class LauncherIndex: ObservableObject {
         var results: [LauncherEntry] = []
 
         func appendApp(at url: URL) {
-            guard url.pathExtension.lowercased() == "app" else { return }
-            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-            guard !seen.contains(path) else { return }
-            seen.insert(path)
-            let bundle = Bundle(url: url)
-            let localizedName = Self.localizedDisplayName(for: url, bundle: bundle)
-            let fileStem = url.deletingPathExtension().lastPathComponent
-            let bundleName = (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? fileStem
-            let bundleDisplayName = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            autoreleasepool {
+                guard url.pathExtension.lowercased() == "app" else { return }
+                let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+                guard !seen.contains(path) else { return }
+                seen.insert(path)
+                // Read Contents/Info.plist directly instead of calling Bundle(url:),
+                // because CFBundle/NSBundle caches every loaded bundle permanently in
+                // a process-global dictionary for the entire lifetime of the app.
+                let infoURL = url.appendingPathComponent("Contents/Info.plist")
+                let infoDict = NSDictionary(contentsOf: infoURL) as? [String: Any]
+                let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
+                let loctableDict = NSDictionary(contentsOf: resources.appendingPathComponent("InfoPlist.loctable")) as? [String: Any]
 
-            // Collect localized names across zh-Hans, zh_CN, zh-Hant, en, and bundle metadata
-            // (including modern Apple InfoPlist.loctable) so Pinyin & English searches always work.
-            var candidateNames: [String] = [localizedName, bundleName, fileStem]
-            if let bundleDisplayName, !bundleDisplayName.isEmpty {
-                candidateNames.append(bundleDisplayName)
-            }
-            candidateNames += Self.allLocalizedAppNames(for: url)
+                let fileStem = url.deletingPathExtension().lastPathComponent
+                let bundleName = (infoDict?["CFBundleName"] as? String) ?? fileStem
+                let bundleDisplayName = infoDict?["CFBundleDisplayName"] as? String
+                let bundleIdentifier = infoDict?["CFBundleIdentifier"] as? String
+                let localizedName = Self.localizedDisplayName(
+                    for: url,
+                    resources: resources,
+                    loctable: loctableDict,
+                    bundleDisplayName: bundleDisplayName,
+                    bundleName: bundleName
+                )
 
-            var terms: [String] = []
-            for rawCandidate in Set(candidateNames) {
-                let candidate = Self.stripAppSuffix(rawCandidate)
-                guard !candidate.isEmpty else { continue }
-                terms += Self.buildSearchTerms(for: candidate)
+                // Collect localized names across zh-Hans, zh_CN, zh-Hant, en, and bundle metadata
+                // (including modern Apple InfoPlist.loctable) so Pinyin & English searches always work.
+                var candidateNames: [String] = [localizedName, bundleName, fileStem]
+                if let bundleDisplayName, !bundleDisplayName.isEmpty {
+                    candidateNames.append(bundleDisplayName)
+                }
+                candidateNames += Self.allLocalizedAppNames(for: url, resources: resources, loctable: loctableDict)
+
+                var terms: [String] = []
+                for rawCandidate in Set(candidateNames) {
+                    let candidate = Self.stripAppSuffix(rawCandidate)
+                    guard !candidate.isEmpty else { continue }
+                    terms += Self.buildSearchTerms(for: candidate)
+                }
+                if let lastBundleComponent = bundleIdentifier?.split(separator: ".").last.map(String.init),
+                   lastBundleComponent.count >= 2 {
+                    terms += Self.buildSearchTerms(for: lastBundleComponent)
+                }
+                switch bundleIdentifier?.lowercased() {
+                case "com.tencent.xinwechat", "com.tencent.wechat":
+                    terms += ["微信", "wechat", "weixin", "wx"]
+                case "com.bytedance.macos.feishu", "com.electron.lark":
+                    terms += ["飞书", "feishu", "fs", "lark"]
+                case "com.alibaba.dingtalkmac":
+                    terms += ["钉钉", "dingding", "dd", "dingtalk"]
+                case "com.tencent.weworkmac":
+                    terms += ["企业微信", "qywx", "wecom", "wxwork"]
+                case "com.tencent.qq":
+                    terms += ["qq", "腾讯qq"]
+                case "com.tencent.meeting":
+                    terms += ["腾讯会议", "txhy", "voov", "meeting"]
+                case "com.netease.163music":
+                    terms += ["网易云音乐", "wyyyy", "wyyyl", "wyy", "netease"]
+                case "com.microsoft.vscode":
+                    terms += ["vscode", "code", "vs", "vsc"]
+                case "com.google.chrome":
+                    terms += ["chrome", "google", "浏览器", "llq", "gc"]
+                case "com.apple.safari":
+                    terms += ["safari", "浏览器", "llq"]
+                case "com.apple.finder":
+                    terms += ["finder", "访达", "fd"]
+                case "com.apple.terminal":
+                    terms += ["terminal", "终端", "zd"]
+                case "com.googlecode.iterm2":
+                    terms += ["iterm", "iterm2", "终端", "zd"]
+                case "com.apple.systempreferences":
+                    terms += ["settings", "preferences", "系统设置", "xtsz", "设置", "sz"]
+                case "com.apple.notes":
+                    terms += ["notes", "备忘录", "bwl"]
+                case "com.apple.activitymonitor":
+                    terms += ["activity", "活动监视器", "hdjsq"]
+                default:
+                    break
+                }
+                let searchTerms = Array(Set(terms.filter { !$0.isEmpty }.map { $0.lowercased() }))
+                guard !localizedName.isEmpty else { return }
+                results.append(LauncherEntry(kind: .application,
+                                             title: localizedName,
+                                             subtitle: url.deletingLastPathComponent().path,
+                                             url: url,
+                                             searchTerms: searchTerms))
             }
-            if let lastBundleComponent = bundle?.bundleIdentifier?.split(separator: ".").last.map(String.init),
-               lastBundleComponent.count >= 2 {
-                terms += Self.buildSearchTerms(for: lastBundleComponent)
-            }
-            switch bundle?.bundleIdentifier?.lowercased() {
-            case "com.tencent.xinwechat", "com.tencent.wechat":
-                terms += ["微信", "wechat", "weixin", "wx"]
-            case "com.bytedance.macos.feishu", "com.electron.lark":
-                terms += ["飞书", "feishu", "fs", "lark"]
-            case "com.alibaba.dingtalkmac":
-                terms += ["钉钉", "dingding", "dd", "dingtalk"]
-            case "com.tencent.weworkmac":
-                terms += ["企业微信", "qywx", "wecom", "wxwork"]
-            case "com.tencent.qq":
-                terms += ["qq", "腾讯qq"]
-            case "com.tencent.meeting":
-                terms += ["腾讯会议", "txhy", "voov", "meeting"]
-            case "com.netease.163music":
-                terms += ["网易云音乐", "wyyyy", "wyyyl", "wyy", "netease"]
-            case "com.microsoft.vscode":
-                terms += ["vscode", "code", "vs", "vsc"]
-            case "com.google.chrome":
-                terms += ["chrome", "google", "浏览器", "llq", "gc"]
-            case "com.apple.safari":
-                terms += ["safari", "浏览器", "llq"]
-            case "com.apple.finder":
-                terms += ["finder", "访达", "fd"]
-            case "com.apple.terminal":
-                terms += ["terminal", "终端", "zd"]
-            case "com.googlecode.iterm2":
-                terms += ["iterm", "iterm2", "终端", "zd"]
-            case "com.apple.systempreferences":
-                terms += ["settings", "preferences", "系统设置", "xtsz", "设置", "sz"]
-            case "com.apple.notes":
-                terms += ["notes", "备忘录", "bwl"]
-            case "com.apple.activitymonitor":
-                terms += ["activity", "活动监视器", "hdjsq"]
-            default:
-                break
-            }
-            let searchTerms = Array(Set(terms.filter { !$0.isEmpty }.map { $0.lowercased() }))
-            guard !localizedName.isEmpty else { return }
-            results.append(LauncherEntry(kind: .application,
-                                         title: localizedName,
-                                         subtitle: url.deletingLastPathComponent().path,
-                                         url: url,
-                                         searchTerms: searchTerms))
         }
 
         for extraApp in Self.extraSystemApps where FileManager.default.fileExists(atPath: extraApp.path) {
@@ -496,9 +570,12 @@ final class LauncherIndex: ObservableObject {
         return result
     }
 
+    private nonisolated static let camelCaseRegex = try? NSRegularExpression(
+        pattern: #"[A-Z]+(?=[A-Z][a-z]|[0-9]|$)|[A-Z]?[a-z]+|[A-Z]+|[0-9]+"#
+    )
+
     private nonisolated static func splitCamelCaseTokens(_ token: String) -> [String] {
-        let pattern = #"[A-Z]+(?=[A-Z][a-z]|[0-9]|$)|[A-Z]?[a-z]+|[A-Z]+|[0-9]+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [token] }
+        guard let regex = camelCaseRegex else { return [token] }
         let range = NSRange(token.startIndex..<token.endIndex, in: token)
         let matches = regex.matches(in: token, range: range).compactMap { match in
             Range(match.range, in: token).map { String(token[$0]) }
@@ -519,9 +596,8 @@ final class LauncherIndex: ObservableObject {
         return next
     }
 
-    private nonisolated static func loctableDisplayName(in resources: URL, languages: [String]) -> String? {
-        let loctable = resources.appendingPathComponent("InfoPlist.loctable")
-        guard let dict = NSDictionary(contentsOf: loctable) as? [String: Any] else { return nil }
+    private nonisolated static func loctableDisplayName(in dict: [String: Any]?, languages: [String]) -> String? {
+        guard let dict else { return nil }
         for lang in languages {
             if let table = dict[lang] as? [String: Any] {
                 for key in ["CFBundleDisplayName", "CFBundleName"] {
@@ -546,8 +622,11 @@ final class LauncherIndex: ObservableObject {
         return nil
     }
 
-    private nonisolated static func allLocalizedAppNames(for url: URL) -> [String] {
-        let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
+    private nonisolated static func allLocalizedAppNames(
+        for url: URL,
+        resources: URL,
+        loctable: [String: Any]?
+    ) -> [String] {
         var names: [String] = []
         let langGroups = [
             ["zh_CN", "zh-Hans", "zh_Hans"],
@@ -555,10 +634,9 @@ final class LauncherIndex: ObservableObject {
             ["en", "Base"],
         ]
         for group in langGroups {
-            if let loc = loctableDisplayName(in: resources, languages: group) {
+            if let loc = loctableDisplayName(in: loctable, languages: group) {
                 names.append(loc)
-            }
-            if let str = lprojDisplayName(in: resources, languages: group) {
+            } else if let str = lprojDisplayName(in: resources, languages: group) {
                 names.append(str)
             }
         }
@@ -568,8 +646,13 @@ final class LauncherIndex: ObservableObject {
         return names
     }
 
-    private nonisolated static func localizedDisplayName(for url: URL, bundle: Bundle?) -> String {
-        let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
+    private nonisolated static func localizedDisplayName(
+        for url: URL,
+        resources: URL,
+        loctable: [String: Any]?,
+        bundleDisplayName: String?,
+        bundleName: String
+    ) -> String {
         let preferredLanguages: [String]
         switch AppLanguage.stored.resolved {
         case .simplifiedChinese: preferredLanguages = ["zh_CN", "zh-Hans", "zh_Hans", "zh_TW", "zh-Hant", "en", "Base"]
@@ -578,7 +661,7 @@ final class LauncherIndex: ObservableObject {
         case .korean: preferredLanguages = ["ko", "en", "Base"]
         case .system: preferredLanguages = ["zh_CN", "zh-Hans", "en", "Base"]
         }
-        if let name = loctableDisplayName(in: resources, languages: preferredLanguages) {
+        if let name = loctableDisplayName(in: loctable, languages: preferredLanguages) {
             return name
         }
         if let name = lprojDisplayName(in: resources, languages: preferredLanguages) {
@@ -586,9 +669,8 @@ final class LauncherIndex: ObservableObject {
         }
         let candidates = [
             (try? url.resourceValues(forKeys: [.localizedNameKey]))?.localizedName,
-            bundle?.localizedInfoDictionary?["CFBundleDisplayName"] as? String,
-            bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
-            bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String
+            bundleDisplayName,
+            bundleName
         ]
         for case let name? in candidates where !name.isEmpty {
             return stripAppSuffix(name)

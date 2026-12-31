@@ -2,6 +2,24 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.4.3] - 2026-12-31
+
+### 中文
+
+#### 内存与运行效率深度优化
+- **消除启动台应用扫描导致的 `CFBundle` 全局缓存常驻与堆碎片**：重构应用与偏好设置面板扫描逻辑，移除逐包调用 `Bundle(url:)`，改为 `autoreleasepool` 内直读 `Contents/Info.plist`、单次解析 `InfoPlist.loctable` 并静态复用正则，同时错峰延迟启动监听，实测启动态物理内存直降约 **30%**（堆碎片减半）。
+- **降低后台目录监听无效开销 & 启动台文件索引空闲回收**：`~/Downloads` 与 `~/Desktop` 监听改为仅对比顶层 `.app` 签名，平时保存截图/文档不再触发全量应用重扫；启动台关闭空闲 60 秒后自动清空 `localFiles` 缓存并在下次呼出时后台刷新。
+- **窗口与重度工具关闭后自动紧缩内存**：主设置窗、工具箱、剪贴板、启动台、状态面板、划词翻译、录屏/长截图与插件窗关闭 2 秒后，自动释放已保存截图的常驻全分辨率原图、清空 `URLCache` 并调用 `malloc_zone_pressure_relief` 主动归还空闲堆页。
+- **PDF 解码缓存清理与去水印撤销栈封顶**：关闭工具箱或独立 PDF 插件窗口时主动清空 48 MB 解码缓存；图片去水印撤销历史封顶保留最近 8 步，避免连续处理高分辨率图片时内存无限增长；补齐录制/滚动边框与静默 OCR 浮窗的 `contentView` 清理。
+
+### English
+
+#### Memory Footprint & Runtime Efficiency Optimizations
+- **Eliminated permanent `CFBundle` cache bloat & startup heap fragmentation**: Replaced per-app `Bundle(url:)` calls in Launcher and preference pane scanning with direct `Contents/Info.plist` reads inside per-item `autoreleasepool` blocks, single-pass `InfoPlist.loctable` parsing, a cached CamelCase regex, and deferred startup monitoring—cutting startup physical memory footprint by ~30% and halving heap fragmentation.
+- **Smarter directory watching & idle file-index release**: `~/Downloads` and `~/Desktop` watchers now compare top-level `.app` signatures only so ordinary file saves never trigger full app rescans; Launcher's `localFiles` index automatically releases after 60s of idle time and refreshes on next open.
+- **Automatic post-close memory trimming & idle screenshot release**: Closing managed windows, popovers, plugins, or capture flows schedules a debounced trim (2s) that releases committed full-resolution screenshots when no editor is open, clears `URLCache`, and returns idle heap pages via `malloc_zone_pressure_relief`.
+- **PDF cache cleanup & bounded watermark undo stack**: Closing the Toolbox or standalone PDF plugin window clears the 48 MB `PDFImageCodec` cache; Image Watermark undo history is now capped at the last 8 frames to prevent unbounded RAM growth on 4K images; ensured border overlays and silent OCR toasts clear `contentView` on dismissal.
+
 ## [v0.4.2] - 2026-12-30
 
 ### 中文

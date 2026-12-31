@@ -609,29 +609,31 @@ enum SystemSettingsCatalog {
                 options: [.skipsHiddenFiles]
             ) else { continue }
             for url in children where url.pathExtension.lowercased() == "prefpane" {
-                let standardized = url.resolvingSymlinksInPath().standardizedFileURL
-                guard seen.insert(standardized.path).inserted else { continue }
-                let bundle = Bundle(url: standardized)
-                let fileStem = standardized.deletingPathExtension().lastPathComponent
-                let displayName = (bundle?.localizedInfoDictionary?["CFBundleDisplayName"] as? String)
-                    ?? (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                    ?? (bundle?.object(forInfoDictionaryKey: "NSPrefPaneIconLabel") as? String)
-                    ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                    ?? fileStem
-                let cleanTitle = displayName.replacingOccurrences(of: "\n", with: " ")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cleanTitle.isEmpty else { continue }
-                let terms = buildTerms(title: cleanTitle, extra: [fileStem, "prefpane", "偏好设置"])
-                results.append(SystemSettingEntry(
-                    id: "prefpane.\(standardized.path)",
-                    title: cleanTitle,
-                    category: "扩展面板",
-                    urlString: standardized.absoluteString,
-                    symbol: "gearshape.fill",
-                    tintHex: "8E8E93",
-                    searchTerms: terms,
-                    prefPaneURL: standardized
-                ))
+                autoreleasepool {
+                    let standardized = url.resolvingSymlinksInPath().standardizedFileURL
+                    guard seen.insert(standardized.path).inserted else { return }
+                    let infoDict = NSDictionary(contentsOf: standardized.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+                    let fileStem = standardized.deletingPathExtension().lastPathComponent
+                    let displayName = (try? standardized.resourceValues(forKeys: [.localizedNameKey]).localizedName)
+                        ?? (infoDict?["CFBundleDisplayName"] as? String)
+                        ?? (infoDict?["NSPrefPaneIconLabel"] as? String)
+                        ?? (infoDict?["CFBundleName"] as? String)
+                        ?? fileStem
+                    let cleanTitle = displayName.replacingOccurrences(of: "\n", with: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleanTitle.isEmpty else { return }
+                    let terms = buildTerms(title: cleanTitle, extra: [fileStem, "prefpane", "偏好设置"])
+                    results.append(SystemSettingEntry(
+                        id: "prefpane.\(standardized.path)",
+                        title: cleanTitle,
+                        category: "扩展面板",
+                        urlString: standardized.absoluteString,
+                        symbol: "gearshape.fill",
+                        tintHex: "8E8E93",
+                        searchTerms: terms,
+                        prefPaneURL: standardized
+                    ))
+                }
             }
         }
         return results.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }

@@ -182,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var recordingClipboardTask: Task<Void, Never>?
     private var regionAction: Task<Void, Never>?
     private var silentOCRTask: Task<Void, Never>?
+    private var memoryTrimTask: Task<Void, Never>?
     private let ocrToast = OCRToastController()
     private var recordingDraftStore: RecordingDraftStore?
     private var recordingStartup: Task<Void, Never>?
@@ -310,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.overlayWindow = nil
             self.preparedCapture = nil
             self.closeQRCodeResult()
+            self.scheduleMemoryTrim()
         }
         model.pinImage = { [weak self] image, rect in self?.pin(image, at: rect) }
         model.restartApp = { [weak self] in self?.restart() }
@@ -485,7 +487,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.updater.checkForUpdates(silent: true, retryOnFailure: true)
         }
         refreshUpdateMenuItems()
-        LauncherIndex.shared.startMonitoring()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            LauncherIndex.shared.startMonitoring()
+        }
         if model.autoCheckForUpdates {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2))
@@ -526,6 +531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             model.useDemo()
         }
+        scheduleMemoryTrim(delay: .seconds(12))
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -585,6 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         desktopOrganizer.stop()
         clipboard.stop()
         pendingAutoPasteTask?.cancel()
+        memoryTrimTask?.cancel()
         regionAction?.cancel()
         silentOCRTask?.cancel()
         silentOCRTask = nil
@@ -681,6 +688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         clipboardReturnApplication = nil
         clipboardReturnWindow = nil
         selectionTranslationReturnApplication = nil
+        scheduleMemoryTrim()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -808,6 +816,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func releaseSettingsWindowContent() {
         guard let window, !window.isVisible, window.attachedSheet == nil else { return }
         window.contentViewController = nil
+        scheduleMemoryTrim()
+    }
+
+    private func scheduleMemoryTrim(delay: Duration = .seconds(2)) {
+        memoryTrimTask?.cancel()
+        memoryTrimTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            if self.editorWindow?.isVisible != true,
+               self.overlayWindow?.isVisible != true,
+               !self.model.isBusy {
+                self.model.releaseIdleImageIfSaved()
+            }
+            if self.toolboxWindow?.isVisible != true,
+               self.pluginWindows[NativePluginID.pdf.rawValue] == nil {
+                PDFImageCodec.clearCache()
+            }
+            if self.clipboardWindow?.isVisible != true {
+                self.clipboard.clearPreviewCache()
+            }
+            Task.detached(priority: .utility) {
+                URLCache.shared.removeAllCachedResponses()
+                _ = malloc_zone_pressure_relief(nil, 0)
+            }
+            self.memoryTrimTask = nil
+        }
     }
 
     private func teardownClosedTransientWindow(_ target: NSWindow) {
@@ -815,9 +849,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             releaseSettingsWindowContent()
         } else if target === toolboxWindow {
             ToolboxPanel.dismissColorPanelIfVisible()
+            PDFImageCodec.clearCache()
             toolboxWindow?.delegate = nil
             toolboxWindow?.contentView = nil
             toolboxWindow = nil
+            scheduleMemoryTrim()
         } else if target === clipboardWindow {
             clipboardImagePickHandler = nil
             clipboard.isImagePickerMode = false
@@ -825,10 +861,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             clipboardWindow?.contentView = nil
             clipboardWindow = nil
             clipboard.clearPreviewCache()
+            scheduleMemoryTrim()
         } else if target === quickActionsWindow {
             quickActionsWindow?.delegate = nil
             quickActionsWindow?.contentView = nil
             quickActionsWindow = nil
+            scheduleMemoryTrim()
         }
     }
 
@@ -1138,6 +1176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             app.activate(options: [])
         }
         selectionTranslationReturnApplication = nil
+        scheduleMemoryTrim()
     }
 
     /// The QR codes found in a screenshot. A link opens in the default
@@ -1243,6 +1282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         pendingAutoPasteTask?.cancel()
+        LauncherIndex.shared.cancelIdleTrim()
         dismissActiveCaptureForPanel()
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let front = NSWorkspace.shared.frontmostApplication
@@ -1429,7 +1469,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if restoringFocus { restoreFocus(to: returnWindow, or: returnApplication) }
         quickToolWindow?.orderOut(nil)
         quickToolWindow?.contentView = nil
+        LauncherIndex.shared.scheduleIdleTrim()
         hideSettingsWindowIfUnpinned()
+        scheduleMemoryTrim()
     }
 
     /// Copies a launcher result and pastes it where the user was typing. The
@@ -2157,6 +2199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusPanelHosting = nil
         statusPanel = nil
         systemStatus.stopMonitoring(reason: "popover")
+        scheduleMemoryTrim()
     }
 
     private func isStatusPanelRelatedWindow(_ window: NSWindow) -> Bool {
@@ -3935,9 +3978,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         scrollPanel?.contentView = nil
         scrollPanel = nil
         scrollBorder?.orderOut(nil)
+        scrollBorder?.contentView = nil
         scrollBorder = nil
         scrollCapture = nil
         model.activity = nil
+        scheduleMemoryTrim()
     }
 
     private func startRecording(screen: NSScreen, local: CGRect, global: CGRect, format: RecordingFormat, autoStart: Bool = false) {
@@ -4199,6 +4244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         recordingWindow?.contentView = nil
         recordingWindow = nil
         recordingBorder?.orderOut(nil)
+        recordingBorder?.contentView = nil
         recordingBorder = nil
         recordingAnnotationOverlay?.close()
         recordingAnnotationOverlay = nil
@@ -4206,6 +4252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         recordingSession = nil
         recorder = nil
         model.activity = nil
+        scheduleMemoryTrim()
     }
 
     @objc private func copyLastRecording() {
@@ -4424,6 +4471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                NSColorPanel.shared.isVisible {
                 NSColorPanel.shared.close()
             }
+            PDFImageCodec.clearCache()
             toolboxWindow?.delegate = nil
             toolboxWindow?.contentView = nil
             toolboxWindow = nil
@@ -4433,6 +4481,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             pluginSessions.removeValue(forKey: pluginWin.pluginID)
             pluginWin.contentView = nil
         } else if let closedID = pluginWindows.first(where: { $0.value === closed })?.key {
+            if closedID == NativePluginID.pdf.rawValue {
+                PDFImageCodec.clearCache()
+            }
             pluginWindows.removeValue(forKey: closedID)
             pluginSessions.removeValue(forKey: closedID)
             closed.contentView = nil
@@ -4443,6 +4494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if openManagedWindows.remove(ObjectIdentifier(closed)) != nil {
             syncActivationPolicy()
         }
+        scheduleMemoryTrim()
     }
 }
 
@@ -5096,6 +5148,8 @@ private final class OCRToastController {
         hideWorkItem?.cancel()
         hideWorkItem = nil
         panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
     }
 }
 

@@ -832,6 +832,15 @@ struct ImageWatermarkView: View {
         setStatus(L("已恢复原图"))
     }
 
+    private static let maxHistorySteps = 8
+
+    private func pushHistory(_ image: NSImage) {
+        imageHistory.append(image)
+        if imageHistory.count > Self.maxHistorySteps {
+            imageHistory.removeFirst(imageHistory.count - Self.maxHistorySteps)
+        }
+    }
+
     private func clearDraft() {
         draftBrushPoints.removeAll()
         draftRectStart = nil
@@ -852,7 +861,7 @@ struct ImageWatermarkView: View {
                 isRemoving = false
                 if let result {
                     if removed {
-                        imageHistory.append(source)
+                        pushHistory(source)
                         workingImage = result
                         maskShapes.removeAll()
                         suggestInpaintRetry = false
@@ -880,7 +889,7 @@ struct ImageWatermarkView: View {
                 isRemoving = false
                 if let result {
                     if removed {
-                        imageHistory.append(source)
+                        pushHistory(source)
                         workingImage = result
                         maskShapes.removeAll()
                         clearDraft()

@@ -178,6 +178,10 @@ enum PDFImageCodec {
         return c
     }()
 
+    static func clearCache() {
+        cache.removeAllObjects()
+    }
+
     static func cgImage(from data: Data) -> CGImage? {
         let key = "\(data.count)-\(data.hashValue)" as NSString
         if let cached = cache.object(forKey: key) { return cached.image }

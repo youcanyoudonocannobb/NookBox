@@ -1754,6 +1754,19 @@ final class AppModel: ObservableObject {
         notice = "已清空当前图片"
     }
 
+    /// Drops the full-resolution screenshot kept in memory once all editor and
+    /// overlay windows have closed and the capture has already been committed
+    /// (or history is disabled). Opening a saved history entry reloads it from disk.
+    func releaseIdleImageIfSaved() {
+        guard draftImage == nil, !isBusy, image != nil else { return }
+        image = nil
+        marks = []
+        undoMarks = []
+        redoMarks = []
+        ocrTable = nil
+        ocrFormula = ""
+    }
+
     func captureCancelled() {
         activity = nil
         errorMessage = nil
