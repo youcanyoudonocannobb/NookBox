@@ -735,8 +735,8 @@ final class AppUpdater: ObservableObject {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = stderrPipe
         try process.run()
-        process.waitUntilExit()
         let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
         let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard process.terminationStatus == 0 else {
             throw AppUpdateError.extractionFailed(errText.isEmpty ? "exit \(process.terminationStatus)" : errText)

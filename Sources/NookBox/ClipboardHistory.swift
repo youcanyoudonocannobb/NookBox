@@ -969,6 +969,7 @@ final class ClipboardHistory: ObservableObject {
                     previews[expired.id] = nil
                     try? FileManager.default.removeItem(at: payloadURL(expired))
                 }
+                pruneMedia()
             }
             catch { message = "已复制，历史保存失败：\(error.localizedDescription)" }
             return

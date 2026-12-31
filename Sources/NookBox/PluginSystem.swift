@@ -1581,7 +1581,7 @@ final class PluginManager: ObservableObject {
               !trimmed.contains(":"),
               !trimmed.contains("\\") else { return nil }
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
-        let resolved = root.appendingPathComponent(trimmed).standardizedFileURL
+        let resolved = root.appendingPathComponent(trimmed).standardizedFileURL.resolvingSymlinksInPath()
         guard resolved.path.hasPrefix(root.path + "/") else { return nil }
         return resolved
     }

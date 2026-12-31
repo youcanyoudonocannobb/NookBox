@@ -5,11 +5,14 @@ extension SystemThermalStatus {
     var badgeColor: Color { Color(nsColor: badgeNSColor) }
 }
 
-/// Frosted-glass menu bar status popover combining WonderBox's clean metric
-/// layout with Better365 State's real-time hardware monitoring and quick toggles.
+/// Smooth-inspired frosted-glass menu bar control center:
+/// translucent glass islands, circular progress metrics, 2×2 rich status cards,
+/// thick capsule volume slider, inline maintenance strip, and 4×2 quick tiles.
 struct SystemStatusPopoverView: View {
-    static let cornerRadius: CGFloat = 12
+    static let panelWidth: CGFloat = 344
+    static let cornerRadius: CGFloat = 20
 
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var status: SystemStatusController
     @ObservedObject var model: AppModel
     @ObservedObject var updater: AppUpdater
@@ -24,75 +27,101 @@ struct SystemStatusPopoverView: View {
     var onEmptyTrash: () -> Void
     var onQuit: () -> Void
 
-    private let menuAnchorBox = MenuAnchorBox()
+    @StoredState private var menuAnchorBox = MenuAnchorBox()
+
+    private var isDark: Bool { colorScheme == .dark }
 
     private var thermalTint: Color {
         status.snapshot.thermalStatus.badgeColor
     }
 
+    private var cardSurface: Color {
+        isDark ? Color.white.opacity(0.075) : Color.white.opacity(0.68)
+    }
+
+    private var cardSurfaceSubtle: Color {
+        isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.50)
+    }
+
+    private var cardStroke: Color {
+        isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.065)
+    }
+
+    private var outerRimStroke: Color {
+        isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.55)
+    }
+
     var body: some View {
-        VStack(spacing: 11) {
+        VStack(spacing: 10) {
             headerRow
             if let release = updater.availableRelease {
                 updateAvailableBanner(release)
             }
             primaryMetricsRow
-            thermalMetricsRow
-            fanCard
-            liveStripRow
-            keepAwakeButton
-            maintenanceButtonsRow
-            reclaimableHintRow
+            telemetryIslandCard
+            smoothControlGrid
+            smoothVolumeBar
+            maintenanceStrip
             if let banner = status.statusBanner {
                 resultBanner(banner)
             }
-            volumeControlCard
-            quickActionsRow
-            Divider().opacity(0.45)
+            quickActionsGrid
             footerRow
         }
         .padding(14)
-        .frame(width: 326)
+        .frame(width: Self.panelWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .tint(Palette.accent)
         .foregroundStyle(Palette.ink)
-        .background(Color.clear)
+        .background(
+            isDark
+                ? Color(nsColor: NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.32))
+                : Color(nsColor: NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 0.28))
+        )
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                .strokeBorder(outerRimStroke, lineWidth: 0.9)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                .strokeBorder(Color.black.opacity(isDark ? 0.35 : 0.08), lineWidth: 0.5)
         )
         .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)-\(model.customAccentHex)")
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
     }
 
+    // MARK: - Header
+
     private var headerRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 9) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 36, height: 36)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .shadow(color: Color.black.opacity(0.12), radius: 3, y: 1)
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                .shadow(color: Color.black.opacity(0.14), radius: 3, y: 1)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Trove")
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(.primary)
-                Text(status.snapshot.hostName)
-                    .font(.system(size: 11))
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 5) {
+                    Text("Trove")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(.primary)
+                    if status.snapshot.isLowPowerMode {
+                        Image(systemName: "bolt.batteryblock.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color(red: 0.94, green: 0.65, blue: 0.12))
+                            .help(L("省电模式已开启"))
+                    }
+                }
+                Text("\(status.snapshot.hostName) · \(String(format: L("运行 %@"), SystemStatusSnapshot.formattedUptime(status.snapshot.uptime)))")
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
 
             Spacer(minLength: 4)
-
-            if status.snapshot.isLowPowerMode {
-                Image(systemName: "bolt.batteryblock.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color(red: 0.94, green: 0.65, blue: 0.12))
-                    .help(L("省电模式已开启"))
-            }
 
             HStack(spacing: 5) {
                 Circle()
@@ -103,20 +132,22 @@ struct SystemStatusPopoverView: View {
                     .foregroundStyle(thermalTint)
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(thermalTint.opacity(0.18), in: Capsule())
-            .overlay(Capsule().strokeBorder(thermalTint.opacity(0.32), lineWidth: 0.75))
+            .padding(.vertical, 4.5)
+            .background(thermalTint.opacity(isDark ? 0.20 : 0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(thermalTint.opacity(0.28), lineWidth: 0.75))
 
             Button {
                 status.refreshNow()
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 26, height: 26)
+                    .background(cardSurface, in: Circle())
+                    .overlay(Circle().strokeBorder(cardStroke, lineWidth: 0.75))
                     .contentShape(Circle())
             }
-            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 12))
+            .buttonStyle(.plain)
             .help(L("刷新状态"))
         }
     }
@@ -138,45 +169,96 @@ struct SystemStatusPopoverView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Palette.accent)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
             .background(
-                Color(nsColor: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 0.10)),
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                Color(nsColor: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: isDark ? 0.16 : 0.10)),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
                         Color(nsColor: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 0.28)),
                         lineWidth: 0.75
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
+
+    // MARK: - Ring Metric Cards (CPU / Memory / Disk)
 
     private var primaryMetricsRow: some View {
         HStack(spacing: 8) {
             metricTile(
                 title: "CPU",
+                progress: status.snapshot.cpuUsage,
                 value: SystemStatusSnapshot.formattedPercent(status.snapshot.cpuUsage),
                 subtitle: String(format: L("%d 核"), status.snapshot.cpuCoreCount),
                 tooltip: String(format: L("CPU 当前占用 %@ · %d 核心"), SystemStatusSnapshot.formattedPercent(status.snapshot.cpuUsage), status.snapshot.cpuCoreCount)
             )
             metricTile(
                 title: L("内存"),
+                progress: status.snapshot.memoryUsage,
                 value: SystemStatusSnapshot.formattedPercent(status.snapshot.memoryUsage),
                 subtitle: "\(compactGB(status.snapshot.memoryUsedBytes, memory: true))/\(compactGB(status.snapshot.memoryTotalBytes, memory: true))",
                 tooltip: "\(SystemStatusSnapshot.formattedMemoryBytes(status.snapshot.memoryUsedBytes)) / \(SystemStatusSnapshot.formattedMemoryBytes(status.snapshot.memoryTotalBytes))"
             )
             metricTile(
                 title: L("磁盘"),
+                progress: status.snapshot.diskUsage,
                 value: SystemStatusSnapshot.formattedPercent(status.snapshot.diskUsage),
                 subtitle: "\(L("剩")) \(compactGB(status.snapshot.diskFreeBytes, memory: false))",
                 tooltip: "\(L("可用")) \(SystemStatusSnapshot.formattedBytes(status.snapshot.diskFreeBytes)) / \(SystemStatusSnapshot.formattedBytes(status.snapshot.diskTotalBytes))"
             )
         }
+    }
+
+    private func metricTile(title: String, progress: Double, value: String, subtitle: String, tooltip: String) -> some View {
+        let clamped = min(max(progress, 0), 1)
+        let barColor: Color = clamped >= 0.88 ? Palette.danger : (clamped >= 0.75 ? Palette.warning : Palette.accent)
+
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(isDark ? 0.13 : 0.085))
+                    Capsule()
+                        .fill(barColor)
+                        .frame(width: max(4, proxy.size.width * clamped))
+                }
+            }
+            .frame(height: 3.5)
+
+            Text(subtitle)
+                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(cardStroke, lineWidth: 0.75)
+        )
+        .help(tooltip)
     }
 
     private func compactGB(_ bytes: UInt64, memory: Bool) -> String {
@@ -186,104 +268,189 @@ struct SystemStatusPopoverView: View {
         return String(format: "%.1fG", gb)
     }
 
-    private var thermalMetricsRow: some View {
-        HStack(spacing: 8) {
-            metricTile(
-                title: L("CPU 温度"),
-                value: SystemStatusSnapshot.formattedTemperature(status.snapshot.cpuTemperature),
-                subtitle: nil,
-                tooltip: L("CPU 核心/Die 实时温度")
-            )
-            metricTile(
-                title: L("GPU 温度"),
-                value: SystemStatusSnapshot.formattedTemperature(status.snapshot.gpuTemperature),
-                subtitle: status.snapshot.ssdTemperature.map { String(format: "SSD %.0f°", $0) },
-                tooltip: L("GPU 实时温度")
-            )
-        }
+    private func compactRate(_ bytesPerSec: Double) -> String {
+        if bytesPerSec < 1024 { return "\(Int(bytesPerSec.rounded()))B/s" }
+        let kb = bytesPerSec / 1024
+        if kb < 100 { return String(format: "%.1fK", kb) }
+        if kb < 1024 { return String(format: "%.0fK", kb) }
+        let mb = kb / 1024
+        if mb < 100 { return String(format: "%.1fM", mb) }
+        return String(format: "%.0fM", mb)
     }
 
-    private func metricTile(title: String, value: String, subtitle: String?, tooltip: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 10.5, weight: .medium))
+    // MARK: - Unified Thermal, Fan & Live Network Island
+
+    private var telemetryIslandCard: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 0) {
+                telemetryStat(
+                    symbol: "thermometer.medium",
+                    label: "CPU",
+                    value: SystemStatusSnapshot.formattedTemperature(status.snapshot.cpuTemperature),
+                    tooltip: L("CPU 核心/Die 实时温度")
+                )
+                telemetryDivider
+                telemetryStat(
+                    symbol: "cpu",
+                    label: status.snapshot.gpuTemperature != nil ? "GPU" : "SSD",
+                    value: status.snapshot.gpuTemperature != nil
+                        ? SystemStatusSnapshot.formattedTemperature(status.snapshot.gpuTemperature)
+                        : SystemStatusSnapshot.formattedTemperature(status.snapshot.ssdTemperature),
+                    tooltip: status.snapshot.gpuTemperature != nil ? L("GPU 实时温度") : L("固态硬盘温度")
+                )
+                telemetryDivider
+                telemetryStat(
+                    symbol: "fan",
+                    label: status.snapshot.fans.first?.name ?? L("风扇"),
+                    value: compactFanText,
+                    tooltip: fanCountText
+                )
+            }
+
+            Rectangle()
+                .fill(Color.primary.opacity(isDark ? 0.08 : 0.06))
+                .frame(height: 0.75)
+
+            HStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Palette.accent)
+                        Text(compactRate(status.snapshot.uploadBytesPerSec))
+                    }
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        Text(compactRate(status.snapshot.downloadBytesPerSec))
+                    }
+                }
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Text(value)
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            if let subtitle {
-                Text(subtitle)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .monospacedDigit()
+                .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 2)
+
+                if let ip = status.snapshot.localIP {
+                    Button {
+                        status.copyLocalIP()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: status.copiedLocalIP ? "checkmark" : "network")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(status.copiedLocalIP ? L("已复制") : ip)
+                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(status.copiedLocalIP ? Palette.accent : .secondary)
+                        .padding(.horizontal, 6.5)
+                        .frame(minHeight: 22)
+                        .background(Color.primary.opacity(isDark ? 0.08 : 0.055), in: Capsule())
+                        .overlay(Capsule().strokeBorder(cardStroke.opacity(0.65), lineWidth: 0.5))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("点击复制局域网 IP"))
+                }
+
+                SmoothMenuButton(
+                    help: L("设置内存自动释放阈值"),
+                    buildMenu: { buildAutoReleaseMemoryNSMenu() }
+                ) {
+                    Text(model.autoReleaseMemoryEnabled ? ">\(model.autoReleaseMemoryThreshold)%" : L("阈值"))
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(model.autoReleaseMemoryEnabled ? Palette.accent : .secondary)
+                        .padding(.horizontal, 7)
+                        .frame(minHeight: 22)
+                        .background(
+                            model.autoReleaseMemoryEnabled
+                                ? Palette.accent.opacity(isDark ? 0.22 : 0.14)
+                                : Color.primary.opacity(isDark ? 0.08 : 0.055),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                model.autoReleaseMemoryEnabled
+                                    ? Palette.accent.opacity(0.28)
+                                    : cardStroke.opacity(0.65),
+                                lineWidth: 0.5
+                            )
+                        )
+                        .contentShape(Capsule())
+                }
+
+                SmoothMenuButton(
+                    help: L("选择菜单栏实时显示内容"),
+                    buildMenu: { buildMenuBarStatsNSMenu() }
+                ) {
+                    Image(systemName: model.menuBarStatsFormat == .off ? "menubar.rectangle" : "menubar.dock.rectangle.badge.record")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(model.menuBarStatsFormat == .off ? .secondary : Palette.accent)
+                        .frame(width: 26, height: 22)
+                        .background(
+                            model.menuBarStatsFormat == .off
+                                ? Color.primary.opacity(isDark ? 0.08 : 0.055)
+                                : Palette.accent.opacity(isDark ? 0.22 : 0.14),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                model.menuBarStatsFormat == .off
+                                    ? cardStroke.opacity(0.65)
+                                    : Palette.accent.opacity(0.28),
+                                lineWidth: 0.5
+                            )
+                        )
+                        .contentShape(Capsule())
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(cardStroke, lineWidth: 0.75)
+        )
+    }
+
+    private func telemetryStat(symbol: String, label: String, value: String, tooltip: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 13)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label)
+                    .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                Text(value)
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(cardSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-        )
         .help(tooltip)
     }
 
-    private var fanCard: some View {
-        VStack(spacing: 6) {
-            HStack {
-                HStack(spacing: 5) {
-                    Image(systemName: "fan")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text(L("风扇转速"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(fanCountText)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-            }
+    private var telemetryDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(isDark ? 0.09 : 0.07))
+            .frame(width: 0.75, height: 22)
+            .padding(.horizontal, 6)
+    }
 
-            if status.snapshot.fans.isEmpty {
-                HStack {
-                    Text(L("散热模式"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text(L("无风扇静音"))
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                ForEach(status.snapshot.fans) { fan in
-                    HStack {
-                        Text(fan.name)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Text(fan.rpm < 10 ? L("待机静音") : SystemStatusSnapshot.formattedRPM(fan.rpm))
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.primary)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(cardSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-        )
+    private var compactFanText: String {
+        guard let fan = status.snapshot.fans.first else { return L("静音") }
+        return fan.rpm < 10 ? L("待机") : SystemStatusSnapshot.formattedRPM(fan.rpm)
     }
 
     private var fanCountText: String {
@@ -292,229 +459,250 @@ struct SystemStatusPopoverView: View {
         return String(format: L("%d 个风扇"), count)
     }
 
-    private var liveStripRow: some View {
-        VStack(spacing: 6) {
+    // MARK: - Smooth 2×2 Rich Control Pill-Cards
+
+    private var smoothControlGrid: some View {
+        let qc = status.quickControls
+        return VStack(spacing: 8) {
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Label(SystemStatusSnapshot.formattedByteRate(status.snapshot.uploadBytesPerSec), systemImage: "arrow.up")
-                    Label(SystemStatusSnapshot.formattedByteRate(status.snapshot.downloadBytesPerSec), systemImage: "arrow.down")
-                }
-                .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .labelStyle(.titleAndIcon)
-                .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Text(String(format: L("运行 %@"), SystemStatusSnapshot.formattedUptime(status.snapshot.uptime)))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                smoothWiFiCard(qc.wifi)
+                smoothBluetoothCard(qc.bluetooth)
             }
-
-            HStack(spacing: 6) {
-                if let ip = status.snapshot.localIP {
-                    Button {
-                        status.copyLocalIP()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: status.copiedLocalIP ? "checkmark" : "network")
-                                .font(.system(size: 9.5, weight: .semibold))
-                            Text(status.copiedLocalIP ? L("已复制 IP") : ip)
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .foregroundStyle(status.copiedLocalIP ? SystemThermalStatus.normal.badgeColor : Color.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(cardSurface, in: Capsule())
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L("点击复制局域网 IP"))
-                }
-
-                Spacer(minLength: 2)
-
-                Menu {
-                    Toggle(isOn: $model.autoReleaseMemoryEnabled) {
-                        Text(L("达到阈值自动释放内存"))
-                    }
-                    Divider()
-                    ForEach([75, 80, 85, 90], id: \.self) { threshold in
-                        Button {
-                            model.autoReleaseMemoryThreshold = threshold
-                            model.autoReleaseMemoryEnabled = true
-                        } label: {
-                            HStack {
-                                Text("\(threshold)%")
-                                if model.autoReleaseMemoryEnabled && model.autoReleaseMemoryThreshold == threshold {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "memorychip")
-                            .font(.system(size: 9.5))
-                        Text(model.autoReleaseMemoryEnabled ? ">\(model.autoReleaseMemoryThreshold)%" : L("自动释放"))
-                            .font(.system(size: 10, weight: .medium))
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(model.autoReleaseMemoryEnabled ? Palette.accent : Palette.ink.opacity(0.85))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        model.autoReleaseMemoryEnabled ? Palette.accent.opacity(0.14) : cardSurface,
-                        in: Capsule()
-                    )
-                    .contentShape(Capsule())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(L("设置内存自动释放阈值"))
-
-                Menu {
-                    ForEach(MenuBarStatsFormat.allCases) { format in
-                        Button {
-                            model.menuBarStatsFormat = format
-                        } label: {
-                            HStack {
-                                Text(L(format.titleKey))
-                                if model.menuBarStatsFormat == format {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: model.menuBarStatsFormat == .off ? "menubar.rectangle" : "menubar.dock.rectangle.badge.record")
-                            .font(.system(size: 9.5))
-                        Text(L("状态栏"))
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(model.menuBarStatsFormat == .off ? Palette.ink.opacity(0.85) : Palette.accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        model.menuBarStatsFormat == .off ? cardSurface : Palette.accent.opacity(0.14),
-                        in: Capsule()
-                    )
-                    .contentShape(Capsule())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(L("选择菜单栏实时显示内容"))
+            HStack(spacing: 8) {
+                smoothInputCard(qc.inputSource)
+                smoothKeepAwakeCard
             }
         }
-        .padding(.horizontal, 2)
     }
 
-    private var keepAwakeButton: some View {
-        HStack(spacing: 0) {
+    private func smoothWiFiCard(_ wifi: SystemWiFiSnapshot) -> some View {
+        let active = wifi.isPoweredOn
+        let subtitle: String = {
+            if !active { return L("已关闭") }
+            if let ssid = wifi.ssid, !ssid.isEmpty { return ssid }
+            return wifi.isConnected ? L("已连接") : L("未连接")
+        }()
+        return SmoothMenuStatusCard(
+            title: "Wi-Fi",
+            subtitle: subtitle,
+            active: active,
+            isDark: isDark,
+            cardSurface: cardSurface,
+            cardStroke: cardStroke,
+            help: wifi.ssid ?? subtitle,
+            buildMenu: { buildWiFiNSMenu(wifi) }
+        ) {
+            Image(systemName: active ? "wifi" : "wifi.slash")
+                .font(.system(size: 12.5, weight: .semibold))
+        }
+    }
+
+    private func smoothBluetoothCard(_ bt: SystemBluetoothSnapshot) -> some View {
+        let active = bt.isPoweredOn
+        let subtitle: String = {
+            if !active { return L("已关闭") }
+            if let first = bt.connectedDevices.first {
+                return bt.connectedDevices.count == 1
+                    ? first.name
+                    : "\(bt.connectedDevices.count) \(L("台已连接"))"
+            }
+            return L("已开启")
+        }()
+        return SmoothMenuStatusCard(
+            title: L("蓝牙"),
+            subtitle: subtitle,
+            active: active,
+            isDark: isDark,
+            cardSurface: cardSurface,
+            cardStroke: cardStroke,
+            help: active ? L("管理或重启蓝牙") : L("蓝牙已关闭"),
+            buildMenu: { buildBluetoothNSMenu(bt) }
+        ) {
+            BluetoothGlyphShape()
+                .stroke(
+                    active ? Color.white : Color.primary.opacity(0.85),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: 9, height: 13)
+        }
+    }
+
+    private func smoothInputCard(_ input: SystemInputSourceSnapshot) -> some View {
+        let raw = input.currentName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtitle = raw.isEmpty ? L("默认") : raw
+        return SmoothMenuStatusCard(
+            title: L("输入法"),
+            subtitle: subtitle,
+            active: false,
+            isDark: isDark,
+            cardSurface: cardSurface,
+            cardStroke: cardStroke,
+            help: raw.isEmpty ? L("切换输入法") : "\(L("当前输入法"))：\(raw)",
+            buildMenu: { buildInputSourceNSMenu(input) }
+        ) {
+            Image(systemName: "keyboard")
+                .font(.system(size: 12, weight: .semibold))
+        }
+    }
+
+    private var smoothKeepAwakeCard: some View {
+        let active = status.isKeepAwakeActive
+        let subtitle: String = {
+            if active {
+                if let remaining = status.keepAwakeRemainingSeconds {
+                    return SystemStatusSnapshot.formattedCountdown(remaining)
+                }
+                return L("一直保持")
+            }
+            return L(status.selectedKeepAwakeDuration.titleKey)
+        }()
+
+        return HStack(spacing: 0) {
             Button {
                 status.toggleKeepAwake()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: status.isKeepAwakeActive ? "moon.zzz.fill" : "moon.zzz")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text(keepAwakeTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .monospacedDigit()
+                HStack(spacing: 9) {
+                    ZStack {
+                        Circle()
+                            .fill(active ? Palette.accent : Color.primary.opacity(isDark ? 0.12 : 0.08))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: active ? "moon.zzz.fill" : "moon.zzz")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(active ? Color.white : .primary.opacity(0.85))
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("保持唤醒"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(active ? Palette.accent : .secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 0)
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 38)
+                .padding(.leading, 9)
+                .padding(.vertical, 8)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help(active ? L("点击关闭保持唤醒") : L("点击开启保持唤醒"))
 
-            Divider()
-                .frame(height: 18)
-                .overlay(Color.white.opacity(0.28))
-
-            Menu {
-                ForEach(KeepAwakeDuration.allCases) { duration in
-                    Button {
-                        status.startKeepAwake(duration: duration)
-                    } label: {
-                        HStack {
-                            Text(L(duration.titleKey))
-                            if status.selectedKeepAwakeDuration == duration && status.isKeepAwakeActive {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-                if status.isKeepAwakeActive {
-                    Divider()
-                    Button(L("停止保持唤醒")) {
-                        status.stopKeepAwake()
-                    }
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 38)
+            SmoothMenuButton(
+                help: L("选择保持唤醒时长"),
+                buildMenu: { buildKeepAwakeNSMenu() }
+            ) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary.opacity(0.75))
+                    .frame(width: 26, height: 46)
                     .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .tint(.white)
-            .foregroundStyle(.white)
-            .fixedSize()
-            .help(L("选择保持唤醒时长"))
         }
+        .frame(maxWidth: .infinity)
         .background(
-            LinearGradient(
-                colors: [Palette.accentTop, Palette.accentDeep],
-                startPoint: .top,
-                endPoint: .bottom
-            ),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            active
+                ? Palette.accent.opacity(isDark ? 0.16 : 0.10)
+                : cardSurface,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .shadow(color: Palette.accent.opacity(0.24), radius: 5, y: 2)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(active ? Palette.accent.opacity(0.32) : cardStroke, lineWidth: 0.75)
+        )
     }
 
-    private var keepAwakeTitle: String {
-        if status.isKeepAwakeActive {
-            if let remaining = status.keepAwakeRemainingSeconds {
-                return String(format: L("保持唤醒中 · %@"), SystemStatusSnapshot.formattedCountdown(remaining))
+    // MARK: - Smooth Thick Capsule Volume Bar
+
+    private var smoothVolumeBar: some View {
+        let audio = status.quickControls.audio
+        let effectiveVol = audio.isMuted ? 0 : min(max(Double(audio.volume), 0), 1)
+        let speakerSymbol: String = {
+            if audio.isMuted || effectiveVol <= 0.001 { return "speaker.slash.fill" }
+            if effectiveVol < 0.34 { return "speaker.wave.1.fill" }
+            if effectiveVol < 0.67 { return "speaker.wave.2.fill" }
+            return "speaker.wave.3.fill"
+        }()
+
+        return HStack(spacing: 8) {
+            SmoothCapsuleSlider(
+                value: Binding(
+                    get: { audio.isMuted ? 0 : audio.volume },
+                    set: { status.setOutputVolume($0) }
+                ),
+                symbol: speakerSymbol,
+                isMuted: audio.isMuted,
+                enabled: audio.canControlVolume,
+                trackColor: cardSurface,
+                strokeColor: cardStroke,
+                onTapIcon: { status.toggleOutputMute() }
+            )
+
+            SmoothMenuButton(
+                help: audio.defaultDeviceName.isEmpty ? L("切换音频输出设备") : "\(L("当前输出"))：\(audio.defaultDeviceName)",
+                buildMenu: { buildAudioOutputNSMenu(audio) }
+            ) {
+                HStack(spacing: 4) {
+                    Text("\(audio.effectivePercent)%")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .frame(minWidth: 30, alignment: .trailing)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(cardSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(cardStroke, lineWidth: 0.75))
+                .contentShape(Capsule())
             }
-            return L("保持唤醒中 · 一直保持")
         }
-        return String(format: L("保持唤醒 · %@"), L(status.selectedKeepAwakeDuration.titleKey))
     }
 
-    private var maintenanceButtonsRow: some View {
-        HStack(spacing: 8) {
+    // MARK: - Smooth Inline Maintenance Strip
+
+    private var maintenanceStrip: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "leaf.arrow.circlepath")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                Text(compactReclaimableText)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            Spacer(minLength: 4)
+
             Button {
                 status.optimizeMemory()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     if status.isOptimizingMemory {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: "memorychip")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                     }
                     Text(L("优化内存"))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                 }
                 .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, minHeight: 35)
-                .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
+                .padding(.horizontal, 9)
+                .frame(height: 26)
+                .background(
+                    Color.primary.opacity(isDark ? 0.11 : 0.065),
+                    in: Capsule()
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .disabled(status.isOptimizingMemory)
@@ -522,63 +710,48 @@ struct SystemStatusPopoverView: View {
             Button {
                 status.cleanNow()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     if status.isCleaning {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                     }
                     Text(L("一键清理"))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                 }
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, minHeight: 35)
-                .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Palette.accent, in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .disabled(status.isCleaning)
         }
+        .padding(.leading, 11)
+        .padding(.trailing, 7)
+        .padding(.vertical, 6)
+        .background(cardSurface, in: Capsule())
+        .overlay(Capsule().strokeBorder(cardStroke, lineWidth: 0.75))
     }
 
-    private var reclaimableHintRow: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "leaf.arrow.circlepath")
-                .font(.system(size: 11))
-                .foregroundStyle(SystemThermalStatus.normal.badgeColor)
-            Text(reclaimableText)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer()
-        }
-        .padding(.horizontal, 2)
-    }
-
-    private var reclaimableText: String {
+    private var compactReclaimableText: String {
         if status.isScanningCleanup {
-            return L("正在扫描可清理缓存与日志…")
+            return L("正在扫描缓存…")
         }
         if let report = status.reclaimableReport {
             if report.totalBytes > 0 {
-                return String(
-                    format: L("一键清理 · 预计可回收 %@"),
-                    SystemStatusSnapshot.formattedBytes(report.totalBytes)
-                )
+                return "\(L("可回收")) \(SystemStatusSnapshot.formattedBytes(report.totalBytes))"
             }
-            return L("一键清理 · 暂无可回收缓存")
+            return L("暂无可回收缓存")
         }
-        return L("一键清理 · 点击刷新扫描")
+        return L("点击刷新扫描")
     }
 
     private func resultBanner(_ banner: SystemStatusBanner) -> some View {
         let tint: Color = switch banner.tone {
-        case .success: SystemThermalStatus.normal.badgeColor
+        case .success: Palette.accent
         case .info: Palette.accent
         case .warning: SystemThermalStatus.warm.badgeColor
         }
@@ -589,10 +762,10 @@ struct SystemStatusPopoverView: View {
         }
         return HStack(spacing: 7) {
             Image(systemName: symbol)
-                .font(.system(size: 12.5))
+                .font(.system(size: 12))
                 .foregroundStyle(tint)
             Text(banner.message)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
             Spacer(minLength: 4)
@@ -600,160 +773,187 @@ struct SystemStatusPopoverView: View {
                 status.dismissBanner()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .contentShape(Circle())
             }
-            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 10))
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.vertical, 7)
+        .background(tint.opacity(isDark ? 0.18 : 0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
         )
     }
 
-    private var volumeControlCard: some View {
-        let audio = status.quickControls.audio
-        let effectiveVol = audio.isMuted ? 0 : audio.volume
-        let speakerSymbol: String = {
-            if audio.isMuted || effectiveVol <= 0.001 { return "speaker.slash.fill" }
-            if effectiveVol < 0.34 { return "speaker.wave.1.fill" }
-            if effectiveVol < 0.67 { return "speaker.wave.2.fill" }
-            return "speaker.wave.3.fill"
-        }()
+    // MARK: - Smooth 4×2 Quick Action Tiles
 
-        return HStack(spacing: 7) {
-            Button {
-                status.toggleOutputMute()
-            } label: {
-                Image(systemName: speakerSymbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(audio.isMuted ? .secondary : .primary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            }
-            .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5))
-            .help(audio.isMuted ? L("取消静音") : L("静音"))
-
-            Slider(
-                value: Binding(
-                    get: { audio.isMuted ? 0 : audio.volume },
-                    set: { status.setOutputVolume($0) }
-                ),
-                in: 0...1
-            )
-            .controlSize(.small)
-            .tint(Palette.accent)
-            .disabled(!audio.canControlVolume)
-
-            Text("\(audio.effectivePercent)%")
-                .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 30, alignment: .trailing)
-
-            Menu {
-                if audio.outputDevices.isEmpty {
-                    Text(L("未检测到音频输出设备"))
-                } else {
-                    ForEach(audio.outputDevices) { dev in
-                        Button {
-                            status.selectAudioOutputDevice(dev.id)
-                        } label: {
-                            HStack {
-                                Text(dev.name)
-                                if dev.isDefault {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-                Divider()
-                Button(L("打开声音设置…")) {
-                    status.openSystemSettings(SystemSettingsDeepLinks.sound)
-                }
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(audio.defaultDeviceName.isEmpty ? L("切换音频输出设备") : "\(L("当前输出"))：\(audio.defaultDeviceName)")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6.5)
-        .background(cardSurface, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
-        )
-    }
-
-    private func popoverWiFiMenu(_ wifi: SystemWiFiSnapshot) -> some View {
-        let active = wifi.isPoweredOn
-        return QuickPopupMenuChip(
-            title: "Wi-Fi",
-            active: active,
-            tint: Palette.accent,
-            cardSurface: cardSurface,
-            help: wifi.ssid ?? (wifi.isConnected ? L("Wi-Fi 已连接") : (active ? L("Wi-Fi 已开启") : L("Wi-Fi 已关闭"))),
-            buildMenu: { buildWiFiNSMenu(wifi) }
-        ) {
-            Image(systemName: active ? "wifi" : "wifi.slash")
-                .font(.system(size: 11.5, weight: .medium))
-                .frame(height: 13)
-        }
-    }
-
-    private func popoverBluetoothMenu(_ bt: SystemBluetoothSnapshot) -> some View {
-        let active = bt.isPoweredOn
-        return QuickPopupMenuChip(
-            title: bt.connectedDevices.isEmpty ? L("蓝牙") : "\(L("蓝牙")) \(bt.connectedDevices.count)",
-            active: active,
-            tint: Palette.accent,
-            cardSurface: cardSurface,
-            help: active ? L("管理或重启蓝牙") : L("蓝牙已关闭"),
-            buildMenu: { buildBluetoothNSMenu(bt) }
-        ) {
-            BluetoothGlyphShape()
-                .stroke(
-                    active ? Color.white : Color.primary.opacity(0.88),
-                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+    private var quickActionsGrid: some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 7) {
+                smoothActionTile(
+                    symbol: status.isLidSleepDisabled ? "laptopcomputer.slash" : "laptopcomputer",
+                    title: L("合盖不休眠"),
+                    active: status.isLidSleepDisabled,
+                    enabled: !status.isUpdatingLidSleep,
+                    tooltip: L(status.isLidSleepDisabled ? "关闭合盖不休眠（恢复自动休眠）" : "开启合盖不休眠（需管理员授权）"),
+                    action: { status.toggleLidSleepDisabled() }
                 )
-                .frame(width: 9, height: 12)
-                .frame(height: 13)
+                smoothActionTile(
+                    symbol: "menubar.arrow.up.rectangle",
+                    title: L("隐藏菜单栏"),
+                    active: status.isMenuBarAutoHidden,
+                    tooltip: L(status.isMenuBarAutoHidden ? "关闭自动隐藏菜单栏" : "开启自动隐藏菜单栏"),
+                    action: { status.toggleMenuBarAutoHide() }
+                )
+                smoothActionTile(
+                    symbol: status.isDarkMode ? "sun.max.fill" : "moon.fill",
+                    title: L(status.isDarkMode ? "浅色" : "深色"),
+                    active: status.isDarkMode,
+                    action: { status.toggleDarkMode() }
+                )
+                smoothActionTile(
+                    symbol: status.desktopIconsHidden ? "eye" : "eye.slash",
+                    title: L(status.desktopIconsHidden ? "显示桌面" : "隐藏桌面"),
+                    active: status.desktopIconsHidden,
+                    action: {
+                        onToggleDesktopIcons()
+                        status.syncAppearanceAndDesktopState()
+                    }
+                )
+            }
+            HStack(spacing: 7) {
+                smoothActionTile(
+                    symbol: status.isDockAutoHidden ? "dock.arrow.up.rectangle" : "dock.arrow.down.rectangle",
+                    title: L(status.isDockAutoHidden ? "显示Dock" : "隐藏Dock"),
+                    active: status.isDockAutoHidden,
+                    action: { status.toggleDockAutoHide() }
+                )
+                smoothActionTile(
+                    symbol: "lock.fill",
+                    title: L("锁屏"),
+                    action: onLockScreen
+                )
+                smoothActionTile(
+                    symbol: "sparkles.tv",
+                    title: L("屏保"),
+                    action: onScreenSaver
+                )
+                smoothActionTile(
+                    symbol: "trash",
+                    title: L("废纸篓"),
+                    action: onEmptyTrash
+                )
+            }
         }
     }
 
-    private func popoverInputMenu(_ input: SystemInputSourceSnapshot) -> some View {
-        let shortLabel: String = {
-            let raw = input.currentName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if raw.isEmpty { return L("输入法") }
-            if raw.count <= 5 { return raw }
-            return String(raw.prefix(4)) + "…"
-        }()
-        return QuickPopupMenuChip(
-            title: shortLabel,
-            active: false,
-            tint: Palette.accent,
-            cardSurface: cardSurface,
-            help: input.currentName.isEmpty ? L("切换输入法") : "\(L("当前输入法"))：\(input.currentName)",
-            buildMenu: { buildInputSourceNSMenu(input) }
-        ) {
-            Image(systemName: "keyboard")
-                .font(.system(size: 11.5, weight: .medium))
-                .frame(height: 13)
+    private func smoothActionTile(
+        symbol: String,
+        title: String,
+        active: Bool = false,
+        enabled: Bool = true,
+        tooltip: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .frame(height: 16)
+                    .foregroundStyle(active ? Color.white : .primary.opacity(0.86))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(active ? Color.white.opacity(0.95) : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(
+                active ? Palette.accent : cardSurface,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(active ? Color.white.opacity(0.18) : cardStroke, lineWidth: 0.75)
+            )
+            .shadow(color: active ? Palette.accent.opacity(0.28) : Color.clear, radius: 6, y: 2)
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(tooltip ?? title)
     }
+
+    // MARK: - Minimal Smooth Footer
+
+    private var footerRow: some View {
+        HStack(spacing: 8) {
+            Button(action: onOpenApp) {
+                HStack(spacing: 5) {
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(L("打开完整应用"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 11)
+                .frame(height: 28)
+                .background(cardSurfaceSubtle, in: Capsule())
+                .overlay(Capsule().strokeBorder(cardStroke, lineWidth: 0.75))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 4)
+
+            footerIconButton(symbol: "waveform.path.ecg", help: L("打开系统活动监视器"), action: onOpenActivityMonitor)
+
+            Button {
+                onOpenToolsMenu(menuAnchorBox.view)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(L("工具"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(cardSurfaceSubtle, in: Capsule())
+                .overlay(Capsule().strokeBorder(cardStroke, lineWidth: 0.75))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .background(MenuAnchorProbe { menuAnchorBox.view = $0 })
+            .help(L("打开快捷工具菜单"))
+
+            footerIconButton(symbol: "power", help: L("退出"), action: onQuit)
+        }
+        .padding(.top, 2)
+    }
+
+    private func footerIconButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(cardSurfaceSubtle, in: Circle())
+                .overlay(Circle().strokeBorder(cardStroke, lineWidth: 0.75))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: - Native Menus (Wi-Fi / Bluetooth / Input Source)
 
     private func buildWiFiNSMenu(_ wifi: SystemWiFiSnapshot) -> NSMenu {
         let menu = NSMenu()
@@ -848,152 +1048,246 @@ struct SystemStatusPopoverView: View {
         return menu
     }
 
-    private var quickActionsRow: some View {
-        let qc = status.quickControls
-        return VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                popoverWiFiMenu(qc.wifi)
-                popoverBluetoothMenu(qc.bluetooth)
-                popoverInputMenu(qc.inputSource)
-                quickChip(
-                    symbol: "waveform.path.ecg",
-                    title: L("活动监视器"),
-                    tooltip: L("打开系统活动监视器"),
-                    action: onOpenActivityMonitor
-                )
-            }
-            HStack(spacing: 6) {
-                quickChip(
-                    symbol: status.isLidSleepDisabled ? "laptopcomputer.slash" : "laptopcomputer",
-                    title: L("合盖不休眠"),
-                    active: status.isLidSleepDisabled,
-                    enabled: !status.isUpdatingLidSleep,
-                    tooltip: L(status.isLidSleepDisabled ? "关闭合盖不休眠（恢复自动休眠）" : "开启合盖不休眠（需管理员授权）"),
-                    action: { status.toggleLidSleepDisabled() }
-                )
-                quickChip(
-                    symbol: "menubar.arrow.up.rectangle",
-                    title: L("隐藏菜单栏"),
-                    active: status.isMenuBarAutoHidden,
-                    tooltip: L(status.isMenuBarAutoHidden ? "关闭自动隐藏菜单栏" : "开启自动隐藏菜单栏"),
-                    action: { status.toggleMenuBarAutoHide() }
-                )
-                quickChip(
-                    symbol: status.isDarkMode ? "sun.max.fill" : "moon.fill",
-                    title: L(status.isDarkMode ? "浅色" : "深色"),
-                    action: { status.toggleDarkMode() }
-                )
-                quickChip(
-                    symbol: status.desktopIconsHidden ? "eye" : "eye.slash",
-                    title: L(status.desktopIconsHidden ? "显示桌面" : "隐藏桌面"),
-                    action: {
-                        onToggleDesktopIcons()
-                        status.syncAppearanceAndDesktopState()
-                    }
-                )
-            }
-            HStack(spacing: 6) {
-                quickChip(
-                    symbol: status.isDockAutoHidden ? "dock.arrow.up.rectangle" : "dock.arrow.down.rectangle",
-                    title: L(status.isDockAutoHidden ? "显示Dock" : "隐藏Dock"),
-                    action: { status.toggleDockAutoHide() }
-                )
-                quickChip(
-                    symbol: "lock.fill",
-                    title: L("锁屏"),
-                    action: onLockScreen
-                )
-                quickChip(
-                    symbol: "sparkles.tv",
-                    title: L("屏保"),
-                    action: onScreenSaver
-                )
-                quickChip(
-                    symbol: "trash",
-                    title: L("废纸篓"),
-                    action: onEmptyTrash
-                )
-            }
+    private func buildKeepAwakeNSMenu() -> NSMenu {
+        let menu = NSMenu()
+        for duration in KeepAwakeDuration.allCases {
+            menu.addItem(QuickClosureMenuItem(
+                title: L(duration.titleKey),
+                symbol: nil,
+                checked: status.selectedKeepAwakeDuration == duration && status.isKeepAwakeActive
+            ) {
+                status.startKeepAwake(duration: duration)
+            })
         }
+        if status.isKeepAwakeActive {
+            menu.addItem(.separator())
+            menu.addItem(QuickClosureMenuItem(title: L("停止保持唤醒"), symbol: "moon.zzz") {
+                status.stopKeepAwake()
+            })
+        }
+        return menu
     }
 
-    private func quickChip(symbol: String, title: String, active: Bool = false, enabled: Bool = true, tooltip: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .frame(height: 13)
-                    .foregroundStyle(active ? Color.white : .primary.opacity(0.88))
-                Text(title)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(active ? Color.white.opacity(0.95) : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+    private func buildAutoReleaseMemoryNSMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(QuickClosureMenuItem(
+            title: L("达到阈值自动释放内存"),
+            symbol: nil,
+            checked: model.autoReleaseMemoryEnabled
+        ) {
+            model.autoReleaseMemoryEnabled.toggle()
+        })
+        menu.addItem(.separator())
+        for threshold in [75, 80, 85, 90] {
+            menu.addItem(QuickClosureMenuItem(
+                title: "\(threshold)%",
+                symbol: nil,
+                checked: model.autoReleaseMemoryEnabled && model.autoReleaseMemoryThreshold == threshold
+            ) {
+                model.autoReleaseMemoryThreshold = threshold
+                model.autoReleaseMemoryEnabled = true
+            })
+        }
+        return menu
+    }
+
+    private func buildMenuBarStatsNSMenu() -> NSMenu {
+        let menu = NSMenu()
+        for format in MenuBarStatsFormat.allCases {
+            menu.addItem(QuickClosureMenuItem(
+                title: L(format.titleKey),
+                symbol: nil,
+                checked: model.menuBarStatsFormat == format
+            ) {
+                model.menuBarStatsFormat = format
+            })
+        }
+        return menu
+    }
+
+    private func buildAudioOutputNSMenu(_ audio: SystemAudioSnapshot) -> NSMenu {
+        let menu = NSMenu()
+        if audio.outputDevices.isEmpty {
+            let empty = NSMenuItem(title: L("未检测到音频输出设备"), action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for dev in audio.outputDevices {
+                menu.addItem(QuickClosureMenuItem(
+                    title: dev.name,
+                    symbol: nil,
+                    checked: dev.isDefault
+                ) {
+                    status.selectAudioOutputDevice(dev.id)
+                })
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(active ? Palette.accent : cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        menu.addItem(.separator())
+        menu.addItem(QuickClosureMenuItem(title: L("打开声音设置…"), symbol: "gearshape") {
+            status.openSystemSettings(SystemSettingsDeepLinks.sound)
+        })
+        return menu
+    }
+}
+
+// MARK: - Smooth Control Components
+
+/// Smooth-style rich 2×2 status card with a circular icon badge, title, live subtitle,
+/// and right chevron anchoring a native `NSMenu`.
+private struct SmoothMenuStatusCard<Icon: View>: View {
+    let title: String
+    let subtitle: String
+    let active: Bool
+    let isDark: Bool
+    let cardSurface: Color
+    let cardStroke: Color
+    let help: String
+    let buildMenu: @MainActor () -> NSMenu
+    @ViewBuilder let icon: () -> Icon
+
+    @StoredState private var anchorBox = MenuAnchorBox()
+
+    var body: some View {
+        Button {
+            popUpSmoothMenu(buildMenu(), anchor: anchorBox.view)
+        } label: {
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(active ? Palette.accent : Color.primary.opacity(isDark ? 0.12 : 0.08))
+                        .frame(width: 30, height: 30)
+                    icon()
+                        .foregroundStyle(active ? Color.white : .primary.opacity(0.85))
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 2)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary.opacity(0.75))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(active ? Color.clear : Color.primary.opacity(0.07), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(cardStroke, lineWidth: 0.75)
             )
-            .opacity(enabled ? 1 : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
-        .help(tooltip ?? title)
+        .background(MenuAnchorProbe { anchorBox.view = $0 })
+        .help(help)
     }
+}
 
-    private var footerRow: some View {
-        HStack(spacing: 12) {
-            Button(action: onOpenApp) {
-                HStack(spacing: 5) {
-                    Image(systemName: "macwindow")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(L("打开完整应用"))
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundStyle(.primary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+/// Native AppKit `NSMenu` popup trigger that preserves exact custom SwiftUI styling
+/// (no default macOS `Menu` accent tinting or background stripping).
+private struct SmoothMenuButton<Label: View>: View {
+    let help: String
+    let buildMenu: @MainActor () -> NSMenu
+    @ViewBuilder let label: () -> Label
 
-            Spacer()
+    @StoredState private var anchorBox = MenuAnchorBox()
 
-            Button {
-                onOpenToolsMenu(menuAnchorBox.view)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Text(L("工具"))
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundStyle(.primary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .background(MenuAnchorProbe { menuAnchorBox.view = $0 })
-            .help(L("打开快捷工具菜单"))
-
-            Button(action: onQuit) {
-                HStack(spacing: 4) {
-                    Image(systemName: "power")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Text(L("退出"))
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundStyle(.primary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+    var body: some View {
+        Button {
+            popUpSmoothMenu(buildMenu(), anchor: anchorBox.view)
+        } label: {
+            label()
         }
-        .padding(.horizontal, 2)
+        .buttonStyle(.plain)
+        .background(MenuAnchorProbe { anchorBox.view = $0 })
+        .help(help)
     }
+}
 
-    private var cardSurface: Color {
-        Color.primary.opacity(0.055)
+@MainActor
+private func popUpSmoothMenu(_ menu: NSMenu, anchor: NSView?) {
+    if let anchor, anchor.window != nil {
+        let y = anchor.isFlipped ? anchor.bounds.maxY + 4 : -4
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
+    } else {
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+}
+
+/// Smooth-style thick capsule slider: filled accent capsule expands across the full
+/// pill track, with an interactive mute icon tucked inside the left head.
+private struct SmoothCapsuleSlider: View {
+    @Binding var value: Double
+    let symbol: String
+    let isMuted: Bool
+    let enabled: Bool
+    let trackColor: Color
+    let strokeColor: Color
+    let onTapIcon: () -> Void
+
+    private let barHeight: CGFloat = 34
+
+    var body: some View {
+        GeometryReader { proxy in
+            let totalWidth = max(barHeight, proxy.size.width)
+            let clamped = min(max(value, 0), 1)
+            let fillWidth = barHeight + (totalWidth - barHeight) * clamped
+            let iconOverFill = !isMuted && clamped > 0.01
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(trackColor)
+
+                if iconOverFill {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Palette.accentTop, Palette.accent],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: fillWidth)
+                }
+
+                Button(action: onTapIcon) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(iconOverFill ? Color.white : .secondary)
+                        .frame(width: barHeight, height: barHeight)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(isMuted ? L("取消静音") : L("静音"))
+            }
+            .clipShape(Capsule())
+            .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 0.75))
+            .contentShape(Capsule())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        guard enabled else { return }
+                        // Let quick taps directly on the speaker button toggle mute without scrubbing.
+                        if gesture.startLocation.x <= barHeight && abs(gesture.translation.width) < 4 {
+                            return
+                        }
+                        let fraction = (gesture.location.x - barHeight * 0.5) / max(1, totalWidth - barHeight)
+                        value = min(max(fraction, 0), 1)
+                    }
+            )
+            .opacity(enabled ? 1 : 0.5)
+        }
+        .frame(height: barHeight)
     }
 }
 
@@ -1031,62 +1325,22 @@ private final class QuickClosureMenuItem: NSMenuItem {
     }
 }
 
-/// Real clickable SwiftUI `Button` styled identically to `quickChip` that pops up
-/// a native AppKit `NSMenu` anchored directly below the card on every click.
-private struct QuickPopupMenuChip<Icon: View>: View {
-    let title: String
-    let active: Bool
-    let tint: Color
-    let cardSurface: Color
-    let help: String
-    let buildMenu: @MainActor () -> NSMenu
-    @ViewBuilder let icon: () -> Icon
-
-    @StoredState private var anchorBox = MenuAnchorBox()
-
-    var body: some View {
-        Button {
-            let menu = buildMenu()
-            if let anchor = anchorBox.view, anchor.window != nil {
-                let y = anchor.isFlipped ? anchor.bounds.maxY + 4 : -4
-                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
-            }
-        } label: {
-            VStack(spacing: 3) {
-                icon()
-                    .foregroundStyle(active ? Color.white : .primary.opacity(0.88))
-                Text(title)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(active ? Color.white.opacity(0.95) : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(active ? tint : cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(active ? Color.clear : Color.primary.opacity(0.07), lineWidth: 0.75)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .background(MenuAnchorProbe { anchorBox.view = $0 })
-        .help(help)
-    }
+private final class PassthroughAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private struct MenuAnchorProbe: NSViewRepresentable {
     let onResolve: (NSView) -> Void
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { onResolve(view) }
+        let view = PassthroughAnchorView()
+        onResolve(view)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { onResolve(nsView) }
+        onResolve(nsView)
     }
 }
 

@@ -245,10 +245,12 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
             let grant = try activeGrant()
             switch request.action {
             case .create(let format):
-                let destination = try FinderFiles.destination(at: request.paths[0], in: grant)
+                guard let firstPath = request.paths.first else { return }
+                let destination = try FinderFiles.destination(at: firstPath, in: grant)
                 presentName(format: format, destination: destination)
             case .createCustom:
-                let destination = try FinderFiles.destination(at: request.paths[0], in: grant)
+                guard let firstPath = request.paths.first else { return }
+                let destination = try FinderFiles.destination(at: firstPath, in: grant)
                 presentCustomFileName(destination: destination)
             case .toggleHiddenFiles:
                 toggleFinderHiddenFiles()
@@ -257,7 +259,8 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                 let lines = items.map { request.action == .copyPaths ? $0.url.path : $0.url.lastPathComponent }
                 try copyText(lines.joined(separator: "\n"))
             case .openTerminal:
-                let item = try FinderFiles.item(at: request.paths[0], in: grant)
+                guard let firstPath = request.paths.first else { return }
+                let item = try FinderFiles.item(at: firstPath, in: grant)
                 let folder = try FinderFiles.terminalFolder(for: item, in: grant)
                 openTerminal(at: folder)
             case .cut:
@@ -277,7 +280,8 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                     presentError(L("没有待粘贴的剪切项目。"))
                     return
                 }
-                let destination = try FinderFiles.destination(at: request.paths[0], in: grant)
+                guard let firstPath = request.paths.first else { return }
+                let destination = try FinderFiles.destination(at: firstPath, in: grant)
                 let pathsToMove = cutPaths
                 cutPaths = []
                 cutScopeID = nil
@@ -302,7 +306,8 @@ final class FinderActionsCoordinator: NSObject, ObservableObject, NSWindowDelega
                     return [folder]
                 }
             case .showFileInfo:
-                let item = try FinderFiles.item(at: request.paths[0], in: grant)
+                guard let firstPath = request.paths.first else { return }
+                let item = try FinderFiles.item(at: firstPath, in: grant)
                 presentFileInfo(item: item, in: grant)
             case .setIconPreset(let preset):
                 let items = try request.paths.map { try FinderFiles.item(at: $0, in: grant) }

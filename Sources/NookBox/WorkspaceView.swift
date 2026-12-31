@@ -486,6 +486,7 @@ struct CaptureEditorView: View {
                                     filledShapes: model.fillShapes,
                                     lineWidthPoints: model.markLineWidthPoints,
                                     numberSizePoints: model.numberSizePoints,
+                                    nextNumberValue: model.nextNumberValue,
                                     arrowDoubleHeaded: model.arrowDoubleHeaded,
                                     textFontSize: model.textFontSize,
                                     textPresentation: model.textPresentation,
@@ -494,7 +495,7 @@ struct CaptureEditorView: View {
                                     spotlightStrength: model.spotlightStrength,
                                     onEscape: model.closeEditor)
                             .frame(minHeight: 130, maxHeight: .infinity).layoutPriority(1)
-                        AnnotationToolbar(model: model, showsSelectionTools: false, showsChevrons: false)
+                        AnnotationToolbar(model: model, showsSelectionTools: true, showsChevrons: false)
                             .padding(.horizontal, 4)
                             .padding(.bottom, floating ? 0 : 12)
                     }

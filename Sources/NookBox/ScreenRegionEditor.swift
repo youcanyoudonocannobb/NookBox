@@ -12,8 +12,8 @@ final class ScreenRegionEditorController {
         let panel = ScreenRegionEditorPanel(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         panel.title = "Trove · 选区编辑"
         panel.isReleasedWhenClosed = false
-        panel.backgroundColor = .black
-        panel.isOpaque = true
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
         panel.hasShadow = false
         panel.isMovable = false
         panel.hidesOnDeactivate = false
@@ -28,6 +28,7 @@ final class ScreenRegionEditorController {
     }
 
     func show() {
+        window.alphaValue = 1
         window.displayIfNeeded()
         window.orderFrontRegardless()
         CATransaction.flush()
@@ -38,13 +39,23 @@ final class ScreenRegionEditorController {
 
     func hide() {
         view.endSpacePreview(restoreVisibility: false)
+        NSCursor.arrow.set()
+        window.alphaValue = 0
         window.orderOut(nil)
+        CATransaction.flush()
     }
 
     func teardown() {
-        view.teardown()
-        window.orderOut(nil)
-        window.contentView = nil
+        let targetWindow = window
+        let targetView = view
+        NSCursor.arrow.set()
+        targetWindow.alphaValue = 0
+        targetWindow.orderOut(nil)
+        CATransaction.flush()
+        targetView.teardown()
+        DispatchQueue.main.async {
+            targetWindow.contentView = nil
+        }
     }
 
     var targetScreen: NSScreen { view.targetScreen }
@@ -72,6 +83,7 @@ private final class ScreenRegionEditorView: NSView {
     private var selection: CGRect
     private var startRect = CGRect.zero
     private var startPoint = CGPoint.zero
+    private var currentDragPoint = CGPoint.zero
     private var lastDragPoint = CGPoint.zero
     private var activeDragModifiers: NSEvent.ModifierFlags = []
     private var isSpaceDownDuringSelect = false
@@ -133,7 +145,7 @@ private final class ScreenRegionEditorView: NSView {
             scale: screen.backingScaleFactor
         )
 
-        toolbar = NSHostingView(rootView: AnyView(
+        toolbar = QRCodeHostingView(rootView: AnyView(
             ScreenCaptureToolbar(model: model) { [weak self] mouseInWindow, phase in
                 self?.dragToolbar(mouseInWindow: mouseInWindow, phase: phase)
             }
@@ -224,6 +236,7 @@ private final class ScreenRegionEditorView: NSView {
                 zoom: model.zoomFactor, resetID: model.viewportResetID, movesWindow: false,
                 enabled: !model.isBusy, inPlace: true, filledShapes: model.fillShapes,
                 lineWidthPoints: model.markLineWidthPoints, numberSizePoints: model.numberSizePoints,
+                nextNumberValue: model.nextNumberValue,
                 arrowDoubleHeaded: model.arrowDoubleHeaded,
                 textFontSize: model.textFontSize, textPresentation: model.textPresentation,
                 maskStyle: model.maskStyle, maskSizePoints: model.maskSizePoints,
@@ -365,12 +378,24 @@ private final class ScreenRegionEditorView: NSView {
         ))
     }
 
+    private func isPointerOverHigherWindow(_ event: NSEvent) -> Bool {
+        guard let window else { return false }
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        let topWindowNumber = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
+        return topWindowNumber != 0 && topWindowNumber != window.windowNumber
+    }
+
     private func preferredCursor(at point: CGPoint) -> NSCursor? {
         if let dragHandle { return dragHandle.resizeCursor }
         if selecting { return .crosshair }
-        if toolbarInteractiveFrame.contains(point) { return nil }
+        if toolbarInteractiveFrame.contains(point) {
+            if let hit = super.hitTest(point), hit is ToolbarDragNSView {
+                return .openHand
+            }
+            return .arrow
+        }
         if let hit = handle(at: point) { return hit.resizeCursor }
-        if !selection.contains(point) { return .crosshair }
+        if !selection.contains(point) { return .arrow }
         return nil
     }
 
@@ -381,6 +406,10 @@ private final class ScreenRegionEditorView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        if isPointerOverHigherWindow(event) {
+            NSCursor.arrow.set()
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         if let cursor = preferredCursor(at: point) {
             cursor.set()
@@ -391,6 +420,21 @@ private final class ScreenRegionEditorView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         guard !isLiveDraggingSelection else { return }
+        if isPointerOverHigherWindow(event) {
+            if hoveredHandle != nil {
+                hoveredHandle = nil
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                decoration.update(
+                    selection: selection,
+                    bounds: bounds,
+                    scale: max(1, screen.backingScaleFactor),
+                    activeHandle: dragHandle
+                )
+                CATransaction.commit()
+            }
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         let nextHover: SelectionHandle? = toolbarInteractiveFrame.contains(point) ? nil : handle(at: point)
         if nextHover != hoveredHandle {
@@ -409,17 +453,21 @@ private final class ScreenRegionEditorView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        guard hoveredHandle != nil else { return }
-        hoveredHandle = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        decoration.update(
-            selection: selection,
-            bounds: bounds,
-            scale: max(1, screen.backingScaleFactor),
-            activeHandle: dragHandle
-        )
-        CATransaction.commit()
+        if hoveredHandle != nil {
+            hoveredHandle = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            decoration.update(
+                selection: selection,
+                bounds: bounds,
+                scale: max(1, screen.backingScaleFactor),
+                activeHandle: dragHandle
+            )
+            CATransaction.commit()
+        }
+        if !isLiveDraggingSelection {
+            NSCursor.arrow.set()
+        }
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -437,6 +485,7 @@ private final class ScreenRegionEditorView: NSView {
         canvas.commitPendingText()
         window?.makeFirstResponder(self)
         startPoint = convert(event.locationInWindow, from: nil)
+        currentDragPoint = startPoint
         lastDragPoint = startPoint
         activeDragModifiers = event.modifierFlags
         isSpaceDownDuringSelect = false
@@ -485,17 +534,20 @@ private final class ScreenRegionEditorView: NSView {
                 let delta = CGSize(width: point.x - lastDragPoint.x, height: point.y - lastDragPoint.y)
                 let moved = CaptureSelectionGeometry.translatedDrag(
                     start: startPoint,
-                    current: lastDragPoint,
+                    current: currentDragPoint,
                     by: delta,
                     bounds: bounds,
                     fromCenter: modifiers.contains(.option),
                     lockSquare: modifiers.contains(.shift)
                 )
                 startPoint = moved.start
+                currentDragPoint = moved.current
+            } else {
+                currentDragPoint = point
             }
             let rect = CaptureSelectionGeometry.dragSelectionRect(
                 from: startPoint,
-                to: point,
+                to: currentDragPoint,
                 bounds: bounds,
                 lockSquare: modifiers.contains(.shift),
                 fromCenter: modifiers.contains(.option)
@@ -525,9 +577,26 @@ private final class ScreenRegionEditorView: NSView {
                 fromCenter: activeDragModifiers.contains(.option)
             )
         } else if selecting {
+            let spaceHeld = isSpaceDownDuringSelect ||
+                CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(49))
+            if spaceHeld {
+                let delta = CGSize(width: point.x - lastDragPoint.x, height: point.y - lastDragPoint.y)
+                let moved = CaptureSelectionGeometry.translatedDrag(
+                    start: startPoint,
+                    current: currentDragPoint,
+                    by: delta,
+                    bounds: bounds,
+                    fromCenter: activeDragModifiers.contains(.option),
+                    lockSquare: activeDragModifiers.contains(.shift)
+                )
+                startPoint = moved.start
+                currentDragPoint = moved.current
+            } else {
+                currentDragPoint = point
+            }
             let rect = CaptureSelectionGeometry.dragSelectionRect(
                 from: startPoint,
-                to: point,
+                to: currentDragPoint,
                 bounds: bounds,
                 lockSquare: activeDragModifiers.contains(.shift),
                 fromCenter: activeDragModifiers.contains(.option)
@@ -626,6 +695,7 @@ private final class ScreenRegionEditorView: NSView {
             zoom: model.zoomFactor, resetID: model.viewportResetID, movesWindow: false,
             enabled: false, inPlace: true, filledShapes: model.fillShapes,
             lineWidthPoints: model.markLineWidthPoints, numberSizePoints: model.numberSizePoints,
+            nextNumberValue: model.nextNumberValue,
             arrowDoubleHeaded: model.arrowDoubleHeaded,
             textFontSize: model.textFontSize, textPresentation: model.textPresentation,
             maskStyle: model.maskStyle, maskSizePoints: model.maskSizePoints,
@@ -698,12 +768,13 @@ private final class ScreenRegionEditorView: NSView {
             return
         }
         if event.keyCode == 49,
-           event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-           let result = model.imageTranslation,
-           !model.isBusy {
-            if !event.isARepeat && result.showsTranslation {
-                beginSpacePreview()
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            if let result = model.imageTranslation, !model.isBusy {
+                if !event.isARepeat && result.showsTranslation {
+                    beginSpacePreview()
+                }
             }
+            // Swallow Space so holding Space to drag the selection never triggers NSBeep().
             return
         }
         if event.keyCode == 53 { model.discardDraft(); return }
@@ -813,7 +884,7 @@ private struct ScreenCaptureToolbar: View {
             Color.clear
                 .frame(height: AnnotationToolbar.hoverSpace)
                 .allowsHitTesting(false)
-            AnnotationToolbar(model: model, showsSelectionTools: false, showsChevrons: false,
+            AnnotationToolbar(model: model, showsSelectionTools: true, showsChevrons: false,
                               onDragToolbar: onDragToolbar)
         }
         .fixedSize()

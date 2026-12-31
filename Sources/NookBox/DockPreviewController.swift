@@ -474,6 +474,11 @@ private struct DockPreviewPanelView: View {
     }
 }
 
+private final class DockPreviewFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+}
+
 private final class DockPreviewPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -1166,7 +1171,7 @@ final class DockPreviewController: NSObject {
         idleTeardownWorkItem?.cancel()
         idleTeardownWorkItem = nil
         if panel == nil {
-            let hosting = NSHostingView(rootView: DockPreviewPanelView(viewModel: viewModel))
+            let hosting = DockPreviewFirstMouseHostingView(rootView: DockPreviewPanelView(viewModel: viewModel))
             panel = DockPreviewPanel(contentView: hosting)
         }
         guard let panel else { return }

@@ -2,9 +2,19 @@ import AppKit
 import SwiftUI
 
 struct TextWorkspaceView: View {
+    private enum LeftPaneMode: String, CaseIterable, Identifiable {
+        case image
+        case sourceText
+
+        var id: String { rawValue }
+    }
+
     @ObservedObject var model: AppModel
     @StoredState private var setupHintDismissed = false
+    @StoredState private var leftPaneMode: LeftPaneMode = .image
+    @StoredState private var imageZoom: CGFloat = 1.0
     private var isRecognition: Bool { model.editorMode == .recognition }
+    private var hasSourceImage: Bool { !isRecognition && model.image != nil }
     private var needsAISetup: Bool {
         !isRecognition && !setupHintDismissed && !model.isProviderReady(model.translationProvider)
     }
@@ -58,7 +68,11 @@ struct TextWorkspaceView: View {
                         Rectangle().fill(Palette.line).frame(height: 1)
                     }
                     HStack(spacing: 0) {
-                        sourcePanel
+                        if hasSourceImage && leftPaneMode == .image, let image = model.image {
+                            imagePreviewPanel(image)
+                        } else {
+                            sourcePanel
+                        }
                         if !isRecognition {
                             Rectangle().fill(Palette.line).frame(width: 1)
                             resultPanel
@@ -77,17 +91,21 @@ struct TextWorkspaceView: View {
             actionBar
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: isRecognition ? 480 : 620, minHeight: isRecognition ? 330 : 400)
+        .frame(minWidth: isRecognition ? 480 : 660, minHeight: isRecognition ? 330 : 420)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
         .preferredColorScheme(model.appearanceMode.preferredColorScheme)
         .onChange(of: model.translationProvider) { _, _ in setupHintDismissed = false }
+        .onChange(of: model.image.map(ObjectIdentifier.init)) { _, imageID in
+            leftPaneMode = imageID != nil ? .image : .sourceText
+            imageZoom = 1.0
+        }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(isRecognition ? "文字识别" : "翻译")
+            Text(isRecognition ? "文字识别" : (hasSourceImage ? "截图翻译" : "翻译"))
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
@@ -136,9 +154,13 @@ struct TextWorkspaceView: View {
     private func languageHeaderRow(compact: Bool) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: compact ? 6 : 8) {
-                Text("原文")
-                    .font(.system(size: 12, weight: .semibold))
-                    .fixedSize()
+                if hasSourceImage {
+                    leftPaneSwitch
+                } else {
+                    Text("原文")
+                        .font(.system(size: 12, weight: .semibold))
+                        .fixedSize()
+                }
                 languageControl(
                     accessibilityTitle: "原文语言",
                     selection: Binding(get: { model.sourceLanguage }, set: { model.languageEdited(source: $0) }),
@@ -146,27 +168,51 @@ struct TextWorkspaceView: View {
                 )
                 .disabled(model.isBusy)
                 if !compact {
-                    Text("\(model.sourceText.count) \(L("字符"))")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(Palette.muted)
-                        .fixedSize()
-                }
-                Spacer(minLength: 4)
-                Button {
-                    model.mergeSourceLineBreaks()
-                } label: {
-                    if compact {
-                        Image(systemName: "text.alignleft")
-                            .font(.system(size: 11, weight: .medium))
+                    if hasSourceImage && leftPaneMode == .image, let img = model.image {
+                        Text(verbatim: "\(Int(img.size.width)) × \(Int(img.size.height))")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Palette.muted)
+                            .fixedSize()
                     } else {
-                        Label("合并断行", systemImage: "text.alignleft")
-                            .font(.system(size: 11, weight: .medium))
+                        Text("\(model.sourceText.count) \(L("字符"))")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Palette.muted)
+                            .fixedSize()
                     }
                 }
-                .buttonStyle(TextPanelButtonStyle())
-                .disabled(model.sourceText.isEmpty || model.isBusy)
-                .help(L("合并断行"))
-                copyButton("复制原文", text: model.sourceText)
+                Spacer(minLength: 4)
+                if hasSourceImage && leftPaneMode == .image {
+                    if !compact {
+                        Button {
+                            model.importImage()
+                        } label: {
+                            Label("更换图片", systemImage: "photo")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .buttonStyle(TextPanelButtonStyle())
+                        .disabled(model.isBusy)
+                        .help(L("选择图片"))
+                    }
+                    if !model.sourceText.isEmpty {
+                        copyButton("复制原文", text: model.sourceText)
+                    }
+                } else {
+                    Button {
+                        model.mergeSourceLineBreaks()
+                    } label: {
+                        if compact {
+                            Image(systemName: "text.alignleft")
+                                .font(.system(size: 11, weight: .medium))
+                        } else {
+                            Label("合并断行", systemImage: "text.alignleft")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                    .buttonStyle(TextPanelButtonStyle())
+                    .disabled(model.sourceText.isEmpty || model.isBusy)
+                    .help(L("合并断行"))
+                    copyButton("复制原文", text: model.sourceText)
+                }
             }
             .padding(.leading, compact ? 12 : 16)
             .padding(.trailing, 8)
@@ -222,6 +268,110 @@ struct TextWorkspaceView: View {
         .accessibilityLabel(accessibilityTitle)
     }
 
+    private var leftPaneSwitch: some View {
+        HStack(spacing: 2) {
+            paneSwitchButton("原图", active: leftPaneMode == .image) {
+                leftPaneMode = .image
+            }
+            paneSwitchButton("原文", active: leftPaneMode == .sourceText) {
+                leftPaneMode = .sourceText
+            }
+        }
+        .padding(2)
+        .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.line, lineWidth: 1))
+        .fixedSize()
+    }
+
+    private func paneSwitchButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(LocalizedStringKey(title))
+                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Palette.accent : Palette.secondaryInk)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(active ? Palette.segActiveBg : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                .overlay {
+                    if active {
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .stroke(Palette.line, lineWidth: 1)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func imagePreviewPanel(_ image: NSImage) -> some View {
+        GeometryReader { proxy in
+            let availableW = max(120, proxy.size.width - 28)
+            let availableH = max(120, proxy.size.height - 28)
+            let baseScale = min(1.0, min(availableW / max(1, image.size.width),
+                                         availableH / max(1, image.size.height)))
+            let displayW = max(40, image.size.width * baseScale * imageZoom)
+            let displayH = max(40, image.size.height * baseScale * imageZoom)
+
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: displayW, height: displayH)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
+                        .padding(14)
+                        .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .center)
+                }
+                .background(Palette.inputBg)
+
+                HStack(spacing: 2) {
+                    imageZoomButton(symbol: "minus", help: "缩小图片") {
+                        imageZoom = max(0.5, (imageZoom / 1.25 * 100).rounded() / 100)
+                    }
+                    .disabled(imageZoom <= 0.51)
+
+                    Button {
+                        imageZoom = 1.0
+                    } label: {
+                        Text("\(Int((imageZoom * 100).rounded()))%")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .frame(minWidth: 38, minHeight: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("恢复适应窗口"))
+
+                    imageZoomButton(symbol: "plus", help: "放大图片") {
+                        imageZoom = min(3.0, (imageZoom * 1.25 * 100).rounded() / 100)
+                    }
+                    .disabled(imageZoom >= 2.99)
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                .padding(10)
+            }
+        }
+        .frame(minWidth: 240, maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
+    }
+
+    private func imageZoomButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L(help))
+        .accessibilityLabel(L(help))
+    }
+
     private var sourcePanel: some View {
         VStack(spacing: 0) {
             if isRecognition {
@@ -263,22 +413,28 @@ struct TextWorkspaceView: View {
         VStack(spacing: 0) {
             if model.translatedText.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "text.bubble")
-                        .font(.system(size: 24, weight: .light)).foregroundStyle(Palette.accent.opacity(0.65))
-                    Text(model.translationJob != nil ? "正在翻译…" : "译文将在这里呈现")
+                    if model.isRecognizing || model.translationJob != nil {
+                        ProgressView()
+                            .controlSize(.regular)
+                    } else {
+                        Image(systemName: "text.bubble")
+                            .font(.system(size: 24, weight: .light)).foregroundStyle(Palette.accent.opacity(0.65))
+                    }
+                    Text(model.isRecognizing ? "正在识别原图文字…" :
+                            (model.translationJob != nil ? "正在翻译…" : "译文将在这里呈现"))
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     Text(model.translatedText)
-                        .foregroundStyle(Palette.ink).font(.system(size: 14)).lineSpacing(5)
+                        .foregroundStyle(Palette.ink).font(.system(size: 14)).lineSpacing(6)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16).padding(.vertical, 13)
                 }
             }
         }
-        .frame(minWidth: 220, maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+        .frame(minWidth: 240, maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
         .background(Palette.sage)
     }
 
@@ -292,9 +448,11 @@ struct TextWorkspaceView: View {
         HStack(spacing: 10) {
             statusBar.layoutPriority(-1)
             Spacer(minLength: 8)
-            if isRecognition && model.image != nil {
-                Button("重新识别") { model.recognize() }
-                    .buttonStyle(QuietButton()).disabled(model.isBusy)
+            if (isRecognition || hasSourceImage) && model.image != nil {
+                Button("重新识别") {
+                    model.recognize(thenTranslate: !isRecognition)
+                }
+                .buttonStyle(QuietButton()).disabled(model.isBusy)
             }
             if !isRecognition {
                 Button {

@@ -176,8 +176,12 @@ final class RecordingAnnotationController {
         cancellable = state.$activeTool.sink { [weak panel, weak canvas] tool in
             let drawing = tool != nil
             panel?.ignoresMouseEvents = !drawing
-            if drawing {
-                panel?.invalidateCursorRects(for: canvas ?? NSView())
+            if drawing, let canvas {
+                DispatchQueue.main.async {
+                    panel?.invalidateCursorRects(for: canvas)
+                }
+            } else {
+                NSCursor.arrow.set()
             }
         }
     }
@@ -204,9 +208,12 @@ private final class RecordingAnnotationCanvasView: NSView {
     private let state: RecordingAnnotationState
     private var draftStroke: RecordingAnnotationStroke?
     private var cancellables: Set<AnyCancellable> = []
+    private var drawingEnabled = false
+    private var cursorTrackingArea: NSTrackingArea?
 
     init(frame frameRect: NSRect, state: RecordingAnnotationState) {
         self.state = state
+        self.drawingEnabled = state.isDrawingEnabled
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -215,11 +222,16 @@ private final class RecordingAnnotationCanvasView: NSView {
             .sink { [weak self] _ in self?.needsDisplay = true }
             .store(in: &cancellables)
         state.$activeTool
-            .sink { [weak self] _ in
+            .sink { [weak self] tool in
                 guard let self else { return }
+                let enabled = tool != nil
+                self.drawingEnabled = enabled
                 self.draftStroke = nil
                 self.needsDisplay = true
                 self.window?.invalidateCursorRects(for: self)
+                if !enabled {
+                    NSCursor.arrow.set()
+                }
             }
             .store(in: &cancellables)
     }
@@ -228,10 +240,31 @@ private final class RecordingAnnotationCanvasView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let cursorTrackingArea { removeTrackingArea(cursorTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
     override func resetCursorRects() {
-        if state.isDrawingEnabled {
+        discardCursorRects()
+        if drawingEnabled {
             addCursorRect(bounds, cursor: .crosshair)
         }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        (drawingEnabled ? NSCursor.crosshair : NSCursor.arrow).set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -103,6 +103,14 @@ final class ScreenColorPickerController: NSObject {
 
         preparationTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            let watchdog = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
+                guard let self, self.preparationTask != nil else { return }
+                self.preparationTask?.cancel()
+                self.preparationTask = nil
+                self.startFallbackSampler()
+            }
+            defer { watchdog.cancel() }
             do {
                 let snapshots = try await ScreenCaptureService.captureDisplays(
                     screens,
@@ -137,11 +145,19 @@ final class ScreenColorPickerController: NSObject {
             NSCursor.pop()
             cursorPushed = false
         }
-        for window in windows {
-            window.orderOut(nil)
-            window.contentView = nil
-        }
+        NSCursor.arrow.set()
+        let oldWindows = windows
         windows.removeAll()
+        for window in oldWindows {
+            window.alphaValue = 0
+            window.orderOut(nil)
+        }
+        CATransaction.flush()
+        DispatchQueue.main.async {
+            for window in oldWindows {
+                window.contentView = nil
+            }
+        }
         let cancelHandler = onCancel
         onPick = nil
         onCancel = nil
@@ -315,10 +331,15 @@ private final class ScreenColorPickerView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        guard controller != nil, window?.isVisible == true else {
+            NSCursor.arrow.set()
+            return
+        }
         NSCursor.crosshair.set()
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard controller != nil, window?.isVisible == true else { return }
         NSCursor.crosshair.set()
         let point = convert(event.locationInWindow, from: nil)
         updateCursor(to: point)
@@ -329,10 +350,15 @@ private final class ScreenColorPickerView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard controller != nil, window?.isVisible == true else { return }
         NSCursor.crosshair.set()
         let point = convert(event.locationInWindow, from: nil)
         updateCursor(to: point)
         controller?.pointerMoved(on: self)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
     }
 
     override func mouseDown(with event: NSEvent) {

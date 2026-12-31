@@ -220,8 +220,8 @@ final class SelectionCaptureController: NSObject {
             let window = SelectionWindow(contentRect: screen.frame,
                                          styleMask: styleMask, backing: .buffered, defer: false)
             window.contentView = view
-            window.backgroundColor = frozen != nil ? .black : .clear
-            window.isOpaque = frozen != nil
+            window.backgroundColor = .clear
+            window.isOpaque = false
             window.level = .screenSaver
             window.ignoresMouseEvents = false
             window.acceptsMouseMovedEvents = true
@@ -285,9 +285,17 @@ final class SelectionCaptureController: NSObject {
 
     func cancel() {
         let oldWindows = detachWindowsForHandoff()
+        NSCursor.arrow.set()
+        guard !oldWindows.isEmpty else { return }
         for window in oldWindows {
+            window.alphaValue = 0
             window.orderOut(nil)
-            window.contentView = nil
+        }
+        CATransaction.flush()
+        DispatchQueue.main.async {
+            for window in oldWindows {
+                window.contentView = nil
+            }
         }
     }
 
@@ -585,8 +593,14 @@ final class SelectionCaptureController: NSObject {
                     let handoffWindows = self.detachWindowsForHandoff()
                     onScreenSelected(frozenSnapshot, screen, global, isolatedWindowImage)
                     for window in handoffWindows {
+                        window.alphaValue = 0
                         window.orderOut(nil)
-                        window.contentView = nil
+                    }
+                    CATransaction.flush()
+                    DispatchQueue.main.async {
+                        for window in handoffWindows {
+                            window.contentView = nil
+                        }
                     }
                     return
                 }
@@ -1074,18 +1088,34 @@ final class SelectionView: NSView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
             owner: self
         ))
     }
 
+    private func isActiveTopWindow(for event: NSEvent) -> Bool {
+        guard controller != nil, let window, window.isVisible else { return false }
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        let topNumber = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
+        return topNumber == 0 || topNumber == window.windowNumber
+    }
+
     override func cursorUpdate(with event: NSEvent) {
-        NSCursor.crosshair.set()
+        if isActiveTopWindow(for: event) {
+            NSCursor.crosshair.set()
+        } else {
+            NSCursor.arrow.set()
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard isActiveTopWindow(for: event) else { return }
         NSCursor.crosshair.set()
         controller?.hover(at: convert(event.locationInWindow, from: nil), screenFrame: screenFrame)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
     }
 
     /// Pushes the current selection geometry to the Core Animation layers.

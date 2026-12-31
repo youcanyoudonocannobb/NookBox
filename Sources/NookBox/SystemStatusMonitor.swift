@@ -5,7 +5,6 @@ import Darwin
 import Foundation
 import IOKit
 import IOKit.pwr_mgt
-import Metal
 
 struct SystemFanReading: Identifiable, Equatable, Sendable {
     let id: Int
@@ -310,6 +309,42 @@ enum SystemCleanupScanner {
     }
 
     static func scanCandidates() -> [SystemCleanupCandidate] {
+        var results: [SystemCleanupCandidate] = []
+        enumerateCandidates { url, size in
+            results.append(SystemCleanupCandidate(url: url, sizeBytes: size))
+        }
+        return results
+    }
+
+    static func scanSummary() -> SystemCleanupReport {
+        var count = 0
+        var total: UInt64 = 0
+        enumerateCandidates { _, size in
+            count += 1
+            total &+= size
+        }
+        _ = malloc_zone_pressure_relief(nil, 0)
+        return SystemCleanupReport(itemCount: count, totalBytes: total)
+    }
+
+    static func cleanSafeItems() -> SystemCleanupReport {
+        let fm = FileManager.default
+        var removedCount = 0
+        var freedBytes: UInt64 = 0
+        enumerateCandidates { url, size in
+            do {
+                try fm.removeItem(at: url)
+                removedCount += 1
+                freedBytes &+= size
+            } catch {
+                // Skip locked or in-use files
+            }
+        }
+        _ = malloc_zone_pressure_relief(nil, 0)
+        return SystemCleanupReport(itemCount: removedCount, totalBytes: freedBytes)
+    }
+
+    private static func enumerateCandidates(_ visit: (URL, UInt64) -> Void) {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         let now = Date()
@@ -317,80 +352,60 @@ enum SystemCleanupScanner {
         let logAgeThreshold: TimeInterval = 24 * 60 * 60
         let ownTempAgeThreshold: TimeInterval = 60 * 60
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
-        var results: [SystemCleanupCandidate] = []
+        let keySet = Set(keys)
 
         // 1. User logs older than 24h
         let logsURL = home.appendingPathComponent("Library/Logs", isDirectory: true)
-        collectFiles(
+        enumerateFiles(
             under: logsURL,
             maxAge: logAgeThreshold,
             now: now,
             keys: keys,
+            keySet: keySet,
             skipTopLevel: { $0.hasPrefix(".") || $0 == "DiagnosticReports" },
-            into: &results
+            visit: visit
         )
 
         // 2. Non-Apple user caches (files not modified in the last 10 min)
         let cachesURL = home.appendingPathComponent("Library/Caches", isDirectory: true)
-        if let topEntries = try? fm.contentsOfDirectory(at: cachesURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-            for entry in topEntries {
-                let name = entry.lastPathComponent
-                if isProtectedCacheName(name) { continue }
-                collectFiles(
-                    under: entry,
-                    maxAge: cacheAgeThreshold,
-                    now: now,
-                    keys: keys,
-                    skipTopLevel: { _ in false },
-                    into: &results
-                )
-            }
+        let topEntries = autoreleasepool {
+            (try? fm.contentsOfDirectory(at: cachesURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        }
+        for entry in topEntries {
+            let name = entry.lastPathComponent
+            if isProtectedCacheName(name) { continue }
+            enumerateFiles(
+                under: entry,
+                maxAge: cacheAgeThreshold,
+                now: now,
+                keys: keys,
+                keySet: keySet,
+                skipTopLevel: { _ in false },
+                visit: visit
+            )
         }
 
         // 3. Process temp directory stale files
         let tempURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        collectFiles(
+        enumerateFiles(
             under: tempURL,
             maxAge: ownTempAgeThreshold,
             now: now,
             keys: keys,
+            keySet: keySet,
             skipTopLevel: { $0.hasPrefix(".") },
-            into: &results
+            visit: visit
         )
-
-        return results
     }
 
-    static func scanSummary() -> SystemCleanupReport {
-        let candidates = scanCandidates()
-        let total = candidates.reduce(UInt64(0)) { $0 &+ $1.sizeBytes }
-        return SystemCleanupReport(itemCount: candidates.count, totalBytes: total)
-    }
-
-    static func cleanSafeItems() -> SystemCleanupReport {
-        let fm = FileManager.default
-        let candidates = scanCandidates()
-        var removedCount = 0
-        var freedBytes: UInt64 = 0
-        for item in candidates {
-            do {
-                try fm.removeItem(at: item.url)
-                removedCount += 1
-                freedBytes &+= item.sizeBytes
-            } catch {
-                continue
-            }
-        }
-        return SystemCleanupReport(itemCount: removedCount, totalBytes: freedBytes)
-    }
-
-    private static func collectFiles(
+    private static func enumerateFiles(
         under root: URL,
         maxAge: TimeInterval,
         now: Date,
         keys: [URLResourceKey],
+        keySet: Set<URLResourceKey>,
         skipTopLevel: (String) -> Bool,
-        into results: inout [SystemCleanupCandidate]
+        visit: (URL, UInt64) -> Void
     ) {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(
@@ -399,24 +414,29 @@ enum SystemCleanupScanner {
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else { return }
 
-        let rootComponents = root.standardizedFileURL.pathComponents.count
-        for case let fileURL as URL in enumerator {
-            let comps = fileURL.standardizedFileURL.pathComponents
-            if comps.count == rootComponents + 1 && skipTopLevel(fileURL.lastPathComponent) {
-                enumerator.skipDescendants()
-                continue
+        while let next = autoreleasepool(invoking: { enumerator.nextObject() as? URL }) {
+            autoreleasepool {
+                if enumerator.level == 1 && skipTopLevel(next.lastPathComponent) {
+                    enumerator.skipDescendants()
+                    return
+                }
+                guard let values = try? next.resourceValues(forKeys: keySet),
+                      values.isRegularFile == true else { return }
+                if let modified = values.contentModificationDate,
+                   now.timeIntervalSince(modified) < maxAge {
+                    return
+                }
+                let size = UInt64(max(0, values.fileSize ?? 0))
+                guard size > 0 else { return }
+                visit(next, size)
             }
-            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true else { continue }
-            if let modified = values.contentModificationDate,
-               now.timeIntervalSince(modified) < maxAge {
-                continue
-            }
-            let size = UInt64(max(0, values.fileSize ?? 0))
-            guard size > 0 else { continue }
-            results.append(SystemCleanupCandidate(url: fileURL, sizeBytes: size))
         }
     }
+}
+
+enum SystemSampleScope: Sendable {
+    case full
+    case lightweight(includeTemperature: Bool, includeNetwork: Bool)
 }
 
 /// Reads real macOS hardware metrics on both Apple Silicon and Intel Macs
@@ -426,8 +446,10 @@ final class SystemHardwareSensors: @unchecked Sendable {
     private let sampleLock = NSLock()
     private var prevCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
     private var prevNetBytes: (inBytes: UInt64, outBytes: UInt64, time: TimeInterval)?
-    private var cachedHostName: String
+    private var cachedDisk: (ratio: Double, used: UInt64, total: UInt64, free: UInt64, time: TimeInterval)?
+    private var cachedHostName: String?
     private var cachedGPUName: String?
+    private var didLookupGPUName = false
 
     // Dynamic IOHIDEventSystemClient handles for Apple Silicon thermal sensors.
     // All Create/Copy functions follow CoreFoundation's Create Rule (+1 retained),
@@ -439,16 +461,61 @@ final class SystemHardwareSensors: @unchecked Sendable {
     private typealias HIDCopyEventFn = @convention(c) (CFTypeRef, Int64, Int32, Int64) -> Unmanaged<CFTypeRef>?
     private typealias HIDGetFloatFn = @convention(c) (CFTypeRef, Int32) -> Double
 
-    private let hidClient: CFTypeRef?
-    private let hidCopyServices: HIDCopyServicesFn?
-    private let hidCopyProperty: HIDCopyPropertyFn?
-    private let hidCopyEvent: HIDCopyEventFn?
-    private let hidGetFloat: HIDGetFloatFn?
+    private var didInitHID = false
+    private var hidClient: CFTypeRef?
+    private var hidCopyServices: HIDCopyServicesFn?
+    private var hidCopyProperty: HIDCopyPropertyFn?
+    private var hidCopyEvent: HIDCopyEventFn?
+    private var hidGetFloat: HIDGetFloatFn?
 
     init() {
-        cachedHostName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
-        cachedGPUName = MTLCreateSystemDefaultDevice()?.name
+        // Keep init zero-cost at app startup: host name, GPU model, and HID
+        // thermal handles are resolved lazily on first actual sensor sample.
+    }
 
+    private func resolveHostName() -> String {
+        if let cachedHostName { return cachedHostName }
+        let name = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        cachedHostName = name
+        return name
+    }
+
+    /// Reads the GPU model string directly from IOKit without initializing
+    /// Metal (`MTLCreateSystemDefaultDevice()`), avoiding permanent GPU driver
+    /// memory overhead at launch.
+    private func resolveGPUName() -> String? {
+        if didLookupGPUName { return cachedGPUName }
+        didLookupGPUName = true
+        for className in ["IOAccelerator", "IOPCIDevice"] {
+            var iterator: io_iterator_t = 0
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(className), &iterator) == KERN_SUCCESS else {
+                continue
+            }
+            defer { IOObjectRelease(iterator) }
+            while case let entry = IOIteratorNext(iterator), entry != 0 {
+                defer { IOObjectRelease(entry) }
+                if let prop = IORegistryEntryCreateCFProperty(entry, "model" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() {
+                    if let str = prop as? String, !str.isEmpty {
+                        cachedGPUName = str
+                        return str
+                    }
+                    if let data = prop as? Data {
+                        let str = String(decoding: data.prefix(while: { $0 != 0 }), as: UTF8.self)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !str.isEmpty {
+                            cachedGPUName = str
+                            return str
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func ensureHIDInitialized() {
+        guard !didInitHID else { return }
+        didInitHID = true
         if let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
            let pCreate = dlsym(handle, "IOHIDEventSystemClientCreate"),
            let pMatch = dlsym(handle, "IOHIDEventSystemClientSetMatching"),
@@ -468,68 +535,102 @@ final class SystemHardwareSensors: @unchecked Sendable {
             hidCopyProperty = unsafeBitCast(pProp, to: HIDCopyPropertyFn.self)
             hidCopyEvent = unsafeBitCast(pEvent, to: HIDCopyEventFn.self)
             hidGetFloat = unsafeBitCast(pFloat, to: HIDGetFloatFn.self)
-        } else {
-            hidClient = nil
-            hidCopyServices = nil
-            hidCopyProperty = nil
-            hidCopyEvent = nil
-            hidGetFloat = nil
         }
     }
 
-    func sample() -> SystemStatusSnapshot {
+    func sample(scope: SystemSampleScope = .full, previous: SystemStatusSnapshot? = nil) -> SystemStatusSnapshot {
         sampleLock.lock()
         defer { sampleLock.unlock() }
-        let cpu = readCPUUsage()
-        let mem = readMemory()
-        let swap = readSwapUsage()
-        let loadAvg = readLoadAverage()
-        let disk = readDisk()
-        let net = readNetworkRates()
-        let smc = readSMC()
-        let hidTemps = readHIDTemperatures()
-        let battery = SystemBatteryInfo.read()
+        return autoreleasepool {
+            let cpu = readCPUUsage()
+            let mem = readMemory()
 
-        let cpuTemp = hidTemps.cpu ?? smc.cpuTemp
-        let gpuTemp = hidTemps.gpu ?? smc.gpuTemp
-        let ssdTemp = hidTemps.ssd
+            switch scope {
+            case .lightweight(let includeTemperature, let includeNetwork):
+                let net = includeNetwork ? readNetworkRates() : (up: previous?.uploadBytesPerSec ?? 0, down: previous?.downloadBytesPerSec ?? 0)
+                var cpuTemp = previous?.cpuTemperature
+                var gpuTemp = previous?.gpuTemperature
+                var ssdTemp = previous?.ssdTemperature
+                if includeTemperature {
+                    let hidTemps = readHIDTemperatures(collectReadings: false)
+                    cpuTemp = hidTemps.cpu ?? cpuTemp
+                    gpuTemp = hidTemps.gpu ?? gpuTemp
+                    ssdTemp = hidTemps.ssd ?? ssdTemp
+                }
+                var snap = previous ?? SystemStatusSnapshot()
+                snap.hostName = resolveHostName()
+                snap.cpuCoreCount = ProcessInfo.processInfo.processorCount
+                snap.cpuUsage = cpu
+                snap.memoryUsage = mem.ratio
+                snap.memoryUsedBytes = mem.used
+                snap.memoryTotalBytes = mem.total
+                snap.memoryActiveBytes = mem.active
+                snap.memoryWiredBytes = mem.wired
+                snap.memoryCompressedBytes = mem.compressed
+                snap.memoryCachedBytes = mem.cached
+                snap.memoryFreeBytes = mem.free
+                snap.cpuTemperature = cpuTemp
+                snap.gpuTemperature = gpuTemp
+                snap.ssdTemperature = ssdTemp
+                snap.uploadBytesPerSec = net.up
+                snap.downloadBytesPerSec = net.down
+                snap.uptime = ProcessInfo.processInfo.systemUptime
+                snap.thermalStateRaw = ProcessInfo.processInfo.thermalState.rawValue
+                snap.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+                snap.sampledAt = Date()
+                return snap
 
-        let localIP = LocalNetworkInfo.addresses(maxAge: 5).first?.address
+            case .full:
+                let swap = readSwapUsage()
+                let loadAvg = readLoadAverage()
+                let disk = readDiskCached()
+                let net = readNetworkRates()
+                let smc = readSMC()
+                let hidTemps = readHIDTemperatures(collectReadings: true)
+                let battery = SystemBatteryInfo.read()
 
-        return SystemStatusSnapshot(
-            hostName: cachedHostName,
-            cpuCoreCount: ProcessInfo.processInfo.processorCount,
-            cpuUsage: cpu,
-            memoryUsage: mem.ratio,
-            memoryUsedBytes: mem.used,
-            memoryTotalBytes: mem.total,
-            memoryActiveBytes: mem.active,
-            memoryWiredBytes: mem.wired,
-            memoryCompressedBytes: mem.compressed,
-            memoryCachedBytes: mem.cached,
-            memoryFreeBytes: mem.free,
-            swapUsedBytes: swap.used,
-            swapTotalBytes: swap.total,
-            loadAverage: loadAvg,
-            diskUsage: disk.ratio,
-            diskUsedBytes: disk.used,
-            diskTotalBytes: disk.total,
-            diskFreeBytes: disk.free,
-            cpuTemperature: cpuTemp,
-            gpuTemperature: gpuTemp,
-            ssdTemperature: ssdTemp,
-            gpuName: cachedGPUName,
-            sensors: hidTemps.readings,
-            battery: battery,
-            fans: smc.fans,
-            uploadBytesPerSec: net.up,
-            downloadBytesPerSec: net.down,
-            localIP: localIP,
-            uptime: ProcessInfo.processInfo.systemUptime,
-            thermalStateRaw: ProcessInfo.processInfo.thermalState.rawValue,
-            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            sampledAt: Date()
-        )
+                let cpuTemp = hidTemps.cpu ?? smc.cpuTemp
+                let gpuTemp = hidTemps.gpu ?? smc.gpuTemp
+                let ssdTemp = hidTemps.ssd
+
+                let localIP = LocalNetworkInfo.addresses(maxAge: 5).first?.address
+
+                return SystemStatusSnapshot(
+                    hostName: resolveHostName(),
+                    cpuCoreCount: ProcessInfo.processInfo.processorCount,
+                    cpuUsage: cpu,
+                    memoryUsage: mem.ratio,
+                    memoryUsedBytes: mem.used,
+                    memoryTotalBytes: mem.total,
+                    memoryActiveBytes: mem.active,
+                    memoryWiredBytes: mem.wired,
+                    memoryCompressedBytes: mem.compressed,
+                    memoryCachedBytes: mem.cached,
+                    memoryFreeBytes: mem.free,
+                    swapUsedBytes: swap.used,
+                    swapTotalBytes: swap.total,
+                    loadAverage: loadAvg,
+                    diskUsage: disk.ratio,
+                    diskUsedBytes: disk.used,
+                    diskTotalBytes: disk.total,
+                    diskFreeBytes: disk.free,
+                    cpuTemperature: cpuTemp,
+                    gpuTemperature: gpuTemp,
+                    ssdTemperature: ssdTemp,
+                    gpuName: resolveGPUName(),
+                    sensors: hidTemps.readings,
+                    battery: battery,
+                    fans: smc.fans,
+                    uploadBytesPerSec: net.up,
+                    downloadBytesPerSec: net.down,
+                    localIP: localIP,
+                    uptime: ProcessInfo.processInfo.systemUptime,
+                    thermalStateRaw: ProcessInfo.processInfo.thermalState.rawValue,
+                    isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                    sampledAt: Date()
+                )
+            }
+        }
     }
 
     private func readCPUUsage() -> Double {
@@ -586,13 +687,21 @@ final class SystemHardwareSensors: @unchecked Sendable {
         var pageSize: vm_size_t = 0
         host_page_size(mach_host_self(), &pageSize)
         let ps = UInt64(pageSize > 0 ? pageSize : 4096)
-        let active = UInt64(vmStats.active_count) &* ps
+        // Match macOS Activity Monitor's exact Memory Used breakdown:
+        // App Memory = (internal - purgeable), Wired = wire_count,
+        // Compressed = compressor_page_count, Cached Files = external + purgeable.
+        // Unlike `active_count`, this never double-counts active file cache or
+        // misses inactive anonymous app pages.
+        let internalPages = UInt64(vmStats.internal_page_count)
+        let purgeablePages = UInt64(vmStats.purgeable_count)
+        let appPages = internalPages >= purgeablePages ? (internalPages - purgeablePages) : internalPages
+        let app = appPages &* ps
         let wired = UInt64(vmStats.wire_count) &* ps
         let compressed = UInt64(vmStats.compressor_page_count) &* ps
-        let cached = (UInt64(vmStats.external_page_count) &+ UInt64(vmStats.purgeable_count)) &* ps
+        let cached = (UInt64(vmStats.external_page_count) &+ purgeablePages) &* ps
         let free = UInt64(vmStats.free_count) &* ps
-        let used = min(total, active &+ wired &+ compressed)
-        return (Double(used) / Double(total), used, total, active, wired, compressed, cached, free)
+        let used = min(total, app &+ wired &+ compressed)
+        return (Double(used) / Double(total), used, total, app, wired, compressed, cached, free)
     }
 
     private func readSwapUsage() -> (used: UInt64, total: UInt64) {
@@ -606,6 +715,16 @@ final class SystemHardwareSensors: @unchecked Sendable {
         var loads = [Double](repeating: 0, count: 3)
         let count = getloadavg(&loads, 3)
         return count == 3 ? loads : [0, 0, 0]
+    }
+
+    private func readDiskCached() -> (ratio: Double, used: UInt64, total: UInt64, free: UInt64) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cachedDisk, now - cachedDisk.time < 15 {
+            return (cachedDisk.ratio, cachedDisk.used, cachedDisk.total, cachedDisk.free)
+        }
+        let fresh = readDisk()
+        cachedDisk = (fresh.ratio, fresh.used, fresh.total, fresh.free, now)
+        return fresh
     }
 
     private func readDisk() -> (ratio: Double, used: UInt64, total: UInt64, free: UInt64) {
@@ -668,7 +787,8 @@ final class SystemHardwareSensors: @unchecked Sendable {
         return (up, down)
     }
 
-    private func readHIDTemperatures() -> (cpu: Double?, gpu: Double?, ssd: Double?, readings: [SystemSensorReading]) {
+    private func readHIDTemperatures(collectReadings: Bool = true) -> (cpu: Double?, gpu: Double?, ssd: Double?, readings: [SystemSensorReading]) {
+        ensureHIDInitialized()
         guard let hidClient,
               let copyServices = hidCopyServices,
               let copyProp = hidCopyProperty,
@@ -705,16 +825,20 @@ final class SystemHardwareSensors: @unchecked Sendable {
             } else {
                 kind = .other
             }
-            readings.append(SystemSensorReading(id: "\(name)-\(index)", name: name, kind: kind, celsius: temp))
+            if collectReadings {
+                readings.append(SystemSensorReading(id: "\(name)-\(index)", name: name, kind: kind, celsius: temp))
+            }
         }
 
-        let sortedReadings = readings.sorted { lhs, rhs in
-            if lhs.kind != rhs.kind {
-                let order: [SystemSensorKind] = [.cpu, .gpu, .soc, .ssd, .other]
-                return (order.firstIndex(of: lhs.kind) ?? 9) < (order.firstIndex(of: rhs.kind) ?? 9)
+        let sortedReadings: [SystemSensorReading] = collectReadings
+            ? readings.sorted { lhs, rhs in
+                if lhs.kind != rhs.kind {
+                    let order: [SystemSensorKind] = [.cpu, .gpu, .soc, .ssd, .other]
+                    return (order.firstIndex(of: lhs.kind) ?? 9) < (order.firstIndex(of: rhs.kind) ?? 9)
+                }
+                return lhs.celsius > rhs.celsius
             }
-            return lhs.celsius > rhs.celsius
-        }
+            : []
         let cpu: Double? = !cpuTemps.isEmpty
             ? cpuTemps.reduce(0, +) / Double(cpuTemps.count)
             : (!socTemps.isEmpty ? socTemps.reduce(0, +) / Double(socTemps.count) : nil)
@@ -866,6 +990,7 @@ final class SystemStatusController: ObservableObject {
         }
     }
     @Published var autoReleaseMemoryThreshold: Int = 85
+    var menuBarStatsFormat: MenuBarStatsFormat = .off
     @Published var selectedFanMode: FanControlMode = .automatic
     @Published var appliedFanMode: FanControlMode = .automatic
     @Published var customFanRPM: Double = 2_400
@@ -888,6 +1013,14 @@ final class SystemStatusController: ObservableObject {
 
     init() {
         syncAppearanceAndDesktopState()
+    }
+
+    deinit {
+        sampleTimer?.invalidate()
+        keepAwakeTimer?.invalidate()
+        if sleepAssertionID != 0 {
+            IOPMAssertionRelease(sleepAssertionID)
+        }
     }
 
     func startMonitoring(reason: String) {
@@ -928,18 +1061,33 @@ final class SystemStatusController: ObservableObject {
         monitorReasons.contains("popover") || monitorReasons.contains(where: { $0.hasPrefix("systemTab") })
     }
 
+    private var currentSampleScope: SystemSampleScope {
+        if needsQuickControlsPolling {
+            return .full
+        }
+        let menubarActive = monitorReasons.contains("menubar")
+        let needsTemp = menubarActive && (menuBarStatsFormat == .cpuAndTemp || menuBarStatsFormat == .compactAll)
+        let needsNet = menubarActive && menuBarStatsFormat == .network
+        return .lightweight(includeTemperature: needsTemp, includeNetwork: needsNet)
+    }
+
     func sampleOnce(forceQuickControls: Bool = false) {
         guard !isSampling else { return }
         isSampling = true
         let sensors = self.sensors
         let pollQuickControls = forceQuickControls || needsQuickControlsPolling
+        let scope: SystemSampleScope = forceQuickControls ? .full : currentSampleScope
+        let previousSnapshot = self.snapshot
         let inputSource = pollQuickControls ? SystemInputSourceControls.read() : nil
         let keepRecentVolume = Date().timeIntervalSince(lastVolumeEditAt) < 0.8
         Task.detached(priority: .utility) {
-            let next = sensors.sample()
-            let wifi = pollQuickControls ? SystemWiFiControls.read() : nil
-            let bt = pollQuickControls ? SystemBluetoothControls.read() : nil
-            let audio = pollQuickControls ? SystemAudioControls.read() : nil
+            let (next, wifi, bt, audio) = autoreleasepool {
+                let next = sensors.sample(scope: scope, previous: previousSnapshot)
+                let wifi = pollQuickControls ? SystemWiFiControls.read() : nil
+                let bt = pollQuickControls ? SystemBluetoothControls.read() : nil
+                let audio = pollQuickControls ? SystemAudioControls.read() : nil
+                return (next, wifi, bt, audio)
+            }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isSampling = false
@@ -970,9 +1118,9 @@ final class SystemStatusController: ObservableObject {
         let inputSource = SystemInputSourceControls.read()
         let keepRecentVolume = Date().timeIntervalSince(lastVolumeEditAt) < 0.8
         Task.detached(priority: .userInitiated) {
-            let wifi = SystemWiFiControls.read()
-            let bt = SystemBluetoothControls.read()
-            let audio = SystemAudioControls.read()
+            let (wifi, bt, audio) = autoreleasepool {
+                (SystemWiFiControls.read(), SystemBluetoothControls.read(), SystemAudioControls.read())
+            }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 var updated = SystemQuickControlsSnapshot(
@@ -1215,12 +1363,18 @@ final class SystemStatusController: ObservableObject {
         end tell
         """
         Task.detached(priority: .userInitiated) {
-            var errorInfo: NSDictionary?
-            NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
-            let warning = SystemDisplayControls.appleScriptFailureMessage(
-                errorInfo,
-                fallback: L("无法切换 Dock 自动隐藏")
-            )
+            let result = SystemDisplayControls.runAppleScriptViaProcess(script)
+            let warning: String?
+            if result.exitCode != 0 {
+                if result.stderr.contains("-128") { warning = nil }
+                else if result.stderr.contains("-1743") {
+                    warning = L("需要允许控制「System Events」的自动化权限")
+                } else {
+                    warning = L("无法切换 Dock 自动隐藏")
+                }
+            } else {
+                warning = nil
+            }
             try? await Task.sleep(for: .milliseconds(200))
             await MainActor.run { [weak self] in
                 self?.syncAppearanceAndDesktopState()
@@ -1306,12 +1460,18 @@ final class SystemStatusController: ObservableObject {
         end tell
         """
         Task.detached(priority: .userInitiated) {
-            var errorInfo: NSDictionary?
-            NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
-            let warning = SystemDisplayControls.appleScriptFailureMessage(
-                errorInfo,
-                fallback: L("无法切换深色/浅色模式")
-            )
+            let result = SystemDisplayControls.runAppleScriptViaProcess(script)
+            let warning: String?
+            if result.exitCode != 0 {
+                if result.stderr.contains("-128") { warning = nil }
+                else if result.stderr.contains("-1743") {
+                    warning = L("需要允许控制「System Events」的自动化权限")
+                } else {
+                    warning = L("无法切换深色/浅色模式")
+                }
+            } else {
+                warning = nil
+            }
             try? await Task.sleep(for: .milliseconds(150))
             await MainActor.run { [weak self] in
                 self?.syncAppearanceAndDesktopState()

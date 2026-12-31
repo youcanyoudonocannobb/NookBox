@@ -237,7 +237,7 @@ final class PermissionDragCompanionController {
         panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.floatingWindow)) + 2)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.appearance = AppAppearanceMode.stored.nsAppearance
-        panel.contentView = NSHostingView(
+        panel.contentView = FirstMouseDraggableHostingView(
             rootView: PermissionDragCompanionView(
                 state: state,
                 onDragEnded: { [weak self] operation, screenPoint in
@@ -326,6 +326,10 @@ final class PermissionDragCompanionController {
         guard let cgRect = best else { return nil }
         return CGRect(x: cgRect.minX, y: primaryTop - cgRect.maxY, width: cgRect.width, height: cgRect.height)
     }
+}
+
+private final class FirstMouseDraggableHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private struct PermissionDragCompanionView: View {

@@ -415,7 +415,14 @@ final class ScreenRecorder: NSObject, ObservableObject, SCRecordingOutputDelegat
     }
 
     func pause() async {
-        guard stream != nil, !stopping, !completed else { return }
+        guard stream != nil, !completed else { return }
+        if stopping {
+            if restartForAudioChange {
+                restartForAudioChange = false
+                pauseRequested = true
+            }
+            return
+        }
         restartForAudioChange = false
         pauseRequested = true
         await stopCurrentSegment()

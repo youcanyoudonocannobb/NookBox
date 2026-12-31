@@ -684,6 +684,11 @@ private final class DesktopOrbNativeView: NSVisualEffectView {
     }
 }
 
+private final class DesktopOrganizerFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+}
+
 private final class DesktopOrganizerPanel: NSPanel {
     /// When set, any left-click in the top draggable header strip outside
     /// interactive right-hand buttons smoothly drags the panel directly.
@@ -1053,7 +1058,7 @@ final class DesktopOrganizerController: NSObject {
         } else {
             rect = savedRect
         }
-        let hosting = NSHostingView(rootView: DesktopOrganizerBoardView(viewModel: viewModel))
+        let hosting = DesktopOrganizerFirstMouseHostingView(rootView: DesktopOrganizerBoardView(viewModel: viewModel))
         let panel = DesktopOrganizerPanel(
             contentRect: rect,
             contentView: hosting,

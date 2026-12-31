@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import CoreText
+import CryptoKit
 import Foundation
 import ImageIO
 import PDFKit
@@ -183,7 +184,8 @@ enum PDFImageCodec {
     }
 
     static func cgImage(from data: Data) -> CGImage? {
-        let key = "\(data.count)-\(data.hashValue)" as NSString
+        let digest = SHA256.hash(data: data)
+        let key = digest.compactMap { String(format: "%02x", $0) }.joined() as NSString
         if let cached = cache.object(forKey: key) { return cached.image }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -605,9 +607,13 @@ enum PDFImageScanner {
     }
 
     static func scan(page: CGPDFPage, resources: CGPDFDictionaryRef?) -> [FoundImage] {
+        guard let table = makeTable() else { return [] }
+        defer { CGPDFOperatorTableRelease(table) }
         let state = State(ctm: .identity, resources: resources, depth: 0)
         let content = CGPDFContentStreamCreateWithPage(page)
-        let scanner = CGPDFScannerCreate(content, makeTable(), Unmanaged.passUnretained(state).toOpaque())
+        defer { CGPDFContentStreamRelease(content) }
+        let scanner = CGPDFScannerCreate(content, table, Unmanaged.passUnretained(state).toOpaque())
+        defer { CGPDFScannerRelease(scanner) }
         CGPDFScannerScan(scanner)
         return state.results
     }
@@ -619,8 +625,8 @@ enum PDFImageScanner {
         return dictionary
     }
 
-    private static func makeTable() -> CGPDFOperatorTableRef {
-        let table = CGPDFOperatorTableCreate()!
+    private static func makeTable() -> CGPDFOperatorTableRef? {
+        guard let table = CGPDFOperatorTableCreate() else { return nil }
         CGPDFOperatorTableSetCallback(table, "q", qCallback)
         CGPDFOperatorTableSetCallback(table, "Q", qPopCallback)
         CGPDFOperatorTableSetCallback(table, "cm", cmCallback)
@@ -724,10 +730,13 @@ enum PDFImageScanner {
                     )
                 }
             }
-            guard let resources else { return }
+            guard let resources, let childTable = makeTable() else { return }
+            defer { CGPDFOperatorTableRelease(childTable) }
             let child = State(ctm: formMatrix.concatenating(state.ctm), resources: resources, depth: state.depth + 1)
             let content = CGPDFContentStreamCreateWithStream(stream, resources, CGPDFScannerGetContentStream(scanner))
-            let childScanner = CGPDFScannerCreate(content, makeTable(), Unmanaged.passUnretained(child).toOpaque())
+            defer { CGPDFContentStreamRelease(content) }
+            let childScanner = CGPDFScannerCreate(content, childTable, Unmanaged.passUnretained(child).toOpaque())
+            defer { CGPDFScannerRelease(childScanner) }
             CGPDFScannerScan(childScanner)
             state.results.append(contentsOf: child.results)
         }

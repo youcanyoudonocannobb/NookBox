@@ -415,8 +415,9 @@ struct SelectionTranslationView: View {
         }
     }
 
-    /// The same native pop-up the translation window uses, so the menu keeps
-    /// one indicator and the system font instead of a restyled label.
+    /// Native AppKit `NSMenu` popup trigger so selecting languages works on the
+    /// very first click inside the non-activating floating panel (even when pinned
+    /// while another app is active), avoiding `NSPopUpButton`'s first-mouse drop.
     private func languagePicker(
         _ title: String,
         selection: String,
@@ -424,24 +425,115 @@ struct SelectionTranslationView: View {
         isEnabled: @escaping (String) -> Bool = { _ in true },
         onSelect: @escaping (String) -> Void
     ) -> some View {
-        Picker(LocalizedStringKey(title), selection: Binding(get: { selection }, set: onSelect)) {
-            ForEach(choices) { language in
-                Text(language.displayName)
-                    .tag(language.id)
-                    .disabled(!isEnabled(language.id))
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .foregroundStyle(Palette.ink)
-        .tint(Palette.accent)
-        .controlSize(.small)
-        .fixedSize()
+        SelectionLanguageMenuButton(
+            accessibilityTitle: title,
+            selection: selection,
+            choices: choices,
+            isEnabled: isEnabled,
+            onSelect: onSelect
+        )
     }
 
     private func close() {
         controller.cancel()
         onClose()
+    }
+}
+
+private struct SelectionLanguageMenuButton: View {
+    let accessibilityTitle: String
+    let selection: String
+    let choices: [LanguageChoice]
+    let isEnabled: (String) -> Bool
+    let onSelect: (String) -> Void
+
+    @StoredState private var anchorBox = SelectionMenuAnchorBox()
+
+    private var selectedTitle: String {
+        choices.first(where: { $0.id == selection })?.displayName ?? selection
+    }
+
+    var body: some View {
+        Button {
+            let menu = NSMenu()
+            for language in choices {
+                let item = SelectionLanguageMenuItem(
+                    title: language.displayName,
+                    checked: language.id == selection,
+                    enabled: isEnabled(language.id)
+                ) {
+                    onSelect(language.id)
+                }
+                menu.addItem(item)
+            }
+            if let anchor = anchorBox.view, anchor.window != nil {
+                let y = anchor.isFlipped ? anchor.bounds.maxY + 4 : -4
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
+            } else {
+                menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(selectedTitle)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryInk)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(Palette.controlBg, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+        }
+        .buttonStyle(FullHitPlainButtonStyle(cornerRadius: 5.5))
+        .background(SelectionMenuAnchorProbe { anchorBox.view = $0 })
+        .accessibilityLabel(Text(LocalizedStringKey(accessibilityTitle)))
+    }
+}
+
+private final class SelectionMenuAnchorBox {
+    weak var view: NSView?
+}
+
+private final class SelectionPassthroughAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private struct SelectionMenuAnchorProbe: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = SelectionPassthroughAnchorView()
+        onResolve(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        onResolve(nsView)
+    }
+}
+
+@MainActor
+private final class SelectionLanguageMenuItem: NSMenuItem {
+    private let handler: @MainActor () -> Void
+
+    init(title: String, checked: Bool, enabled: Bool, handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(invoke), keyEquivalent: "")
+        self.target = self
+        self.isEnabled = enabled
+        self.state = checked ? .on : .off
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func invoke() {
+        handler()
     }
 }
 

@@ -2109,10 +2109,10 @@ struct ToolboxView: View {
         Binding(
             get: { Color(nsColor: NSColor(hex: hex.wrappedValue)) },
             set: { newColor in
-                let ns = NSColor(newColor).usingColorSpace(.sRGB) ?? NSColor(newColor)
-                let r = Int((ns.redComponent * 255).rounded())
-                let g = Int((ns.greenComponent * 255).rounded())
-                let b = Int((ns.blueComponent * 255).rounded())
+                guard let ns = NSColor(newColor).usingColorSpace(.sRGB) else { return }
+                let r = Int((min(max(ns.redComponent, 0), 1) * 255).rounded())
+                let g = Int((min(max(ns.greenComponent, 0), 1) * 255).rounded())
+                let b = Int((min(max(ns.blueComponent, 0), 1) * 255).rounded())
                 hex.wrappedValue = String(format: "%02X%02X%02X", max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
             }
         )
@@ -2576,7 +2576,9 @@ final class JSONCodeTextView: NSTextView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        updateDynamicCursor(for: event)
+        if isPointerOverEditor(event) {
+            updateDynamicCursor(for: event)
+        }
         super.mouseMoved(with: event)
     }
 

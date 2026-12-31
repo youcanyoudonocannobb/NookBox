@@ -5,7 +5,7 @@ import Translation
 struct AnnotationToolbar: View {
     /// Transparent room kept above the bar for the hover label.
     static let hoverSpace: CGFloat = 30
-    static let minimumWidth: CGFloat = 790
+    static let minimumWidth: CGFloat = 820
 
     @ObservedObject var model: AppModel
     var showsSelectionTools = true
@@ -20,8 +20,10 @@ struct AnnotationToolbar: View {
     @StoredState private var showsMoreTools = false
     @StoredState private var styleTool: MarkTool?
     @StoredState private var hoveredTitle: String?
+    @StoredState private var hoveredShortcut: String?
     @StoredState private var hoverFrames: [String: CGRect] = [:]
     @StoredState private var feedbackWidth: CGFloat = 0
+    @StoredState private var hoverChipWidth: CGFloat = 0
     /// Several toolbars can be alive at once (editor window and on-screen
     /// editor); only the one that started 原图翻译 runs its Apple session.
     @StoredState private var translationHostID = UUID()
@@ -40,7 +42,8 @@ struct AnnotationToolbar: View {
                     .padding(.trailing, 1)
             }
             if showsSelectionTools {
-                action("移动选区", symbol: "cursorarrow", selected: model.tool == .pointer) {
+                action("移动选区", symbol: "cursorarrow", selected: model.tool == .pointer,
+                       shortcut: "V / \(L("空格拖动"))") {
                     model.finishPendingToolbarEdits()
                     model.tool = .pointer
                     styleTool = nil
@@ -54,15 +57,16 @@ struct AnnotationToolbar: View {
 
             clusterDivider
 
-            action("撤销", symbol: "arrow.uturn.backward") { model.undo() }
+            action("撤销", symbol: "arrow.uturn.backward", shortcut: "⌘Z") { model.undo() }
                 .disabled(!model.canUndo)
-            action("重做", symbol: "arrow.uturn.forward") { model.redo() }
+            action("重做", symbol: "arrow.uturn.forward", shortcut: "⇧⌘Z") { model.redo() }
                 .disabled(!model.canRedo)
 
             clusterDivider
 
             action(model.isRecognizing ? "取消文字识别" : "文字识别",
-                   symbol: model.isRecognizing ? "stop.circle" : "text.viewfinder") {
+                   symbol: model.isRecognizing ? "stop.circle" : "text.viewfinder",
+                   shortcut: model.isRecognizing ? nil : "O") {
                 if model.isRecognizing { model.cancelRecognition() }
                 else { model.recognizeInWindow() }
             }
@@ -75,7 +79,7 @@ struct AnnotationToolbar: View {
 
             translateButton
 
-            action("长截图", symbol: "rectangle.expand.vertical", showsChevron: true) {
+            action("长截图", symbol: "rectangle.expand.vertical", showsChevron: true, shortcut: "S") {
                 showsScrollOptions.toggle()
             }
             .disabled(model.isBusy && !model.isRecognizing)
@@ -112,14 +116,14 @@ struct AnnotationToolbar: View {
             clusterDivider
 
             action("打开剪贴板", symbol: "doc.on.clipboard") { model.showClipboard?() }
-            action("钉住到桌面", symbol: "pin") {
+            action("钉住到桌面", symbol: "pin", shortcut: "T") {
                 model.requestPin()
             }
             .disabled(model.isBusy)
 
             if showsCompletion, model.draftImage != nil {
                 clusterDivider
-                cancelButton("取消截图") {
+                cancelButton("取消截图", shortcut: "Esc") {
                     model.discardDraft()
                 }
                 copyConfirmButton {
@@ -127,7 +131,7 @@ struct AnnotationToolbar: View {
                 }
             } else if showsCompletion {
                 clusterDivider
-                cancelButton("关闭截图") {
+                cancelButton("关闭截图", shortcut: "Esc") {
                     model.closeEditor()
                 }
             }
@@ -185,7 +189,9 @@ struct AnnotationToolbar: View {
 
     private func markToolButton(_ tool: MarkTool) -> some View {
         let hasPopover = tool != .picker
-        return action(tool.title, symbol: tool.symbol, selected: model.tool == tool, showsChevron: hasPopover) {
+        let shortcut = Self.primaryMarkTools.firstIndex(of: tool).map { "\($0 + 1)" }
+        return action(tool.title, symbol: tool.symbol, selected: model.tool == tool,
+                      showsChevron: hasPopover, shortcut: shortcut) {
             chooseMarkTool(tool)
         }
         .disabled(model.isBusy)
@@ -235,7 +241,7 @@ struct AnnotationToolbar: View {
                     model.translateImageInPlace(hostID: translationHostID)
                 }
             }
-            CaptureOptionButton("文字翻译", detail: "在窗口中对照原文与译文", symbol: "text.bubble") {
+            CaptureOptionButton("文字翻译", detail: "左侧展示原图，右侧对照译文", symbol: "text.bubble") {
                 showsTranslateOptions = false
                 model.translateImage()
             }
@@ -290,6 +296,7 @@ struct AnnotationToolbar: View {
             }
             if tool == .number {
                 colorDivider
+                numberValueToggle
                 numberSizeToggle
             }
             if tool == .arrow {
@@ -359,6 +366,19 @@ struct AnnotationToolbar: View {
             label: "线条粗细",
             decreaseHelp: "减小线条粗细",
             increaseHelp: "增大线条粗细"
+        )
+    }
+
+    private var numberValueToggle: some View {
+        NumberValueControl(
+            value: $model.nextNumberValue,
+            range: AnnotationSizeMetrics.numberValueRange,
+            label: "序号",
+            decreaseHelp: "减小序号",
+            increaseHelp: "增大序号",
+            registerPendingCommit: { [model] field, commit in
+                model.setPendingToolbarEdit(commit, for: field)
+            }
         )
     }
 
@@ -509,8 +529,10 @@ struct AnnotationToolbar: View {
             }
         } else if let hoveredTitle, let frame = hoverFrames[hoveredTitle] {
             GeometryReader { proxy in
-                chip(L(hoveredTitle))
-                    .position(x: min(max(28, frame.midX), proxy.size.width - 28),
+                chip(L(hoveredTitle), shortcut: hoveredShortcut)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { hoverChipWidth = $0 }
+                    .position(x: min(max(hoverChipWidth / 2 + 4, frame.midX),
+                                     max(hoverChipWidth / 2 + 4, proxy.size.width - hoverChipWidth / 2 - 4)),
                               y: frame.minY - 18)
                     .allowsHitTesting(false)
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
@@ -518,25 +540,38 @@ struct AnnotationToolbar: View {
         }
     }
 
-    private func chip(_ text: String) -> some View {
+    private func chip(_ text: String, shortcut: String? = nil) -> some View {
         // High-contrast dark pill guarantees crisp legibility over both pure
         // black and pure white captured regions in Light and Dark mode.
-        Text(text)
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(Color.white)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color(nsColor: NSColor(srgbRed: 0.09, green: 0.10, blue: 0.13, alpha: 0.92)))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
-            )
-            .shadow(color: Color.black.opacity(0.28), radius: 6, y: 2)
+        HStack(spacing: 5) {
+            Text(text)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.white)
+            if let shortcut, !shortcut.isEmpty {
+                Text(shortcut)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.white.opacity(0.16))
+                    )
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(nsColor: NSColor(srgbRed: 0.09, green: 0.10, blue: 0.13, alpha: 0.92)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(0.28), radius: 6, y: 2)
     }
 
     private var clusterDivider: some View {
@@ -695,29 +730,44 @@ struct AnnotationToolbar: View {
     }
 
     private func action(_ title: String, symbol: String, selected: Bool = false,
-                        showsChevron: Bool = false, perform: @escaping () -> Void) -> some View {
-        toolbarButton(title, perform: perform) {
+                        showsChevron: Bool = false, shortcut: String? = nil,
+                        perform: @escaping () -> Void) -> some View {
+        toolbarButton(title, shortcut: shortcut, perform: perform) {
             icon(symbol, selected: selected, showsChevron: showsChevron)
         }
     }
 
-    private func toolbarButton<Label: View>(_ title: String, perform: @escaping () -> Void,
+    private func toolbarButton<Label: View>(_ title: String, shortcut: String? = nil,
+                                            perform: @escaping () -> Void,
                                             @ViewBuilder label: () -> Label) -> some View {
-        Button(action: perform, label: label)
+        let helpText = shortcut.map { "\(L(title)) (\($0))" } ?? L(title)
+        return Button(action: perform, label: label)
             .buttonStyle(ToolbarActionStyle())
-            .help(L(title))
+            .help(helpText)
             .accessibilityLabel(L(title))
-            .onHover { hoveredTitle = $0 ? title : nil }
+            .onHover { hovering in
+                if hovering {
+                    hoveredTitle = title
+                    hoveredShortcut = shortcut
+                } else if hoveredTitle == title {
+                    hoveredTitle = nil
+                    hoveredShortcut = nil
+                }
+            }
             .onGeometryChange(for: TitledFrame.self) {
                 TitledFrame(title: title, frame: $0.frame(in: .named("annotationToolbar")))
             } action: { hoverFrames[$0.title] = $0.frame }
             .onChange(of: title) { old, new in
-                if hoveredTitle == old { hoveredTitle = new }
+                if hoveredTitle == old {
+                    hoveredTitle = new
+                    hoveredShortcut = shortcut
+                }
             }
     }
 
-    private func cancelButton(_ title: String, perform: @escaping () -> Void) -> some View {
-        toolbarButton(title, perform: perform) {
+    private func cancelButton(_ title: String, shortcut: String? = nil,
+                              perform: @escaping () -> Void) -> some View {
+        toolbarButton(title, shortcut: shortcut, perform: perform) {
             Image(systemName: "xmark")
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(Palette.ink)
@@ -727,7 +777,7 @@ struct AnnotationToolbar: View {
     }
 
     private func copyConfirmButton(perform: @escaping () -> Void) -> some View {
-        toolbarButton("复制到剪贴板", perform: perform) {
+        toolbarButton("复制到剪贴板", shortcut: "↵", perform: perform) {
             Image(systemName: "checkmark")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Palette.accent)
@@ -772,8 +822,33 @@ private struct ToolbarDragCaptureView: NSViewRepresentable {
 
 final class ToolbarDragNSView: NSView {
     var onDrag: ((CGPoint, NSEvent.Phase) -> Void)?
+    private var cursorTrackingArea: NSTrackingArea?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let cursorTrackingArea { removeTrackingArea(cursorTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        NSCursor.openHand.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.openHand.set()
+    }
 
     override func mouseDown(with event: NSEvent) {
         NSCursor.closedHand.set()
@@ -786,10 +861,13 @@ final class ToolbarDragNSView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         onDrag?(event.locationInWindow, .ended)
+        let local = convert(event.locationInWindow, from: nil)
+        (bounds.contains(local) ? NSCursor.openHand : NSCursor.arrow).set()
         window?.invalidateCursorRects(for: self)
     }
 
     override func resetCursorRects() {
+        discardCursorRects()
         addCursorRect(bounds, cursor: .openHand)
     }
 }
@@ -947,6 +1025,136 @@ private struct PointSizeControl: View {
 
     private func formatted(_ value: Double) -> String {
         "\(Int(value.rounded()))"
+    }
+}
+
+/// Inline editable integer stepper (`#1`) for sequence number marks: edits
+/// the selected badge immediately or sets the starting number for the next stamp.
+private struct NumberValueControl: View {
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let label: String
+    let decreaseHelp: String
+    let increaseHelp: String
+    let registerPendingCommit: (UUID, (() -> Void)?) -> Void
+
+    @StoredState private var fieldID = UUID()
+    @StoredState private var isEditingValue = false
+    @StoredState private var draft = ""
+    @StoredState private var hovering = false
+    @FocusState private var editing: Bool
+
+    private var canDecrease: Bool { value > range.lowerBound }
+    private var canIncrease: Bool { value < range.upperBound }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            stepperButton(symbol: "minus", help: decreaseHelp, enabled: canDecrease, delta: -1)
+
+            HStack(spacing: 2) {
+                Text("#")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+
+                if isEditingValue {
+                    TextField("", text: $draft)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Palette.ink)
+                        .multilineTextAlignment(.center)
+                        .textFieldStyle(.plain)
+                        .tint(Palette.accent)
+                        .frame(width: 30, height: 24)
+                        .focused($editing)
+                        .onAppear { DispatchQueue.main.async { editing = true } }
+                        .onSubmit { endEditing(commitDraft: true) }
+                        .onExitCommand { endEditing(commitDraft: false) }
+                        .onChange(of: editing) { _, focused in
+                            if !focused { endEditing(commitDraft: true) }
+                        }
+                        .onDisappear { endEditing(commitDraft: true) }
+                        .accessibilityLabel(L(label))
+                } else {
+                    Text("\(value)")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Palette.ink)
+                        .monospacedDigit()
+                        .frame(width: 30, height: 24, alignment: .center)
+                        .accessibilityLabel(L(label))
+                        .accessibilityValue("\(value)")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { beginEditing() }
+                }
+
+                Image(systemName: "pencil")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(isEditingValue ? Palette.accent : Palette.muted)
+                    .frame(width: 8)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 4)
+            .frame(width: 62, height: 24)
+            .background(isEditingValue ? Palette.accentSoft : (hovering ? Palette.controlHover : Palette.inputBg),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(isEditingValue ? Palette.accent : (hovering ? Palette.borderStrong : Palette.line),
+                            lineWidth: isEditingValue ? 1.2 : 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .gesture(TapGesture().onEnded { beginEditing() },
+                     including: isEditingValue ? .subviews : .all)
+            .onHover { hovering = $0 }
+            .help(L("修改序号数字（选中已有编号可直接修改，或双击编号编辑）"))
+
+            stepperButton(symbol: "plus", help: increaseHelp, enabled: canIncrease, delta: 1)
+        }
+        .padding(2)
+        .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.line, lineWidth: 1))
+    }
+
+    private func stepperButton(symbol: String, help: String, enabled: Bool, delta: Int) -> some View {
+        Button {
+            if isEditingValue { endEditing(commitDraft: true) }
+            value = min(range.upperBound, max(range.lowerBound, value + delta))
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(Palette.ink.opacity(enabled ? 0.9 : 0.3))
+                .frame(width: 24, height: 24)
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(L(help))
+        .accessibilityLabel(L(help))
+    }
+
+    private func beginEditing() {
+        guard !isEditingValue else { return }
+        draft = "\(value)"
+        isEditingValue = true
+        registerPendingCommit(fieldID) { endEditing(commitDraft: true) }
+    }
+
+    private func endEditing(commitDraft: Bool) {
+        guard isEditingValue else { return }
+        registerPendingCommit(fieldID, nil)
+        if commitDraft { commit() } else { draft = "\(value)" }
+        isEditingValue = false
+        editing = false
+    }
+
+    private func commit() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = Int(trimmed) else {
+            draft = "\(value)"
+            return
+        }
+        let clamped = min(range.upperBound, max(range.lowerBound, parsed))
+        if value != clamped { value = clamped }
+        draft = "\(value)"
     }
 }
 

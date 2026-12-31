@@ -86,29 +86,44 @@ struct PlaceholderTextEditor: NSViewRepresentable {
         var parent: PlaceholderTextEditor
         weak var textView: PlaceholderTextView?
         private var isUpdatingProgrammatically = false
+        private var lastAppliedFont: NSFont?
+        private var lastAppliedLineSpacing: CGFloat?
+        private var lastAppliedTextColor: NSColor?
+        private var lastAppliedPlaceholder: String?
 
         init(parent: PlaceholderTextEditor) { self.parent = parent }
 
         func apply(parent: PlaceholderTextEditor) {
             guard let textView else { return }
-            let style = PlaceholderTextEditor.paragraphStyle(lineSpacing: parent.lineSpacing)
-            textView.font = parent.font
-            textView.textColor = parent.textColor
-            textView.insertionPointColor = parent.textColor
-            textView.defaultParagraphStyle = style
-            textView.typingAttributes = [
-                .font: parent.font,
-                .foregroundColor: parent.textColor,
-                .paragraphStyle: style
-            ]
-            if let storage = textView.textStorage, storage.length > 0 {
-                storage.addAttribute(.foregroundColor, value: parent.textColor,
-                                     range: NSRange(location: 0, length: storage.length))
+            let styleChanged = lastAppliedFont != parent.font
+                || lastAppliedLineSpacing != parent.lineSpacing
+                || lastAppliedTextColor != parent.textColor
+            if styleChanged {
+                let style = PlaceholderTextEditor.paragraphStyle(lineSpacing: parent.lineSpacing)
+                textView.font = parent.font
+                textView.textColor = parent.textColor
+                textView.insertionPointColor = parent.textColor
+                textView.defaultParagraphStyle = style
+                textView.typingAttributes = [
+                    .font: parent.font,
+                    .foregroundColor: parent.textColor,
+                    .paragraphStyle: style
+                ]
+                if !textView.hasMarkedText(), let storage = textView.textStorage, storage.length > 0 {
+                    storage.addAttribute(.foregroundColor, value: parent.textColor,
+                                         range: NSRange(location: 0, length: storage.length))
+                }
+                textView.placeholderColor = parent.placeholderColor
+                textView.placeholderFont = parent.font
+                textView.placeholderParagraphStyle = style
+                lastAppliedFont = parent.font
+                lastAppliedLineSpacing = parent.lineSpacing
+                lastAppliedTextColor = parent.textColor
             }
-            textView.placeholder = parent.placeholder
-            textView.placeholderColor = parent.placeholderColor
-            textView.placeholderFont = parent.font
-            textView.placeholderParagraphStyle = style
+            if lastAppliedPlaceholder != parent.placeholder {
+                textView.placeholder = parent.placeholder
+                lastAppliedPlaceholder = parent.placeholder
+            }
             if !parent.accessibilityLabel.isEmpty {
                 textView.setAccessibilityLabel(parent.accessibilityLabel)
             }
@@ -137,6 +152,49 @@ final class PlaceholderTextView: NSTextView {
     var placeholderColor: NSColor = .secondaryLabelColor
     var placeholderFont: NSFont?
     var placeholderParagraphStyle: NSParagraphStyle?
+    private var cursorTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = cursorTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
+    override func resetCursorRects() {
+        discardCursorRects()
+    }
+
+    private func isPointerOverSelf(_ event: NSEvent) -> Bool {
+        guard let window, window.isVisible, let contentView = window.contentView else { return false }
+        let hit = contentView.hitTest(event.locationInWindow)
+        guard hit === self || (hit?.isDescendant(of: self) ?? false) else { return false }
+        let local = convert(event.locationInWindow, from: nil)
+        return visibleRect.contains(local)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        (isPointerOverSelf(event) ? NSCursor.iBeam : NSCursor.arrow).set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if isPointerOverSelf(event) {
+            NSCursor.iBeam.set()
+        }
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
+        super.mouseExited(with: event)
+    }
 
     override func changeColor(_ sender: Any?) {
         // Plain-text inputs (such as QR URL text) must stay in their fixed

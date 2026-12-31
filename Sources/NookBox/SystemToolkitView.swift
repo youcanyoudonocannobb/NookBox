@@ -1145,7 +1145,7 @@ struct SystemToolkitView: View {
                     .frame(height: 12)
 
                     HStack(spacing: 12) {
-                        memoryStatDot(color: Palette.accent, title: "活跃内存", value: SystemStatusSnapshot.formattedMemoryBytes(snap.memoryActiveBytes))
+                        memoryStatDot(color: Palette.accent, title: "应用内存", value: SystemStatusSnapshot.formattedMemoryBytes(snap.memoryActiveBytes))
                         memoryStatDot(color: .orange, title: "联动内存", value: SystemStatusSnapshot.formattedMemoryBytes(snap.memoryWiredBytes))
                         memoryStatDot(color: .purple, title: "已压缩", value: SystemStatusSnapshot.formattedMemoryBytes(snap.memoryCompressedBytes))
                         memoryStatDot(color: .green, title: "缓存文件", value: SystemStatusSnapshot.formattedMemoryBytes(snap.memoryCachedBytes))

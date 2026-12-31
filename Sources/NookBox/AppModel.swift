@@ -368,6 +368,11 @@ final class AppModel: ObservableObject {
             if !isApplyingConfiguration { statusItemPreferencesChanged?() }
         }
     }
+    @Published var openMainWindowOnLaunch: Bool {
+        didSet {
+            preferences.set(openMainWindowOnLaunch, forKey: "openMainWindowOnLaunch")
+        }
+    }
     static let showMenuBarSystemStatsKey = "menuBar.showSystemStats.v1"
     static let menuBarStatsFormatKey = "menuBar.statsFormat.v1"
     static let autoReleaseMemoryEnabledKey = "systemStatus.autoReleaseMemory.v1"
@@ -652,6 +657,7 @@ final class AppModel: ObservableObject {
     @Published var markColor = "E45F3C"
     @Published var markLineWidthPoints = AnnotationSizeMetrics.defaultLineWidthPoints
     @Published var numberSizePoints = AnnotationSizeMetrics.defaultNumberSizePoints
+    @Published var nextNumberValue = 1
     @Published var arrowDoubleHeaded = false
     @Published var textFontSize: Double = 20
     @Published var textPresentation: TextPresentation = .plain
@@ -1097,6 +1103,7 @@ final class AppModel: ObservableObject {
             targetLanguage = LanguageChoice.resolveTarget("system")
         }
         showsMenuBarIcon = preferences.object(forKey: "showsMenuBarIcon") as? Bool ?? true
+        openMainWindowOnLaunch = preferences.object(forKey: "openMainWindowOnLaunch") as? Bool ?? false
         let savedStatsFormat = preferences.string(forKey: Self.menuBarStatsFormatKey)
             .flatMap(MenuBarStatsFormat.init(rawValue:))
         let legacyShowStats = preferences.object(forKey: Self.showMenuBarSystemStatsKey) as? Bool ?? false
@@ -1483,6 +1490,10 @@ final class AppModel: ObservableObject {
         marks = record.marks
         undoMarks = []
         redoMarks = []
+        let maxNum = record.marks.filter { $0.tool == .number }
+            .compactMap { Int($0.text ?? "") }.max() ?? 0
+        nextNumberValue = min(AnnotationSizeMetrics.numberValueRange.upperBound,
+                              max(AnnotationSizeMetrics.numberValueRange.lowerBound, maxNum + 1))
         tool = .pointer
         notice = "已打开 \(record.title)"
         showEditor?()
@@ -1538,6 +1549,7 @@ final class AppModel: ObservableObject {
 
     func importImage() {
         guard !isBusy else { return }
+        let targetMode = editorMode
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .bmp]
         panel.allowsMultipleSelection = false
@@ -1546,15 +1558,26 @@ final class AppModel: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { [weak self] result in
             guard result == .OK, let url = panel.url else { return }
-            Task { @MainActor in self?.openImage(url) }
+            Task { @MainActor in
+                self?.openImage(
+                    url,
+                    translate: targetMode == .text,
+                    recognizeOnly: targetMode == .recognition
+                )
+            }
         }
     }
 
-    func openImage(_ url: URL) {
+    func openImage(_ url: URL, translate: Bool = false, recognizeOnly: Bool = false) {
         guard !isBusy else { return }
         guard let image = NSImage(contentsOf: url), let cg = image.cgImageValue,
               cg.width > 0, cg.height > 0 else { errorMessage = LocalError.image.localizedDescription; return }
-        acceptImage(image, title: url.deletingPathExtension().lastPathComponent)
+        acceptImage(
+            image,
+            title: url.deletingPathExtension().lastPathComponent,
+            translate: translate,
+            recognizeOnly: recognizeOnly
+        )
     }
 
     @discardableResult
@@ -1598,6 +1621,7 @@ final class AppModel: ObservableObject {
         marks = []
         undoMarks = []
         redoMarks = []
+        nextNumberValue = 1
         tool = .pointer
         captureAspectRatio = .free
         notice = "编辑中 · 点击 ✅ 复制到剪贴板"
@@ -1725,6 +1749,7 @@ final class AppModel: ObservableObject {
         marks = []
         undoMarks = []
         redoMarks = []
+        nextNumberValue = 1
         tool = .pointer
         captureAspectRatio = .free
         editorMode = .annotation
@@ -1750,6 +1775,7 @@ final class AppModel: ObservableObject {
         marks = []
         undoMarks = []
         redoMarks = []
+        nextNumberValue = 1
         errorMessage = nil
         notice = "已清空当前图片"
     }
@@ -2909,6 +2935,10 @@ final class AppModel: ObservableObject {
         undoMarks.append(marks)
         marks.append(mark)
         redoMarks = []
+        if mark.tool == .number, let value = Int(mark.text ?? "") {
+            nextNumberValue = min(AnnotationSizeMetrics.numberValueRange.upperBound,
+                                  max(AnnotationSizeMetrics.numberValueRange.lowerBound, value + 1))
+        }
         persistCurrent()
     }
 
@@ -2965,10 +2995,17 @@ final class AppModel: ObservableObject {
                                                       within: AnnotationSizeMetrics.lineWidthRange)
             if markLineWidthPoints != points { markLineWidthPoints = points }
         }
-        if mark.tool == .number, let numberSize = mark.numberSize {
-            let points = AnnotationSizeMetrics.points(fromFraction: numberSize, base: shortestSide,
-                                                      within: AnnotationSizeMetrics.numberSizeRange)
-            if numberSizePoints != points { numberSizePoints = points }
+        if mark.tool == .number {
+            if let numberSize = mark.numberSize {
+                let points = AnnotationSizeMetrics.points(fromFraction: numberSize, base: shortestSide,
+                                                          within: AnnotationSizeMetrics.numberSizeRange)
+                if numberSizePoints != points { numberSizePoints = points }
+            }
+            if let value = Int(mark.text ?? "") {
+                let clamped = min(AnnotationSizeMetrics.numberValueRange.upperBound,
+                                  max(AnnotationSizeMetrics.numberValueRange.lowerBound, value))
+                if nextNumberValue != clamped { nextNumberValue = clamped }
+            }
         }
         if mark.tool == .arrow, arrowDoubleHeaded != (mark.arrowDoubleHeaded == true) {
             arrowDoubleHeaded = mark.arrowDoubleHeaded == true

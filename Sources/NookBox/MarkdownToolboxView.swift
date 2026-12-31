@@ -967,6 +967,52 @@ struct MarkdownToolboxView: View {
 
 // MARK: - Native NSTextView Markdown Editor
 
+private final class MarkdownEditorTextView: NSTextView {
+    private var cursorTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = cursorTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
+    override func resetCursorRects() {
+        discardCursorRects()
+    }
+
+    private func isPointerOverSelf(_ event: NSEvent) -> Bool {
+        guard let window, window.isVisible, let contentView = window.contentView else { return false }
+        let hit = contentView.hitTest(event.locationInWindow)
+        guard hit === self || (hit?.isDescendant(of: self) ?? false) else { return false }
+        let local = convert(event.locationInWindow, from: nil)
+        return visibleRect.contains(local)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        (isPointerOverSelf(event) ? NSCursor.iBeam : NSCursor.arrow).set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if isPointerOverSelf(event) {
+            NSCursor.iBeam.set()
+        }
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
+        super.mouseExited(with: event)
+    }
+}
+
 private struct MarkdownCodeEditor: NSViewRepresentable {
     @Binding var text: String
     let pendingFormat: (id: UUID, action: MarkdownFormatAction)?
@@ -984,7 +1030,7 @@ private struct MarkdownCodeEditor: NSViewRepresentable {
         scrollView.drawsBackground = true
         scrollView.backgroundColor = Palette.nsWindowBackground
 
-        let textView = NSTextView()
+        let textView = MarkdownEditorTextView()
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -1042,65 +1088,54 @@ private struct MarkdownCodeEditor: NSViewRepresentable {
 
         func apply(_ action: MarkdownFormatAction) {
             guard let tv = textView else { return }
-            let range = tv.selectedRange()
+            let rawRange = tv.selectedRange()
             let ns = tv.string as NSString
+            guard rawRange.location != NSNotFound, rawRange.location <= ns.length else { return }
+            let range = NSRange(location: rawRange.location, length: min(rawRange.length, ns.length - rawRange.location))
             let selected = range.length > 0 ? ns.substring(with: range) : ""
 
             let replacement: String
-            let cursorOffset: Int
             switch action {
             case .heading(let level):
                 let prefix = String(repeating: "#", count: level) + " "
                 replacement = prefix + (selected.isEmpty ? "标题" : selected)
-                cursorOffset = replacement.count
             case .bold:
                 let inner = selected.isEmpty ? "粗体文字" : selected
                 replacement = "**\(inner)**"
-                cursorOffset = replacement.count
             case .italic:
                 let inner = selected.isEmpty ? "斜体文字" : selected
                 replacement = "*\(inner)*"
-                cursorOffset = replacement.count
             case .strikethrough:
                 let inner = selected.isEmpty ? "删除线文字" : selected
                 replacement = "~~\(inner)~~"
-                cursorOffset = replacement.count
             case .inlineCode:
                 let inner = selected.isEmpty ? "code" : selected
                 replacement = "`\(inner)`"
-                cursorOffset = replacement.count
             case .codeBlock:
                 let inner = selected.isEmpty ? "// code" : selected
                 replacement = "\n```swift\n\(inner)\n```\n"
-                cursorOffset = replacement.count
             case .quote:
                 let inner = selected.isEmpty ? "引用内容" : selected
                 replacement = "> \(inner)"
-                cursorOffset = replacement.count
             case .bulletList:
                 let inner = selected.isEmpty ? "列表项" : selected
                 replacement = "- \(inner)"
-                cursorOffset = replacement.count
             case .numberedList:
                 let inner = selected.isEmpty ? "列表项" : selected
                 replacement = "1. \(inner)"
-                cursorOffset = replacement.count
             case .taskList:
                 let inner = selected.isEmpty ? "待办事项" : selected
                 replacement = "- [ ] \(inner)"
-                cursorOffset = replacement.count
             case .link:
                 let inner = selected.isEmpty ? "链接文字" : selected
                 replacement = "[\(inner)](https://example.com)"
-                cursorOffset = replacement.count
             case .table:
                 replacement = "\n| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n"
-                cursorOffset = replacement.count
             case .divider:
                 replacement = "\n---\n"
-                cursorOffset = replacement.count
             }
 
+            let cursorOffset = (replacement as NSString).length
             if tv.shouldChangeText(in: range, replacementString: replacement) {
                 tv.replaceCharacters(in: range, with: replacement)
                 tv.didChangeText()

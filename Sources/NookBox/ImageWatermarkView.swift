@@ -855,14 +855,14 @@ struct ImageWatermarkView: View {
         suggestInpaintRetry = false
         setStatus(L("正在去除水印…"))
         Task.detached(priority: .userInitiated) {
-            let result = ImageWatermarkEngine.removeWatermark(from: source, shapes: shapes, mode: mode)
-            let removed = ImageWatermarkEngine.didRemoveWatermark
+            let outcome = ImageWatermarkEngine.removeWatermarkWithOutcome(from: source, shapes: shapes, mode: mode)
             await MainActor.run {
                 isRemoving = false
-                if let result {
-                    if removed {
+                guard (workingImage ?? originalImage) === source else { return }
+                if let outcome {
+                    if outcome.didRemove {
                         pushHistory(source)
-                        workingImage = result
+                        workingImage = outcome.image
                         maskShapes.removeAll()
                         suggestInpaintRetry = false
                         setStatus(L("去水印完成，可继续涂抹精修或导出"))
@@ -883,14 +883,14 @@ struct ImageWatermarkView: View {
         setStatus(L("正在智能去除全图半透明水印…"))
         Task.detached(priority: .userInitiated) {
             let fullMask: [WatermarkMaskShape] = [.rect(rect: CGRect(x: 0, y: 0, width: 1, height: 1))]
-            let result = ImageWatermarkEngine.removeWatermark(from: source, shapes: fullMask, mode: .smartAlpha)
-            let removed = ImageWatermarkEngine.didRemoveWatermark
+            let outcome = ImageWatermarkEngine.removeWatermarkWithOutcome(from: source, shapes: fullMask, mode: .smartAlpha)
             await MainActor.run {
                 isRemoving = false
-                if let result {
-                    if removed {
+                guard (workingImage ?? originalImage) === source else { return }
+                if let outcome {
+                    if outcome.didRemove {
                         pushHistory(source)
-                        workingImage = result
+                        workingImage = outcome.image
                         maskShapes.removeAll()
                         clearDraft()
                         setStatus(L("全图智能去水印完成，可按住「对比原图」查看效果"))
@@ -909,6 +909,7 @@ struct ImageWatermarkView: View {
         let cfg = config
         let logo = (contentKind == .logo) ? logoImage : nil
         isRenderingWatermark = true
+        defer { isRenderingWatermark = false }
         let rendered = await Task.detached(priority: .userInitiated) {
             ImageWatermarkEngine.applyWatermark(to: source, config: cfg, logoImage: logo)
         }.value

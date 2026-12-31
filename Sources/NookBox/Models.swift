@@ -250,7 +250,9 @@ enum MarkTool: String, Codable, CaseIterable {
     ]
 
     /// Number keys pick tools in toolbar order, as in Snipaste and PixPin.
+    /// `0` or `v` switches back to pointer (move selection) mode.
     static func forShortcut(_ key: String) -> MarkTool? {
+        if key == "0" || key == "v" { return .pointer }
         guard key.count == 1, let digit = Int(key),
               toolbarOrder.indices.contains(digit - 1) else { return nil }
         return toolbarOrder[digit - 1]
@@ -272,6 +274,7 @@ enum AnnotationSizeMetrics {
     static let lineWidthRange = 2.0...24.0
     static let defaultNumberSizePoints = 14.0
     static let numberSizeRange = 8.0...48.0
+    static let numberValueRange = 1...999
     static let textSizeRange = 12.0...72.0
     static let defaultMaskSizePoints = 24.0
     static let maskSizeRange = 2.0...80.0
@@ -495,7 +498,7 @@ extension NSColor {
 enum ImageRenderer {
     // Marks use top-left normalized coordinates in both the preview and exported image.
     static func render(_ image: NSImage, marks: [Mark]) -> NSImage {
-        guard let source = image.cgImageValue else { return image }
+        guard !marks.isEmpty, let source = image.cgImageValue else { return image }
         let size = CGSize(width: source.width, height: source.height)
         guard size.width > 0, size.height > 0 else { return image }
         guard let context = CGContext(data: nil, width: source.width, height: source.height,
@@ -542,18 +545,22 @@ enum ImageRenderer {
                 context.setFillColor(NSColor.black.cgColor)
                 context.fill(rect)
             case .mosaic:
-                // Mask the composited image so earlier annotations are covered too.
+                // Mask only the affected crop (padded for Gaussian blur) so we never
+                // blur or pixelate an entire 5K screenshot on every mosaic mark.
                 guard rect.width > 0, rect.height > 0, let composite = context.makeImage() else { continue }
-                // `maskSize` stores the newer pt-based size. `maskStrength`
-                // remains the fallback for annotations saved by older builds.
                 let strength = mark.maskSize ?? (mark.maskStrength ?? .medium).fraction
                 let detail = max(1, min(size.width, size.height) * strength)
+                let pad: CGFloat = (mark.maskStyle ?? .pixel) == .blur ? ceil(detail * 3.0) : 0
+                let fullBounds = CGRect(origin: .zero, size: size)
+                let cropRect = rect.insetBy(dx: -pad, dy: -pad).integral.intersection(fullBounds)
+                guard cropRect.width >= 1, cropRect.height >= 1,
+                      let cropped = composite.cropping(to: cropRect) else { continue }
                 let processed: CGImage?
                 switch mark.maskStyle ?? .pixel {
                 case .blur:
-                    processed = blurred(composite, radius: max(1, detail))
+                    processed = blurred(cropped, radius: max(1, detail))
                 case .pixel:
-                    processed = pixelated(composite, blockPixels: detail)
+                    processed = pixelated(cropped, blockPixels: detail)
                 }
                 guard let processed else { continue }
                 context.saveGState()
@@ -561,7 +568,13 @@ enum ImageRenderer {
                 context.translateBy(x: 0, y: size.height)
                 context.scaleBy(x: 1, y: -1)
                 context.interpolationQuality = mark.maskStyle == .blur ? .high : .none
-                context.draw(processed, in: CGRect(origin: .zero, size: size))
+                let drawRect = CGRect(
+                    x: cropRect.minX,
+                    y: size.height - cropRect.maxY,
+                    width: cropRect.width,
+                    height: cropRect.height
+                )
+                context.draw(processed, in: drawRect)
                 context.restoreGState()
             case .spotlight:
                 context.saveGState()
@@ -647,10 +660,16 @@ enum ImageRenderer {
         context.strokeEllipse(in: badge.insetBy(dx: 1, dy: 1))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: max(5, radius * 1.05), weight: .bold)
+        let fontScale: CGFloat = text.count >= 3 ? 0.72 : (text.count == 2 ? 0.88 : 1.05)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: max(5, radius * fontScale), weight: .bold)
+        let nsBadge = NSColor(cgColor: color)?.usingColorSpace(.sRGB)
+        let badgeLuminance = nsBadge.map { 0.2126 * $0.redComponent + 0.7152 * $0.greenComponent + 0.0722 * $0.blueComponent } ?? 0
+        let textColor: NSColor = badgeLuminance > 0.72
+            ? NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
+            : .white
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: NSColor.white
+            .foregroundColor: textColor
         ]
         let value = text as NSString
         let valueSize = value.size(withAttributes: attributes)

@@ -221,19 +221,20 @@ enum ImageWatermarkEngine {
     /// - Returns: The processed image, or the input image unchanged when no watermark layer
     ///   could be identified. Use `didRemoveWatermark` to tell the two apart.
     /// - Note: `didRemoveWatermark` is only updated by `removeWatermark`.
-    static private(set) var didRemoveWatermark = false
-    static func removeWatermark(
+    /// Thread-safe watermark removal returning both the resulting image and whether
+    /// any watermark pixels were actually identified and removed.
+    static func removeWatermarkWithOutcome(
         from image: NSImage,
         shapes: [WatermarkMaskShape],
         mode: WatermarkRemovalMode = .smartAlpha
-    ) -> NSImage? {
+    ) -> (image: NSImage, didRemove: Bool)? {
         guard !shapes.isEmpty,
               let cgSource = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return image
+            return (image, false)
         }
         let width = cgSource.width
         let height = cgSource.height
-        guard width > 2, height > 2 else { return image }
+        guard width > 2, height > 2 else { return (image, false) }
 
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -323,9 +324,8 @@ enum ImageWatermarkEngine {
                 }
             }
         }
-        guard !maskedIndices.isEmpty else { didRemoveWatermark = false; return image }
+        guard !maskedIndices.isEmpty else { return (image, false) }
 
-        didRemoveWatermark = true
         switch mode {
         case .smartAlpha:
             // First attempt automatic periodic lattice separation (recovers exact
@@ -356,7 +356,7 @@ enum ImageWatermarkEngine {
                     requireStrongEvidence: !pointedAt
                 )
                 if !removedSingle {
-                    guard pointedAt else { didRemoveWatermark = false; return image }
+                    guard pointedAt else { return (image, false) }
                     let modified = removeSingleSemiTransparentWatermark(
                         rgba: &rgba,
                         width: width,
@@ -368,8 +368,7 @@ enum ImageWatermarkEngine {
                         maxY: maxY
                     )
                     if modified < max(16, maskedIndices.count / 500) {
-                        didRemoveWatermark = false
-                        return image
+                        return (image, false)
                     }
                 }
             }
@@ -400,7 +399,15 @@ enum ImageWatermarkEngine {
             return outCtx.makeImage()
         }
         guard let outputCG else { return nil }
-        return NSImage(cgImage: outputCG, size: NSSize(width: width, height: height))
+        return (NSImage(cgImage: outputCG, size: NSSize(width: width, height: height)), true)
+    }
+
+    static func removeWatermark(
+        from image: NSImage,
+        shapes: [WatermarkMaskShape],
+        mode: WatermarkRemovalMode = .smartAlpha
+    ) -> NSImage? {
+        removeWatermarkWithOutcome(from: image, shapes: shapes, mode: mode)?.image
     }
 
     // MARK: - Periodic Tiled Semi-Transparent Watermark Separation

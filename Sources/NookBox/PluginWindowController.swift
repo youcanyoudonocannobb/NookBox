@@ -123,7 +123,7 @@ struct NativePluginWindowHostView<Content: View>: View {
             content()
         }
         .ignoresSafeArea(.container, edges: .top)
-        .id("\(model.appLanguage.rawValue)-\(model.accentColor.rawValue)-\(model.customAccentHex)")
+        .id(model.appLanguage.rawValue)
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .tint(Palette.accent)
@@ -380,7 +380,7 @@ struct PluginWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let controller = WKUserContentController()
-        controller.add(context.coordinator, name: "nookboxBridge")
+        controller.add(WeakPluginScriptMessageHandler(target: context.coordinator), name: "nookboxBridge")
         let bridgeScript = WKUserScript(
             source: Self.bridgeJS(initialTheme: theme),
             injectionTime: .atDocumentStart,
@@ -415,15 +415,28 @@ struct PluginWebView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
-        // Trigger pagehide/flush before detaching the message bridge so debounced
-        // plugin saves (e.g., Sticky Notes) are not silently dropped on window close.
-        nsView.evaluateJavaScript("window.dispatchEvent(new Event('pagehide'));") { _, _ in
+        let cleanup = {
             nsView.stopLoading()
             nsView.configuration.userContentController.removeAllUserScripts()
             nsView.configuration.userContentController.removeScriptMessageHandler(forName: "nookboxBridge")
             nsView.navigationDelegate = nil
             nsView.loadHTMLString("", baseURL: nil)
             coordinator.webView = nil
+        }
+        var cleaned = false
+        let finishOnce = {
+            guard !cleaned else { return }
+            cleaned = true
+            cleanup()
+        }
+        // Trigger pagehide/flush before detaching the message bridge so debounced
+        // plugin saves (e.g., Sticky Notes) are not silently dropped on window close,
+        // with a short fallback guard in case WebContent never invokes the callback.
+        nsView.evaluateJavaScript("window.dispatchEvent(new Event('pagehide'));") { _, _ in
+            finishOnce()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            finishOnce()
         }
     }
 
@@ -580,5 +593,14 @@ struct PluginWebView: NSViewRepresentable {
             }
             webView?.evaluateJavaScript("window.__nookboxResolve && window.__nookboxResolve('\(escapedID)', \(jsValue));")
         }
+    }
+}
+
+/// Breaks the strong reference cycle between `WKUserContentController` and `PluginWebView.Coordinator`.
+private final class WeakPluginScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
     }
 }

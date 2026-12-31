@@ -2,6 +2,44 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.4.4] - 2026-12-31
+
+### 中文
+
+#### 菜单栏控制中心焕新 & 浮窗交互升级
+- **全新毛玻璃控制中心布局**：重构菜单栏下拉状态面板（344pt 宽、20pt 连续圆角、浅/深色自适应玻璃卡片）：顶部 CPU / 内存 / 磁盘采用左对齐数值卡片与 3.5pt 胶囊进度条；中段统一整合 CPU/GPU 温度、风扇、实时网速、局域网 IP、内存自动释放阈值与状态栏格式切换；2×2 设备状态卡片支持 Wi-Fi、蓝牙、输入法与保持唤醒一键展开原生菜单；音量条采用粗胶囊滑块搭配右侧独立 `[百分比 >]` 输出设备切换胶囊；内联维护条与 4×2 快捷操作磁贴及极简底栏一目了然。
+- **彻底修复浮动面板下拉菜单与首击丢失**：将状态面板中最后两个 SwiftUI `Menu`（`>75%` 内存自动释放阈值与状态栏图标）及划词翻译语言选择器全部替换为原生 AppKit `NSMenu` 触发器，同步锚点绑定并增加点击位置兜底，恢复胶囊外观与首击 100% 响应；同步为桌面整理、Dock 窗口预览、截图工具栏与权限引导浮窗补齐首击穿透（`acceptsFirstMouse`）。
+
+#### 内存准确性与轻量化深度优化
+- **与 macOS 活动监视器一致的内存计算**：将系统内存占用公式由 `active_count + wired + compressed` 修正为与活动监视器一致的 `(internal - purgeable) + wired + compressed`（应用内存 + 联动内存 + 已压缩），消除缓存文件重复计入导致的数据偏差与堆叠条溢出。
+- **静默常驻内存降至 ~28 MB**：移除启动时调用 `MTLCreateSystemDefaultDevice()` 导致的 Metal/GPU 驱动提前初始化，改为 IOKit 按需读取 GPU 型号；`IOHIDEventSystemClient` 改为首次测温懒初始化；启动台索引懒加载并新增「启动时打开主窗口」设置（默认关闭，安静常驻菜单栏）；重构缓存/日志清理扫描与磁盘/卸载器目录统计为 O(1) 流式 `autoreleasepool` 枚举并在完成后立即释放空闲页，消除 64 MB 峰值与堆碎片；后台菜单栏/自动释放内存轮询改为按需轻量采样，仅在面板打开时读取风扇/电池/完整传感器。
+
+#### 截图体验、截图翻译与光标修复
+- **截图标注与选区增强**：支持在工具栏直接调整下一个序号并在画布双击内联修改任意序号（高对比胶囊输入框、多位数自适应字号与浅底深字）；恢复工具栏「移动选区」按钮及 `V` / 空格拖动移动选区；悬停按钮提示同步显示快捷键徽标；修复长时间停留后取消或完成截图偶发闪黑屏的问题。
+- **截图翻译左右对照视图**：截图翻译窗口左侧默认展示可缩放原图（支持一键切换「原图 / 原文」），右侧展示译文。
+- **全应用光标异常修复**：修复截图框选离开选区或悬停工具栏仍残留十字光标、离开文本框/Markdown 编辑器仍残留 I-beam 编辑光标等问题。
+
+#### 全面代码审计、稳定性与安全修复
+- 修复 PDF 编辑器 `CGPDF` 非托管内存泄漏及图片编码缓存键冲突（改用 SHA-256）；修复访达扩展空路径数组越界、`AppUpdater` 子进程管道死锁、应用卸载器路径穿越与插件安装符号链接逃逸、`NSColor.redComponent` 色彩空间崩溃、`PluginWebView` 循环引用、录屏暂停死锁、`ImageWatermarkEngine` 静态数据竞争；优化无标注截图零拷贝输出、马赛克局部裁剪模糊、编辑器窗口销毁释放与文本样式增量更新。
+
+### English
+
+#### Redesigned Menu Bar Control Center & Single-Click Floating Panels
+- **Frosted Glass Control Center**: Rebuilt the menu bar popover (`344pt` wide, `20pt` continuous corners, adaptive light/dark glass cards) featuring left-aligned CPU / Memory / Disk cards with `3.5pt` capsule progress bars, a unified thermal/fan/network/IP telemetry island, `2×2` interactive status cards (Wi-Fi, Bluetooth, Input Source, Keep Awake), a thick capsule volume slider paired with an output-device percentage pill, an inline maintenance strip, `4×2` quick action tiles, and a minimal footer.
+- **Eliminated Dropped Clicks in Floating Panels**: Replaced the remaining SwiftUI `Menu` / `Picker(.menu)` controls inside non-activating panels (`>75%` auto-release threshold, menu bar format toggle, and Selection Translation language selectors) with native AppKit `NSMenu` triggers using synchronous passthrough anchors and mouse-location fallbacks; enabled `acceptsFirstMouse` across Desktop Organizer, Dock Preview, Capture Toolbar, and Permission Companion panels.
+
+#### Accurate System Memory Reporting & Ultra-Low Footprint (~28 MB Idle)
+- **Activity Monitor-Aligned System Memory Formula**: Updated memory accounting from `active_count + wired + compressed` to macOS Activity Monitor's exact `(internal - purgeable) + wired + compressed` (App Memory + Wired + Compressed), eliminating file-cache double-counting in both the percentage readout and the Memory tab stacked bar.
+- **Reduced Idle Footprint to ~28 MB**: Removed eager `MTLCreateSystemDefaultDevice()` initialization at launch (replaced by lazy IOKit GPU model lookup), lazily initialized `IOHIDEventSystemClient`, lazy-loaded `LauncherIndex`, added an "Open main window on launch" toggle (off by default for quiet menu bar startup), rewrote cleanup/disk/uninstaller scanners into O(1) streaming per-file `autoreleasepool` passes with immediate `malloc_zone_pressure_relief`, and switched background menu-bar/auto-release polling to lightweight on-demand sampling.
+
+#### Screenshot UX, Translation Layout & Cursor Fixes
+- **Editable Sequence Numbers & Selection Moving**: Added toolbar `#1` counter editing and double-click high-contrast inline editing on canvas; restored the Move Selection tool (`V` / Space+Drag); added keyboard shortcut badges to annotation toolbar hover chips; fixed intermittent black flashes when cancelling or confirming long screenshot sessions.
+- **Side-by-Side Screenshot Translation**: Left pane now defaults to the zoomable original screenshot (with a quick Original Image / Source Text toggle) alongside the translated output on the right.
+- **App-Wide Stuck Cursor Fixes**: Eliminated stale crosshair/I-beam/hand cursors when moving off screenshot selections, onto toolbars, or out of text/Markdown editors.
+
+#### Full Codebase Audit, Reliability & Security Hardening
+- Fixed unmanaged `CGPDF` leaks and `PDFImageCodec` cache key collisions (SHA-256), Finder extension empty-path crash, `AppUpdater` pipe deadlock, `AppUninstaller` path traversal and `PluginManager` symlink escape, `NSColor.redComponent` colorspace crash, `PluginWebView` retain cycle, `ScreenRecorder` pause deadlock, and `ImageWatermarkEngine` static data race; optimized unannotated capture zero-copy export, cropped mosaic blur, editor teardown, and text editor style diffing.
+
 ## [v0.4.3] - 2026-12-31
 
 ### 中文

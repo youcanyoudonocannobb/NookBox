@@ -119,6 +119,24 @@ enum SystemDisplayControls {
         toggleMenuBarAutoHideResult().0
     }
 
+    static func runAppleScriptViaProcess(_ source: String) -> (exitCode: Int32, stderr: String) {
+        let proc = Process()
+        let errPipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", source]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (proc.terminationStatus, errText)
+        } catch {
+            return (-1, error.localizedDescription)
+        }
+    }
+
     static func toggleMenuBarAutoHideResult() -> (Bool, String?) {
         let script = """
         tell application "System Events"
@@ -127,11 +145,13 @@ enum SystemDisplayControls {
             end tell
         end tell
         """
-        var errorInfo: NSDictionary?
-        NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
-        if let errorInfo {
-            let message = appleScriptFailureMessage(errorInfo, fallback: L("无法切换菜单栏自动隐藏"))
-            return (false, message)
+        let result = runAppleScriptViaProcess(script)
+        if result.exitCode != 0 {
+            if result.stderr.contains("-128") { return (false, nil) }
+            if result.stderr.contains("-1743") {
+                return (false, L("需要允许控制「System Events」的自动化权限"))
+            }
+            return (false, L("无法切换菜单栏自动隐藏"))
         }
         return (true, nil)
     }
@@ -177,15 +197,12 @@ enum SystemDisplayControls {
         let value = disable ? "1" : "0"
         let cmd = "/usr/bin/pmset -a disablesleep \(value)"
         let script = "do shell script \"\(cmd)\" with administrator privileges"
-        var errorInfo: NSDictionary?
-        NSAppleScript(source: script)?.executeAndReturnError(&errorInfo)
-        if let errorInfo {
-            let code = (errorInfo[NSAppleScript.errorNumber] as? Int) ?? 0
-            if code == -128 {
+        let result = runAppleScriptViaProcess(script)
+        if result.exitCode != 0 {
+            if result.stderr.contains("-128") || result.stderr.localizedCaseInsensitiveContains("User canceled") {
                 return (false, L("已取消管理员授权"))
             }
-            let msg = (errorInfo[NSAppleScript.errorMessage] as? String) ?? L("无法修改合盖休眠设置")
-            return (false, msg)
+            return (false, result.stderr.isEmpty ? L("无法修改合盖休眠设置") : result.stderr)
         }
         return (true, nil)
     }
@@ -255,12 +272,14 @@ enum DiskAnalyzer {
                 results.append(DiskFolderEntry(url: url, name: label, sizeBytes: size))
             }
         }
+        _ = malloc_zone_pressure_relief(nil, 0)
         return results.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
     private static func directorySize(url: URL, fileLimit: Int) -> UInt64 {
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        let keySet = Set(keys)
         guard let enumerator = fm.enumerator(
             at: url,
             includingPropertiesForKeys: keys,
@@ -270,13 +289,15 @@ enum DiskAnalyzer {
 
         var total: UInt64 = 0
         var seen = 0
-        for case let fileURL as URL in enumerator {
+        while let fileURL = autoreleasepool(invoking: { enumerator.nextObject() as? URL }) {
             seen += 1
             if seen > fileLimit { break }
-            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true else { continue }
-            let bytes = values.totalFileAllocatedSize ?? values.fileSize ?? 0
-            if bytes > 0 { total &+= UInt64(bytes) }
+            autoreleasepool {
+                guard let values = try? fileURL.resourceValues(forKeys: keySet),
+                      values.isRegularFile == true else { return }
+                let bytes = values.totalFileAllocatedSize ?? values.fileSize ?? 0
+                if bytes > 0 { total &+= UInt64(bytes) }
+            }
         }
         return total
     }
@@ -330,18 +351,25 @@ enum AppUninstaller {
                 let version = (info?["CFBundleShortVersionString"] as? String) ?? "—"
 
                 var related: [URL] = []
-                let candidateNames = Set([bundleID, name].filter { !$0.isEmpty })
+                let candidateNames = Set([bundleID, name].filter {
+                    !$0.isEmpty && !$0.contains("/") && !$0.contains("..") && $0 != "."
+                })
                 for candidate in candidateNames {
                     for dir in [supportRoot, cachesRoot, logsRoot] {
-                        let target = dir.appendingPathComponent(candidate)
+                        let parentPath = dir.standardizedFileURL.path
+                        let target = dir.appendingPathComponent(candidate).standardizedFileURL
+                        guard target.deletingLastPathComponent().path == parentPath else { continue }
                         if fm.fileExists(atPath: target.path), !related.contains(target) {
                             related.append(target)
                         }
                     }
                 }
-                if !bundleID.isEmpty {
-                    let plist = prefsRoot.appendingPathComponent("\(bundleID).plist")
-                    if fm.fileExists(atPath: plist.path) { related.append(plist) }
+                if !bundleID.isEmpty, !bundleID.contains("/"), !bundleID.contains(".."), bundleID != "." {
+                    let plist = prefsRoot.appendingPathComponent("\(bundleID).plist").standardizedFileURL
+                    if plist.deletingLastPathComponent().path == prefsRoot.standardizedFileURL.path,
+                       fm.fileExists(atPath: plist.path) {
+                        related.append(plist)
+                    }
                 }
 
                 let appSize = shallowOrBoundedSize(url: url, fileLimit: 4_000)
@@ -357,6 +385,7 @@ enum AppUninstaller {
                 ))
             }
         }
+        _ = malloc_zone_pressure_relief(nil, 0)
         return results.sorted { $0.totalSizeBytes > $1.totalSizeBytes }
     }
 
@@ -381,8 +410,9 @@ enum AppUninstaller {
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
         let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        let keySet = Set(keys)
         if !isDir.boolValue {
-            let v = try? url.resourceValues(forKeys: Set(keys))
+            let v = try? url.resourceValues(forKeys: keySet)
             return UInt64(max(0, v?.totalFileAllocatedSize ?? v?.fileSize ?? 0))
         }
         guard let enumerator = fm.enumerator(
@@ -393,13 +423,15 @@ enum AppUninstaller {
         ) else { return 0 }
         var total: UInt64 = 0
         var seen = 0
-        for case let fileURL as URL in enumerator {
+        while let fileURL = autoreleasepool(invoking: { enumerator.nextObject() as? URL }) {
             seen += 1
             if seen > fileLimit { break }
-            guard let v = try? fileURL.resourceValues(forKeys: Set(keys)),
-                  v.isRegularFile == true else { continue }
-            let bytes = v.totalFileAllocatedSize ?? v.fileSize ?? 0
-            if bytes > 0 { total &+= UInt64(bytes) }
+            autoreleasepool {
+                guard let v = try? fileURL.resourceValues(forKeys: keySet),
+                      v.isRegularFile == true else { return }
+                let bytes = v.totalFileAllocatedSize ?? v.fileSize ?? 0
+                if bytes > 0 { total &+= UInt64(bytes) }
+            }
         }
         return total
     }

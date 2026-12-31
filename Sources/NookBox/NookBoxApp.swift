@@ -304,13 +304,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.showCaptureOverlay = { [weak self] image, rect in self?.showCaptureOverlay(image: image, rect: rect) }
         model.closeCaptureOverlay = { [weak self] in
             guard let self else { return }
-            self.screenRegionEditor?.teardown()
+            let editor = self.screenRegionEditor
+            let overlay = self.overlayWindow
             self.screenRegionEditor = nil
-            self.overlayWindow?.orderOut(nil)
-            self.overlayWindow?.contentView = nil
             self.overlayWindow = nil
             self.preparedCapture = nil
             self.closeQRCodeResult()
+            editor?.teardown()
+            if let overlay, overlay !== editor?.window {
+                overlay.alphaValue = 0
+                overlay.orderOut(nil)
+                CATransaction.flush()
+                DispatchQueue.main.async {
+                    overlay.contentView = nil
+                }
+            }
             self.scheduleMemoryTrim()
         }
         model.pinImage = { [weak self] image, rect in self?.pin(image, at: rect) }
@@ -446,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 // A text annotation being typed is its own NSTextView (not a
                 // field editor): it commits on Esc and must keep the key.
                 if let text = active.firstResponder as? NSTextView,
-                   text.isFieldEditor || NativeImageCanvas.isTextAnnotationEditor(text) { return event }
+                   text.isFieldEditor || text.hasMarkedText() || NativeImageCanvas.isTextAnnotationEditor(text) { return event }
                 self.model.closeEditor()
                 return nil
             }
@@ -487,10 +495,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.updater.checkForUpdates(silent: true, retryOnFailure: true)
         }
         refreshUpdateMenuItems()
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
-            LauncherIndex.shared.startMonitoring()
-        }
+        // LauncherIndex is initialized lazily on first Launcher open so quiet
+        // menu-bar launches avoid scanning /Applications and loading ICU Pinyin
+        // data until the user actually invokes the Launcher.
         if model.autoCheckForUpdates {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2))
@@ -522,13 +529,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.updater.checkForUpdatesIfStale(maxAge: 10 * 60, silent: true)
             }
         }
+        let isDemoLaunch = ProcessInfo.processInfo.arguments.contains("--demo")
         if let request = pendingFinderRequest {
             pendingFinderRequest = nil
             handleFinderRequest(request)
-        } else if !FinderActionRequest.isFinderLaunch(ProcessInfo.processInfo.arguments), !launchedAtLogin {
+        } else if isDemoLaunch || (!FinderActionRequest.isFinderLaunch(ProcessInfo.processInfo.arguments)
+                                   && !launchedAtLogin
+                                   && (model.openMainWindowOnLaunch || !model.showsMenuBarIcon)) {
             presentManagedWindow(window, pinned: false)
         }
-        if ProcessInfo.processInfo.arguments.contains("--demo") {
+        if isDemoLaunch {
             model.useDemo()
         }
         scheduleMemoryTrim(delay: .seconds(12))
@@ -740,6 +750,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             launcher.contentView = nil
             self.quickToolReturnApplication = nil
             self.quickToolReturnWindow = nil
+            LauncherIndex.shared.scheduleIdleTrim()
+            self.scheduleMemoryTrim()
         }
     }
 
@@ -828,6 +840,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                self.overlayWindow?.isVisible != true,
                !self.model.isBusy {
                 self.model.releaseIdleImageIfSaved()
+                if self.model.draftImage == nil, let hiddenEditor = self.editorWindow {
+                    hiddenEditor.contentView = nil
+                    self.editorWindow = nil
+                }
             }
             if self.toolboxWindow?.isVisible != true,
                self.pluginWindows[NativePluginID.pdf.rawValue] == nil {
@@ -1282,7 +1298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         pendingAutoPasteTask?.cancel()
-        LauncherIndex.shared.cancelIdleTrim()
+        LauncherIndex.shared.loadIfNeeded()
         dismissActiveCaptureForPanel()
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let front = NSWorkspace.shared.frontmostApplication
@@ -1963,6 +1979,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func applyStatsStatusItemPreferences() {
         systemStatus.autoReleaseMemoryEnabled = model.autoReleaseMemoryEnabled
         systemStatus.autoReleaseMemoryThreshold = model.autoReleaseMemoryThreshold
+        systemStatus.menuBarStatsFormat = model.menuBarStatsFormat
         let shouldShow = model.showMenuBarSystemStats && model.menuBarStatsFormat != .off
         if shouldShow {
             if statsStatusItem == nil {
@@ -2084,7 +2101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ])
 
         let panel = SystemStatusFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 326, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: SystemStatusPopoverView.panelWidth, height: 480),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -2131,8 +2148,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func positionStatusPanel(_ panel: NSPanel, relativeTo button: NSStatusBarButton) {
-        let fitting = statusPanelHosting?.fittingSize ?? NSSize(width: 326, height: 480)
-        let panelSize = NSSize(width: 326, height: max(320, ceil(fitting.height)))
+        let fitting = statusPanelHosting?.fittingSize ?? NSSize(width: SystemStatusPopoverView.panelWidth, height: 480)
+        let panelSize = NSSize(width: SystemStatusPopoverView.panelWidth, height: max(320, ceil(fitting.height)))
 
         let pointer = NSEvent.mouseLocation
         let buttonScreenRect: NSRect? = button.window.map { win in
@@ -2180,7 +2197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let clampedHeight = min(newHeight, max(320, topY - visible.minY - 8))
         guard abs(frame.height - clampedHeight) > 0.5 || abs(frame.maxY - topY) > 0.5 else { return }
-        frame.size.width = 326
+        frame.size.width = SystemStatusPopoverView.panelWidth
         frame.size.height = clampedHeight
         frame.origin.y = max(visible.minY + 8, topY - clampedHeight)
         panel.setFrame(frame, display: true)
@@ -3461,13 +3478,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let text = model.isTextWorkspace
         if text { hideSettingsWindowIfUnpinned() }
+        let hasImageTranslation = text && model.editorMode != .recognition && model.image != nil
         editorWindow.title = model.editorMode == .recognition ? "Trove · \(L("文字识别"))" :
-            (text ? "Trove · \(L("翻译"))" : "Trove · \(L("快速编辑"))")
-        editorWindow.minSize = text ? NSSize(width: model.editorMode == .recognition ? 640 : 620,
+            (hasImageTranslation ? "Trove · \(L("截图翻译"))" :
+                (text ? "Trove · \(L("翻译"))" : "Trove · \(L("快速编辑"))"))
+        editorWindow.minSize = text ? NSSize(width: model.editorMode == .recognition ? 640 : 660,
                                              height: model.editorMode == .recognition ? 460 : 420) :
             NSSize(width: AnnotationToolbar.minimumWidth, height: 400)
-        editorWindow.setContentSize(text ? NSSize(width: model.editorMode == .recognition ? 960 : 860,
-                                                  height: model.editorMode == .recognition ? 620 : 520) :
+        editorWindow.setContentSize(text ? NSSize(width: (model.editorMode == .recognition || hasImageTranslation) ? 940 : 860,
+                                                  height: (model.editorMode == .recognition || hasImageTranslation) ? 600 : 520) :
             NSSize(width: 980, height: 760))
         editorWindow.center()
         presentManagedWindow(editorWindow, pinned: false)
@@ -3728,9 +3747,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             overlayWindow = controller.window
             controller.show()
             if previousEditor?.window !== controller.window { previousEditor?.teardown() }
-            if previousOverlay !== controller.window {
-                previousOverlay?.orderOut(nil)
-                previousOverlay?.contentView = nil
+            if let previousOverlay, previousOverlay !== controller.window,
+               previousOverlay !== previousEditor?.window {
+                previousOverlay.alphaValue = 0
+                previousOverlay.orderOut(nil)
+                CATransaction.flush()
+                DispatchQueue.main.async {
+                    previousOverlay.contentView = nil
+                }
             }
             return
         }

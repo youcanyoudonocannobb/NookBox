@@ -583,6 +583,12 @@ private struct SettingsDetailView: View {
                     }
                 }
                 SettingsSeparator()
+                SettingsToggle(
+                    "启动时打开主窗口",
+                    detail: "关闭后默认静默驻留菜单栏，可显著降低后台内存占用",
+                    isOn: $model.openMainWindowOnLaunch
+                )
+                SettingsSeparator()
                 SettingsToggle("显示菜单栏图标", isOn: $model.showsMenuBarIcon)
                 SettingsSeparator()
                 SettingsRow("菜单栏图标") {

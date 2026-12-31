@@ -51,6 +51,7 @@ struct ImageCanvas: NSViewRepresentable {
     var filledShapes = false
     var lineWidthPoints = AnnotationSizeMetrics.defaultLineWidthPoints
     var numberSizePoints = AnnotationSizeMetrics.defaultNumberSizePoints
+    var nextNumberValue = 1
     var arrowDoubleHeaded = false
     var textFontSize: Double = 20
     var textPresentation: TextPresentation = .plain
@@ -69,6 +70,7 @@ struct ImageCanvas: NSViewRepresentable {
                        resetID: resetID, movesWindow: movesWindow, enabled: enabled,
                        filledShapes: filledShapes, lineWidthPoints: lineWidthPoints,
                        numberSizePoints: numberSizePoints,
+                       nextNumberValue: nextNumberValue,
                        arrowDoubleHeaded: arrowDoubleHeaded, textFontSize: textFontSize,
                        textPresentation: textPresentation, maskStyle: maskStyle,
                        maskSizePoints: maskSizePoints, spotlightStrength: spotlightStrength)
@@ -88,6 +90,11 @@ extension NativeImageCanvas {
         onSelectMark = { [weak model] mark, size in model?.adoptStyle(of: mark, imagePointSize: size) }
         onColorPick = { [weak model] in model?.applyPickedColor($0) }
         onTextFontStep = { [weak model] in model?.stepTextFontSize($0) }
+        model.finishPendingAnnotation = { [weak self] in
+            guard let self, self.window?.isVisible == true, !self.isHiddenOrHasHiddenAncestor else { return }
+            self.applyPendingToolbarStyle()
+            self.commitPendingText()
+        }
         // Both hosts configure the canvas with exactly these model values.
         latestToolbarStyle = { [weak model] in
             guard let model else { return nil }
@@ -95,6 +102,7 @@ extension NativeImageCanvas {
             return CanvasStyle(color: model.markColor, filled: model.fillShapes,
                                lineWidthPoints: model.markLineWidthPoints,
                                numberSizePoints: model.numberSizePoints,
+                               nextNumberValue: model.nextNumberValue,
                                arrowDoubleHeaded: model.arrowDoubleHeaded,
                                textFontSize: model.textFontSize,
                                textPresentation: model.textPresentation,
@@ -110,6 +118,7 @@ private struct CanvasStyle: Equatable {
     var filled: Bool
     var lineWidthPoints: Double
     var numberSizePoints: Double
+    var nextNumberValue: Int
     var arrowDoubleHeaded: Bool
     var textFontSize: Double
     var textPresentation: TextPresentation
@@ -141,6 +150,7 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     private var filledShapes = false
     private var lineWidthPoints = AnnotationSizeMetrics.defaultLineWidthPoints
     private var numberSizePoints = AnnotationSizeMetrics.defaultNumberSizePoints
+    private var nextNumberValue = 1
     private var arrowDoubleHeaded = false
     private var textFontSize: Double = 20
     private var textPresentation = TextPresentation.plain
@@ -190,7 +200,8 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     private var imageRect: CGRect { viewport.imageRect(image: imageSize, viewport: bounds.size) }
     private var currentStyle: CanvasStyle {
         CanvasStyle(color: color, filled: filledShapes, lineWidthPoints: lineWidthPoints,
-                    numberSizePoints: numberSizePoints, arrowDoubleHeaded: arrowDoubleHeaded,
+                    numberSizePoints: numberSizePoints, nextNumberValue: nextNumberValue,
+                    arrowDoubleHeaded: arrowDoubleHeaded,
                     textFontSize: textFontSize, textPresentation: textPresentation,
                     maskStyle: maskStyle, maskSizePoints: maskSizePoints)
     }
@@ -200,6 +211,7 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
                    filledShapes: Bool = false,
                    lineWidthPoints: Double = AnnotationSizeMetrics.defaultLineWidthPoints,
                    numberSizePoints: Double = AnnotationSizeMetrics.defaultNumberSizePoints,
+                   nextNumberValue: Int = 1,
                    arrowDoubleHeaded: Bool = false, textFontSize: Double = 20,
                    textPresentation: TextPresentation = .plain, maskStyle: MaskStyle = .pixel,
                    maskSizePoints: Double = AnnotationSizeMetrics.defaultMaskSizePoints,
@@ -217,6 +229,9 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         if changedImage || self.marks != marks {
             self.image = image
             self.marks = marks
+            if let editing = editingTextMark, !marks.contains(where: { $0.id == editing.id }) {
+                finishText(commit: false)
+            }
             if let selectedMarkID, !marks.contains(where: { $0.id == selectedMarkID }) {
                 self.selectedMarkID = nil
             }
@@ -226,6 +241,7 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         self.filledShapes = filledShapes
         self.lineWidthPoints = lineWidthPoints
         self.numberSizePoints = numberSizePoints
+        self.nextNumberValue = nextNumberValue
         self.arrowDoubleHeaded = arrowDoubleHeaded
         self.textFontSize = textFontSize
         self.textPresentation = textPresentation
@@ -318,6 +334,7 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         filledShapes = style.filled
         lineWidthPoints = style.lineWidthPoints
         numberSizePoints = style.numberSizePoints
+        nextNumberValue = style.nextNumberValue
         arrowDoubleHeaded = style.arrowDoubleHeaded
         textFontSize = style.textFontSize
         textPresentation = style.textPresentation
@@ -328,6 +345,14 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
 
     private func styleDidChange(from old: CanvasStyle, to new: CanvasStyle) {
         if let field = textField {
+            if editingTextMark?.tool == .number {
+                if old.color.uppercased() != new.color.uppercased() {
+                    textColor = new.color
+                    let font = field.font ?? NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .bold)
+                    field.applyNumberBadgeStyle(font: font, badgeColor: NSColor(hex: new.color))
+                }
+                return
+            }
             if old.color.uppercased() != new.color.uppercased() { textColor = new.color }
             if old.textFontSize != new.textFontSize {
                 textFraction = AnnotationSizeMetrics.textFraction(points: new.textFontSize,
@@ -375,6 +400,12 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
             let fraction = AnnotationSizeMetrics.fraction(points: new.numberSizePoints, imageSize: imageSize)
             updated.numberSize = fraction
             updated.lineWidth = fraction
+        }
+        if old.nextNumberValue != new.nextNumberValue, mark.tool == .number {
+            let nextText = String(new.nextNumberValue)
+            if updated.text != nextText {
+                updated.text = nextText
+            }
         }
         if old.arrowDoubleHeaded != new.arrowDoubleHeaded, mark.tool == .arrow,
            (mark.arrowDoubleHeaded == true) != new.arrowDoubleHeaded {
@@ -458,6 +489,7 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
                        modifiers: NSEvent.ModifierFlags = []) -> PointerTarget {
         // The open text box handles its own pointer (caret, ⌘-drag hand).
         if textField != nil, textField!.frame.insetBy(dx: -6, dy: -6).contains(point) { return .tool }
+        if isSpaceDragHeld || modifiers.contains(.option) { return .tool }
         guard grabsExistingMarks(modifiers), let mark = hitMark(at: point) else { return .tool }
         return pointerTarget(on: mark, handle: handleIndex(for: mark, at: point, in: imageRect))
     }
@@ -512,10 +544,18 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
 
     func cursor(for target: PointerTarget) -> NSCursor {
         switch target {
-        case .tool: return tool == .pointer ? .openHand : (tool == .text ? .iBeam : .crosshair)
+        case .tool:
+            if tool == .pointer || currentModifiers.contains(.option) || isSpaceDragHeld {
+                return .openHand
+            }
+            return tool == .text ? .iBeam : .crosshair
         case .mark: return .openHand
         case .handle(let position): return .frameResize(position: position, directions: .all)
         }
+    }
+
+    private var isSpaceDragHeld: Bool {
+        textField == nil && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(49))
     }
 
     /// Whether a click here reaches the canvas itself, rather than the
@@ -549,7 +589,16 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     /// Shows the pointer for what a click at this point would do. Points that
     /// another view receives keep that view's pointer.
     private func updatePointer(at point: CGPoint) {
-        guard receivesClicks(at: point) else { return }
+        guard bounds.contains(point), receivesClicks(at: point) else {
+            if shownPointerTarget != nil {
+                shownPointerTarget = nil
+                window?.invalidateCursorRects(for: self)
+                if !inPlace {
+                    NSCursor.arrow.set()
+                }
+            }
+            return
+        }
         let target = pointerTarget(at: point, modifiers: currentModifiers)
         // Set it directly as well: cursor rects only work in the key window,
         // and a toolbar style popover is often key while editing.
@@ -581,6 +630,9 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     override func mouseExited(with event: NSEvent) {
         shownPointerTarget = nil
         window?.invalidateCursorRects(for: self)
+        if !isMovingSelection && editingMark == nil && draft == nil {
+            NSCursor.arrow.set()
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -883,12 +935,17 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
             return
         }
 
-        if grabsExistingMarks(event.modifierFlags), let hit = hitMark(at: point) {
+        let previousSelectedMark = selectedMarkID.flatMap { id in marks.first { $0.id == id } }
+        if grabsExistingMarks(event.modifierFlags), !isSpaceDragHeld, let hit = hitMark(at: point) {
             // Existing annotations take precedence over creating another mark.
             // This lets users drag immediately after drawing, even while the
             // drawing tool is still selected.
             if event.clickCount >= 2, hit.tool == .text {
                 beginEditingText(hit)
+                return
+            }
+            if event.clickCount >= 2, hit.tool == .number {
+                beginEditingNumber(hit)
                 return
             }
             selectedMarkID = hit.id
@@ -903,8 +960,9 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
             needsDisplay = true
         }
 
-        if tool == .pointer || event.modifierFlags.contains(.option) {
+        if tool == .pointer || event.modifierFlags.contains(.option) || isSpaceDragHeld {
             if inPlace && tool == .pointer && enabled && event.clickCount == 2 &&
+               !isSpaceDragHeld &&
                event.modifierFlags.intersection([.option, .command, .control, .shift]).isEmpty {
                 onDoubleClickEmpty?()
                 return
@@ -913,7 +971,7 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
                 isMovingSelection = true
                 NSCursor.closedHand.set()
                 onSelectionDrag?(event, .began)
-            } else if movesWindow && (viewport.zoom <= 1.001 || event.modifierFlags.contains(.option)) {
+            } else if movesWindow && (viewport.zoom <= 1.001 || event.modifierFlags.contains(.option) || isSpaceDragHeld) {
                 window?.performDrag(with: event)
             } else {
                 isPanning = true
@@ -924,12 +982,20 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         guard enabled else { return }
         if tool == .text { beginText(at: point); return }
         if tool == .number {
-            // Continue after the highest number so deleting a marker never
-            // produces a duplicate.
-            let next = (marks.filter { $0.tool == .number }
-                .compactMap { Int($0.text ?? "") }.max() ?? 0) + 1
+            let existingNumbers = Set(marks.filter { $0.tool == .number }.compactMap { Int($0.text ?? "") })
+            let stampValue: Int
+            if previousSelectedMark?.tool == .number, existingNumbers.contains(nextNumberValue) {
+                stampValue = min(AnnotationSizeMetrics.numberValueRange.upperBound,
+                                 (existingNumbers.max() ?? 0) + 1)
+            } else {
+                stampValue = nextNumberValue
+            }
+            // Advance local mirror synchronously before `onMark` so the
+            // resulting model refresh never restyles the newly stamped badge.
+            nextNumberValue = min(AnnotationSizeMetrics.numberValueRange.upperBound,
+                                  max(AnnotationSizeMetrics.numberValueRange.lowerBound, stampValue + 1))
             let mark = Mark(tool: .number, points: [normalized(point)], colorHex: color,
-                            filled: nil, text: String(next), fontSize: nil,
+                            filled: nil, text: String(stampValue), fontSize: nil,
                             lineWidth: AnnotationSizeMetrics.fraction(
                                 points: numberSizePoints, imageSize: imagePointSize),
                             numberSize: AnnotationSizeMetrics.fraction(
@@ -1093,6 +1159,15 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { cancelOperation(nil); return }
+        if event.keyCode == 49, textField == nil, inPlace,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            if let window {
+                let pt = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                if bounds.contains(pt) { updatePointer(at: pt) }
+            }
+            super.keyDown(with: event)
+            return
+        }
         let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
         if plain, enabled, textField == nil, let selectedMarkID,
            let mark = marks.first(where: { $0.id == selectedMarkID }) {
@@ -1115,6 +1190,16 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
             }
         }
         super.keyDown(with: event)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49, textField == nil, inPlace {
+            if let window {
+                let pt = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                if bounds.contains(pt) { updatePointer(at: pt) }
+            }
+        }
+        super.keyUp(with: event)
     }
 
     /// Moves the selected mark by whole image points. Holding the key is one
@@ -1161,6 +1246,7 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else {
+            shownPointerTarget = nil
             Self.popoverKeyTargets.remove(self)
             if Self.popoverKeyTargets.allObjects.isEmpty, let monitor = Self.popoverKeyMonitor {
                 NSEvent.removeMonitor(monitor)
@@ -1209,6 +1295,11 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     }
 
     private static func forwardPopoverKey(_ event: NSEvent) -> Bool {
+        if popoverKeyTargets.allObjects.isEmpty, let monitor = popoverKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            popoverKeyMonitor = nil
+            return false
+        }
         guard let source = event.window, let parent = source.parent,
               NSStringFromClass(type(of: source)).contains("Popover"),
               let canvas = popoverKeyTargets.allObjects.first(where: {
@@ -1262,6 +1353,43 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         rerender()
         openTextField(anchor: anchor, text: mark.text ?? "")
         // The text is now being typed into, so the pointer says so at once.
+        if window != nil { NSCursor.iBeam.set() }
+        needsDisplay = true
+    }
+
+    /// Double-clicking a number badge opens a compact high-contrast pill editor
+    /// right over the badge so the user can change its number directly on canvas.
+    private func beginEditingNumber(_ mark: Mark) {
+        guard let anchor = mark.points.first else { return }
+        editingTextMark = mark
+        selectedMarkID = mark.id
+        textColor = mark.colorHex
+        fieldPresentation = .highlighted
+        rerender()
+        let center = imagePoint(anchor, in: imageRect)
+        let radius = max(14, numberRadius(for: mark, in: imageRect))
+        let width = max(radius * 2.8, 56)
+        let height = max(radius * 2.1, 32)
+        let rect = imageRect
+        let originX = min(max(rect.minX + 2, center.x - width / 2), max(rect.minX + 2, rect.maxX - width - 2))
+        let originY = min(max(rect.minY + 2, center.y - height / 2), max(rect.minY + 2, rect.maxY - height - 2))
+        let field = CanvasAnnotationTextField()
+        field.frame = CGRect(x: originX, y: originY, width: width, height: height)
+        field.textContainer?.widthTracksTextView = true
+        field.textContainer?.containerSize = CGSize(width: width - 10, height: height)
+        field.string = mark.text ?? "1"
+        field.placeholder = "1"
+        field.delegate = self
+        let fontSize = max(13, min(22, radius * 0.95))
+        let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold)
+        field.applyNumberBadgeStyle(font: font, badgeColor: NSColor(hex: mark.colorHex))
+        let lineHeight = ceil(font.ascender - font.descender + font.leading)
+        field.textContainerInset = NSSize(width: 5, height: max(2, floor((height - lineHeight) * 0.5)))
+        textAnchor = anchor
+        textField = field
+        addSubview(field)
+        window?.makeFirstResponder(field)
+        field.setSelectedRange(NSRange(location: 0, length: (field.string as NSString).length))
         if window != nil { NSCursor.iBeam.set() }
         needsDisplay = true
     }
@@ -1358,11 +1486,40 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
         // shortcuts keep working right after the text is committed.
         if window?.firstResponder === field { window?.makeFirstResponder(self) }
         field.removeFromSuperview()
+        if let window {
+            let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if bounds.contains(local), receivesClicks(at: local) {
+                updatePointer(at: local)
+            } else {
+                shownPointerTarget = nil
+                NSCursor.arrow.set()
+            }
+        }
         needsDisplay = true
         let anchor = textAnchor
         textAnchor = nil
         if let original = editingTextMark {
             editingTextMark = nil
+            if original.tool == .number {
+                if commit, !value.isEmpty {
+                    let clean = String(value.prefix(4))
+                    var updated = original
+                    updated.text = clean
+                    if !textColor.isEmpty, textColor.uppercased() != original.colorHex.uppercased() {
+                        updated.colorHex = textColor
+                    }
+                    replaceLocally(updated)
+                    if updated != original {
+                        publishEdit(updated)
+                        let size = imagePointSize
+                        publish { $0.onSelectMark?(updated, size) }
+                    }
+                } else {
+                    rerender()
+                }
+                needsDisplay = true
+                return
+            }
             if commit, value.isEmpty {
                 // Clearing the text removes the annotation.
                 marks.removeAll { $0.id == original.id }
@@ -1404,13 +1561,13 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
     /// Typing keeps the box fitted to the text; the committed mark reserves
     /// a line after a trailing newline, so the editor does too.
     func textDidChange(_ notification: Notification) {
-        if let textField { resizeTextField(textField) }
+        if let textField, editingTextMark?.tool != .number { resizeTextField(textField) }
     }
 
     /// Input methods move the selection while composing, without a text
     /// change: follow it so the box grows at the same time.
     func textViewDidChangeSelection(_ notification: Notification) {
-        if let textField { resizeTextField(textField) }
+        if let textField, editingTextMark?.tool != .number { resizeTextField(textField) }
     }
 
     /// Esc commits the text (as in Kitty Tools) instead of throwing it away;
@@ -1422,6 +1579,11 @@ final class NativeImageCanvas: NSView, NSTextViewDelegate {
             window?.makeFirstResponder(self)
             return true
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            if editingTextMark?.tool == .number {
+                finishText(commit: true)
+                window?.makeFirstResponder(self)
+                return true
+            }
             // Return inserts a line; only an unmodified Return would commit.
             let flags = NSApp.currentEvent?.modifierFlags.intersection([.command, .option]) ?? []
             if !flags.isEmpty {
@@ -1447,6 +1609,24 @@ private final class CanvasAnnotationTextField: NSTextView {
     var onCommandDrag: ((NSEvent, CGPoint) -> Void)?
     private var commandDragStart: CGPoint?
     private var plateColor: NSColor?
+    private var solidBadgeColor: NSColor?
+    private var cursorTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let cursorTrackingArea { removeTrackingArea(cursorTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInActiveApp, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
+    override func resetCursorRects() {
+        discardCursorRects()
+    }
 
     init() {
         let storage = NSTextStorage()
@@ -1482,6 +1662,7 @@ private final class CanvasAnnotationTextField: NSTextView {
     /// Applies the mark's typography and decoration. The typing attributes
     /// carry them, so newly typed characters pick the same look up at once.
     func applyStyle(font: NSFont, color: NSColor, presentation: TextPresentation) {
+        solidBadgeColor = nil
         typingAttributes = AnnotationTextStyle.attributes(
             font: font, color: color, presentation: presentation
         )
@@ -1495,11 +1676,60 @@ private final class CanvasAnnotationTextField: NSTextView {
         needsDisplay = true
     }
 
+    /// Solid high-contrast pill styling for inline editing of a sequence number badge.
+    func applyNumberBadgeStyle(font: NSFont, badgeColor: NSColor) {
+        plateColor = nil
+        solidBadgeColor = badgeColor
+        let srgb = badgeColor.usingColorSpace(.sRGB) ?? badgeColor
+        let luminance = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
+        let isLightBadge = luminance > 0.72
+        let foreground: NSColor = isLightBadge
+            ? NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
+            : .white
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        typingAttributes = [
+            .font: font,
+            .foregroundColor: foreground,
+            .paragraphStyle: paragraph
+        ]
+        insertionPointColor = foreground
+        selectedTextAttributes = [
+            .backgroundColor: isLightBadge
+                ? SelectionChrome.accent.withAlphaComponent(0.28)
+                : NSColor.black.withAlphaComponent(0.32),
+            .foregroundColor: foreground
+        ]
+        let length = textStorage?.length ?? 0
+        if length > 0 {
+            textStorage?.setAttributes(typingAttributes, range: NSRange(location: 0, length: length))
+        }
+        needsDisplay = true
+    }
+
     /// The plate is drawn (not a sublayer, which would sit on top of the
     /// text in a layer-backed view) and hugs the text exactly like the
     /// committed background does.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        if let solidBadgeColor {
+            let pillRect = bounds.insetBy(dx: 1.5, dy: 1.5)
+            let radius = pillRect.height * 0.5
+            let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+            shadow.shadowBlurRadius = 6
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.set()
+            solidBadgeColor.setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.white.withAlphaComponent(0.96).setStroke()
+            path.lineWidth = 2.0
+            path.stroke()
+            return
+        }
         guard let plateColor, let font, let glyph = layoutManager, let container = textContainer else { return }
         let used = glyph.usedRect(for: container)
         let padding = max(3, font.pointSize * 0.2)
@@ -1561,15 +1791,20 @@ private final class CanvasAnnotationTextField: NSTextView {
         if event.modifierFlags.contains(.command) {
             NSCursor.openHand.set()
         } else {
-            super.mouseMoved(with: event)
+            NSCursor.iBeam.set()
         }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
+        super.mouseExited(with: event)
     }
 
     override func cursorUpdate(with event: NSEvent) {
         if event.modifierFlags.contains(.command) {
             NSCursor.openHand.set()
         } else {
-            super.cursorUpdate(with: event)
+            NSCursor.iBeam.set()
         }
     }
 
@@ -1581,8 +1816,7 @@ private final class CanvasAnnotationTextField: NSTextView {
         if event.modifierFlags.contains(.command) {
             NSCursor.openHand.set()
         } else {
-            resetCursorRects()
-            window?.invalidateCursorRects(for: self)
+            NSCursor.iBeam.set()
         }
     }
 

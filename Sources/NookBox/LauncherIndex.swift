@@ -45,6 +45,7 @@ final class LauncherIndex: ObservableObject {
     private var watchedDirectoryPaths: Set<String> = []
     private var watcherDebounceTask: Task<Void, Never>?
     private var idleTrimTask: Task<Void, Never>?
+    private var localFilesTask: Task<Void, Never>?
     private var isLoadingFiles = false
     private var lastLocalFilesScan: Date?
 
@@ -197,6 +198,9 @@ final class LauncherIndex: ObservableObject {
         idleTrimTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard !Task.isCancelled, let self else { return }
+            self.localFilesTask?.cancel()
+            self.localFilesTask = nil
+            self.isLoadingFiles = false
             if !self.localFiles.isEmpty {
                 self.localFiles.removeAll(keepingCapacity: false)
                 self.lastLocalFilesScan = nil
@@ -208,7 +212,6 @@ final class LauncherIndex: ObservableObject {
     func loadIfNeeded() {
         cancelIdleTrim()
         startMonitoring()
-        refreshApplicationsIfNeeded()
         refreshLocalFilesIfNeeded()
     }
 
@@ -223,7 +226,9 @@ final class LauncherIndex: ObservableObject {
         guard force || applications.isEmpty || signatureChanged || stale else { return }
 
         if isLoading {
-            pendingApplicationRescan = true
+            if force || signatureChanged {
+                pendingApplicationRescan = true
+            }
             return
         }
         isLoading = true
@@ -256,12 +261,16 @@ final class LauncherIndex: ObservableObject {
             return
         }
         isLoadingFiles = true
-        Task.detached(priority: .utility) {
+        localFilesTask?.cancel()
+        localFilesTask = Task.detached(priority: .utility) {
             let entries = Self.scanPrimaryUserFiles()
+            guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard !Task.isCancelled else { return }
                 self.localFiles = entries
                 self.lastLocalFilesScan = Date()
                 self.isLoadingFiles = false
+                self.localFilesTask = nil
             }
         }
     }

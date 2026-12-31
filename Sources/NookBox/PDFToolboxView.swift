@@ -731,7 +731,7 @@ struct PDFToolboxView: View {
         Binding(
             get: { Color(hex: draftColorHex) },
             set: { newColor in
-                let nsColor = NSColor(newColor).usingColorSpace(.sRGB) ?? .black
+                guard let nsColor = NSColor(newColor).usingColorSpace(.sRGB) else { return }
                 let r = Int((min(max(nsColor.redComponent, 0), 1) * 255).rounded())
                 let g = Int((min(max(nsColor.greenComponent, 0), 1) * 255).rounded())
                 let b = Int((min(max(nsColor.blueComponent, 0), 1) * 255).rounded())
