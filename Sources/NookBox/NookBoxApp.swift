@@ -129,8 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
               SecCodeCopyDesignatedRequirement(finderExtension, [], &requirement) == errSecSuccess else { return nil }
         return requirement
     }()
-    private var window: NSWindow!
+    private var window: NSWindow?
     private var editorWindow: NSWindow!
+    private var didFinishLaunching = false
     private var statusItem: NSStatusItem!
     private var statsStatusItem: NSStatusItem?
     private var statusPanel: NSPanel?
@@ -183,6 +184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var regionAction: Task<Void, Never>?
     private var silentOCRTask: Task<Void, Never>?
     private var memoryTrimTask: Task<Void, Never>?
+    private var idleMemoryWatchdogTimer: Timer?
+    private let launchedAt = ContinuousClock.now
     private let ocrToast = OCRToastController()
     private var recordingDraftStore: RecordingDraftStore?
     private var recordingStartup: Task<Void, Never>?
@@ -271,27 +274,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 duration: .milliseconds(isWarning ? 3200 : 2200)
             )
         }
+        URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0)
         NSApp.appearance = model.appearanceMode.nsAppearance
         makeMenu()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.title = "Trove"
-        window.toolbar = nil
-        window.tabbingMode = .disallowed
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.titlebarSeparatorStyle = .none
-        window.isMovableByWindowBackground = true
-        window.appearance = model.appearanceMode.nsAppearance
-        window.backgroundColor = Palette.nsWindowBackground
-        window.contentMinSize = NSSize(width: 740, height: 540)
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.center()
-        window.setFrameAutosaveName("NookBoxSettingsV4")
-        self.window = window
-        applyWindowPinState(window, pinned: false)
+        didFinishLaunching = true
         model.showWindow = { [weak self] in self?.showWorkspace() }
         model.showEditor = { [weak self] in self?.showEditorWindow() }
         model.showWorkspace = { [weak self] in self?.showWorkspace() }
@@ -389,6 +375,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.dispatchHotkey(id: matchedID)
                 return nil
             }
+            // In-place screenshot annotation shortcuts (`⌘Z`, `⇧⌘Z`/`⌘Y`, `⌘C`, `⌘S`):
+            // intercept directly when the capture overlay is visible and no text editor
+            // owns focus so `NSApp.mainMenu` or open style popovers never swallow them.
+            if self.screenRegionEditor?.window.isVisible == true || self.overlayWindow?.isVisible == true,
+               !(NSApp.keyWindow?.firstResponder is NSText),
+               !self.model.isBusy {
+                let cmdFlags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                if cmdFlags == .command {
+                    switch event.keyCode {
+                    case 6: // ⌘Z
+                        self.model.undo()
+                        return nil
+                    case 16: // ⌘Y
+                        self.model.redo()
+                        return nil
+                    case 8: // ⌘C
+                        if self.screenRegionEditor?.window.isVisible == true {
+                            self.model.confirmDraft()
+                            return nil
+                        }
+                    case 1: // ⌘S
+                        self.model.exportImage()
+                        return nil
+                    default:
+                        break
+                    }
+                } else if cmdFlags == [.command, .shift], event.keyCode == 6 { // ⇧⌘Z
+                    self.model.redo()
+                    return nil
+                }
+            }
             if event.keyCode == 53, self.finderActions.cancel(in: event.window) { return nil }
             if event.keyCode == 53, self.screenColorPicker.isActive {
                 self.screenColorPicker.cancel(notify: true)
@@ -460,13 +477,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return event
         }
+        let isSilentMemoryReset = ProcessInfo.processInfo.arguments.contains(AppRelauncher.silentRelaunchFlag)
+        let savedPasteboardChange: Int?
+        if isSilentMemoryReset,
+           let storedChange = UserDefaults.standard.object(forKey: ClipboardHistory.silentResetChangeCountKey) as? Int {
+            savedPasteboardChange = storedChange
+            UserDefaults.standard.removeObject(forKey: ClipboardHistory.silentResetChangeCountKey)
+        } else {
+            savedPasteboardChange = nil
+        }
         setupStatusItem()
         model.refreshLaunchAtLoginState()
         setupHotkeys()
         model.hotkeysChanged = { [weak self] in self?.rebindHotkeys() }
         model.hotkeyCaptureChanged = { [weak self] token, active in self?.setHotkeyCaptureActive(token: token, active: active) }
+        model.idleMemoryPreferencesChanged = { [weak self] in
+            self?.scheduleMemoryTrim(delay: .seconds(5))
+        }
         if clipboard.monitorsSystem {
-            clipboard.start()
+            clipboard.start(skipInitialCaptureIfUnchangedFrom: savedPasteboardChange)
         }
         syncNativePluginStatesOnLaunch()
         clipboardMonitorsCancellable = clipboard.$monitorsSystem
@@ -502,7 +531,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, self.model.autoCheckForUpdates else { return }
-                self.updater.checkForUpdates(silent: true, retryOnFailure: true)
+                if isSilentMemoryReset {
+                    self.updater.checkForUpdatesIfStale(maxAge: 30 * 60, silent: true)
+                } else {
+                    self.updater.checkForUpdates(silent: true, retryOnFailure: true)
+                }
             }
         }
         // Re-check quietly every 30 minutes using HTTP ETag (304 costs zero
@@ -533,14 +566,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let request = pendingFinderRequest {
             pendingFinderRequest = nil
             handleFinderRequest(request)
-        } else if isDemoLaunch || (!FinderActionRequest.isFinderLaunch(ProcessInfo.processInfo.arguments)
+        } else if isDemoLaunch || (!isSilentMemoryReset
+                                   && !FinderActionRequest.isFinderLaunch(ProcessInfo.processInfo.arguments)
                                    && !launchedAtLogin
                                    && (model.openMainWindowOnLaunch || !model.showsMenuBarIcon)) {
-            presentManagedWindow(window, pinned: false)
+            showWorkspace()
         }
         if isDemoLaunch {
             model.useDemo()
         }
+        let watchdog = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.performSilentMemoryResetIfEligible()
+            }
+        }
+        watchdog.tolerance = 15
+        RunLoop.main.add(watchdog, forMode: .common)
+        idleMemoryWatchdogTimer = watchdog
         scheduleMemoryTrim(delay: .seconds(12))
     }
 
@@ -559,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let request = urls.lazy.compactMap(FinderActionRequest.init(url:)).first,
               isFinderExtensionSender() else { return }
-        if window == nil { pendingFinderRequest = request }
+        if !didFinishLaunching { pendingFinderRequest = request }
         else { handleFinderRequest(request) }
     }
 
@@ -602,6 +644,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         clipboard.stop()
         pendingAutoPasteTask?.cancel()
         memoryTrimTask?.cancel()
+        idleMemoryWatchdogTimer?.invalidate()
+        idleMemoryWatchdogTimer = nil
         regionAction?.cancel()
         silentOCRTask?.cancel()
         silentOCRTask = nil
@@ -680,8 +724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillResignActive(_ notification: Notification) {
         forceEndHotkeyCapture()
-        quickToolWindow?.orderOut(nil)
-        quickToolWindow?.contentView = nil
+        teardownQuickToolWindow()
         if selectionTranslationPanel?.isVisible == true,
            CaptureSelectionGeometry.shouldDismissSelectionTranslation(
                isPinned: model.selectionTranslationPinned,
@@ -746,8 +789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                   ),
                   let launcher = self.quickToolWindow, launcher.isVisible,
                   let key = NSApp.keyWindow, !Self.window(key, belongsTo: launcher) else { return }
-            launcher.orderOut(nil)
-            launcher.contentView = nil
+            self.teardownQuickToolWindow()
             self.quickToolReturnApplication = nil
             self.quickToolReturnWindow = nil
             LauncherIndex.shared.scheduleIdleTrim()
@@ -785,7 +827,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func showWorkspace() {
-        presentManagedWindow(window, pinned: false)
+        let target = ensureSettingsWindow()
+        presentManagedWindow(target, pinned: false)
     }
 
     private func hideSettingsWindowIfUnpinned() {
@@ -799,8 +842,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    private func ensureSettingsWindow() -> NSWindow {
+        if let existing = window { return existing }
+        let created = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        created.title = "Trove"
+        created.toolbar = nil
+        created.tabbingMode = .disallowed
+        created.titlebarAppearsTransparent = true
+        created.titleVisibility = .hidden
+        created.titlebarSeparatorStyle = .none
+        created.isMovableByWindowBackground = true
+        created.appearance = model.appearanceMode.nsAppearance
+        created.backgroundColor = Palette.nsWindowBackground
+        created.contentMinSize = NSSize(width: 740, height: 540)
+        created.isReleasedWhenClosed = false
+        created.delegate = self
+        created.center()
+        created.setFrameAutosaveName("NookBoxSettingsV4")
+        applyWindowPinState(created, pinned: false)
+        self.window = created
+        return created
+    }
+
     private func ensureSettingsWindowContent() {
-        guard let window, window.contentViewController == nil else { return }
+        let window = ensureSettingsWindow()
+        guard window.contentViewController == nil else { return }
         let savedFrame = window.frame
         window.contentViewController = settingsContentController(
             rootView: SettingsView(
@@ -827,7 +898,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func releaseSettingsWindowContent() {
         guard let window, !window.isVisible, window.attachedSheet == nil else { return }
+        window.saveFrame(usingName: "NookBoxSettingsV4")
+        window.delegate = nil
         window.contentViewController = nil
+        window.orderOut(nil)
+        self.window = nil
         scheduleMemoryTrim()
     }
 
@@ -852,11 +927,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if self.clipboardWindow?.isVisible != true {
                 self.clipboard.clearPreviewCache()
             }
-            Task.detached(priority: .utility) {
+            // Pass 1: relieve all registered malloc zones (Default, AttributeGraph, QuartzCore, etc.).
+            await Task.detached(priority: .utility) {
                 URLCache.shared.removeAllCachedResponses()
-                _ = malloc_zone_pressure_relief(nil, 0)
-            }
+                MemoryReclaimer.relieveAllMallocZones()
+            }.value
+
+            // Pass 2 (+8s): catch deferred NSWindow / CATransaction / Malloc Large (empty)
+            // pages freed after the first runloop/compositor drain completes.
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) {
+                URLCache.shared.removeAllCachedResponses()
+                MemoryReclaimer.relieveAllMallocZones()
+            }.value
+
+            // Pass 3 (+35s -> 45s total idle after window close): only reset if
+            // physical footprint still exceeds 45 MB AND the user has not touched
+            // keyboard/mouse/trackpad for >= 45s, so a reset can NEVER collide
+            // with an active screenshot hotkey press.
+            do { try await Task.sleep(for: .seconds(35)) } catch { return }
+            guard !Task.isCancelled else { return }
             self.memoryTrimTask = nil
+            self.performSilentMemoryResetIfEligible()
+        }
+    }
+
+    private func canPerformSilentMemoryReset() -> Bool {
+        guard model.autoResetHighMemoryOnIdle,
+              !isRestarting,
+              !ProcessInfo.processInfo.arguments.contains("--demo"),
+              Bundle.main.bundleURL.pathExtension == "app",
+              ContinuousClock.now - launchedAt >= .seconds(15) else {
+            return false
+        }
+        // Never interrupt any visible window, floating panel, popover, sheet, or pinned image.
+        guard openManagedWindows.isEmpty,
+              window?.isVisible != true,
+              window?.attachedSheet == nil,
+              editorWindow?.isVisible != true,
+              model.draftImage == nil,
+              !model.isBusy,
+              model.activity == nil,
+              toolboxWindow?.isVisible != true,
+              clipboardWindow?.isVisible != true,
+              clipboardImagePickHandler == nil,
+              quickActionsWindow?.isVisible != true,
+              quickToolWindow?.isVisible != true,
+              statusPanel?.isVisible != true,
+              selectionTranslationPanel?.isVisible != true,
+              qrCodePanel?.isVisible != true,
+              overlayWindow?.isVisible != true,
+              screenRegionEditor == nil,
+              pluginWindows.values.allSatisfy({ !$0.isVisible }),
+              pinnedWindows.isEmpty,
+              finderActions.window?.isVisible != true,
+              finderActions.pendingFileOperation == nil,
+              !desktopOrganizer.isBoardVisible,
+              !dockPreview.isPreviewVisible,
+              colorToastPanel?.isVisible != true else {
+            return false
+        }
+        // Never interrupt active captures, recordings, keep-awake assertions, or background jobs.
+        guard captureController?.isActive != true,
+              recorder == nil,
+              recordingStartup == nil,
+              recordingSession == nil,
+              recordingClipboardTask == nil,
+              recordingWindow?.isVisible != true,
+              scrollCapture == nil,
+              scrollPanel?.isVisible != true,
+              !screenColorPicker.isActive,
+              regionAction == nil,
+              silentOCRTask == nil,
+              selectionReadTask == nil,
+              pendingAutoPasteTask == nil,
+              !hotkeyCaptureState.isCapturing,
+              !updater.isBusy,
+              !systemStatus.isKeepAwakeActive,
+              !systemStatus.isCleaning,
+              !systemStatus.isOptimizingMemory,
+              !systemStatus.isApplyingFanMode,
+              !systemStatus.isUpdatingWiFi,
+              !systemStatus.isUpdatingBluetooth,
+              !systemStatus.isUpdatingLidSleep,
+              !clipboard.hasActiveCaptureInFlight else {
+            return false
+        }
+        // Require genuine user HID inactivity (>= 45s without keyboard/mouse/trackpad
+        // input) so silent reset never fires while the user is actively working or
+        // about to press a screenshot shortcut.
+        let hidIdleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
+        guard hidIdleSeconds >= 45.0 else {
+            return false
+        }
+        return MemoryReclaimer.currentPhysicalFootprintBytes() > MemoryReclaimer.defaultIdleResetThresholdBytes
+    }
+
+    private func performSilentMemoryResetIfEligible() {
+        guard canPerformSilentMemoryReset() else { return }
+        isRestarting = true
+        model.persistCurrent()
+        UserDefaults.standard.set(NSPasteboard.general.changeCount, forKey: ClipboardHistory.silentResetChangeCountKey)
+        UserDefaults.standard.synchronize()
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        do {
+            try AppRelauncher.startSilent(
+                bundleURL: Bundle.main.bundleURL,
+                parentPID: ProcessInfo.processInfo.processIdentifier
+            )
+            NSApp.terminate(nil)
+        } catch {
+            isRestarting = false
         }
     }
 
@@ -1477,14 +1659,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.setFrame(targetFrame, display: true)
     }
 
+    private func teardownQuickToolWindow() {
+        guard let panel = quickToolWindow else { return }
+        panel.delegate = nil
+        panel.orderOut(nil)
+        panel.contentView = nil
+        quickToolWindow = nil
+    }
+
     private func closeQuickToolWindow(restoringFocus: Bool = true) {
         let returnWindow = quickToolReturnWindow
         let returnApplication = quickToolReturnApplication
         quickToolReturnApplication = nil
         quickToolReturnWindow = nil
         if restoringFocus { restoreFocus(to: returnWindow, or: returnApplication) }
-        quickToolWindow?.orderOut(nil)
-        quickToolWindow?.contentView = nil
+        teardownQuickToolWindow()
         LauncherIndex.shared.scheduleIdleTrim()
         hideSettingsWindowIfUnpinned()
         scheduleMemoryTrim()
@@ -1811,7 +2000,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !isRestarting else { return }
         isRestarting = true
         model.showsPermissionHelp = false
-        if let sheet = window?.attachedSheet { window.endSheet(sheet) }
+        if let sheet = window?.attachedSheet { window?.endSheet(sheet) }
         Task { @MainActor in
             // Let SwiftUI finish dismissing the sheet before requesting application termination.
             try? await Task.sleep(for: .milliseconds(200))
@@ -1945,7 +2134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.autosaveName = "dev.nookbox.statusItem.main"
-        statusMenu = makeStatusMenu()
+        statusMenu = nil
         statusItem.menu = nil
         statusItem.button?.target = self
         statusItem.button?.action = #selector(toggleStatusMenu)
@@ -2029,7 +2218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.showWorkspace()
             },
             onOpenToolsMenu: { [weak self] anchor in
-                guard let self, let menu = self.statusMenu else { return }
+                guard let self else { return }
+                let menu = self.ensureStatusMenu()
                 self.refreshMenuBarCollapseMenuItem()
                 if let panel = self.statusPanel, let contentView = panel.contentView {
                     // Drop the menu cleanly 6pt BELOW the panel's bottom edge
@@ -2289,7 +2479,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func toggleStatusPopoverFromStatsItem() {
         guard let button = statsStatusItem?.button else { return }
-        if isContextMenuClick(NSApp.currentEvent), let menu = statusMenu {
+        if isContextMenuClick(NSApp.currentEvent) {
+            let menu = ensureStatusMenu()
             closeStatusPanel()
             refreshMenuBarCollapseMenuItem()
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
@@ -2403,10 +2594,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             autoCollapseSeconds: model.menuBarAutoCollapseSeconds
         )
         pluginManager.syncExternalNativeState(.menuBarCollapse, enabled: model.menuBarCollapseEnabled)
-        if statusItem != nil {
-            statusMenu = makeStatusMenu()
-        }
+        invalidateStatusMenu()
         refreshMenuBarCollapseMenuItem()
+    }
+
+    private func invalidateStatusMenu() {
+        statusMenu = nil
+        statusUpdateMenuItem = nil
+        menuBarCollapseMenuItem = nil
+    }
+
+    private func ensureStatusMenu() -> NSMenu {
+        if let existing = statusMenu { return existing }
+        let menu = makeStatusMenu()
+        statusMenu = menu
+        return menu
     }
 
     private func refreshMenuBarCollapseMenuItem() {
@@ -2656,7 +2858,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func toggleStatusMenu() {
-        guard let menu = statusMenu, let button = statusItem.button else { return }
+        guard let button = statusItem.button else { return }
         let event = NSApp.currentEvent
         if menuBarCollapse.usesInlineChevron, clickHitsCollapseArrow(button, event: event) {
             if isContextMenuClick(event) {
@@ -2667,6 +2869,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         if isContextMenuClick(event) {
+            let menu = ensureStatusMenu()
             closeStatusPanel()
             refreshMenuBarCollapseMenuItem()
             if model.autoCheckForUpdates {
@@ -2718,7 +2921,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         finderActions.publishSettings()
         makeMenu()
         if statusItem != nil {
-            statusMenu = makeStatusMenu()
+            invalidateStatusMenu()
             applyStatusItemPreferences()
         }
         closeStatusPanel()
@@ -3123,8 +3326,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
             let id = identifier.id
-            Task { @MainActor in
-                delegate.dispatchHotkey(id: id)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    delegate.dispatchHotkey(id: id)
+                }
+            } else {
+                Task { @MainActor in
+                    delegate.dispatchHotkey(id: id)
+                }
             }
             return noErr
         }, 1, &eventType, pointer, &eventHandler)
@@ -3410,9 +3619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func updateStatusMenuHotkeys() {
-        // Rebuild instead of rewriting titles, so the language and the
-        // current shortcuts both stay correct.
-        if statusItem != nil { statusMenu = makeStatusMenu() }
+        invalidateStatusMenu()
         applyHotkey(model.clipboardHotkey, to: clipboardMenuItem)
         applyHotkey(model.clipboardTranslateHotkey, to: clipboardTranslateMenuItem)
         applyHotkey(model.selectionTranslateHotkey, to: selectionTranslateMenuItem)
@@ -3601,6 +3808,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         controller.targetApplication = targetApp
+        controller.shouldRestoreExternalFocusBeforeFreeze = (wasEditorVisible || wasOverlayVisible)
         controller.initiallyExcludedWindowIDs = excludedIDs
         controller.capturableOwnFloatingWindowIDs = floatingOwnIDs
         captureReturnApplication = controller.targetApplication
@@ -3844,6 +4052,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         captureController = controller
         controller.targetApplication = targetApp
+        controller.shouldRestoreExternalFocusBeforeFreeze = (wasEditorVisible || wasOverlayVisible)
         controller.initiallyExcludedWindowIDs = excludedIDs
         controller.capturableOwnFloatingWindowIDs = floatingOwnIDs
         captureReturnApplication = controller.targetApplication
@@ -4891,6 +5100,9 @@ extension AppDelegate {
             panel.orderOut(nil)
             panel.contentView = nil
             panel.alphaValue = 1
+            if self?.colorToastPanel === panel {
+                self?.colorToastPanel = nil
+            }
             self?.colorToastTask = nil
         }
     }
@@ -4956,6 +5168,9 @@ extension AppDelegate {
             panel.orderOut(nil)
             panel.contentView = nil
             panel.alphaValue = 1
+            if self?.colorToastPanel === panel {
+                self?.colorToastPanel = nil
+            }
             self?.colorToastTask = nil
         }
     }

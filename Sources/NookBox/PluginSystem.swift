@@ -709,16 +709,9 @@ struct PluginManifest: Codable, Equatable, Hashable {
             raw.append(descriptionEn)
         }
         raw.append(contentsOf: keywords)
-        let pinyin = name.applyingTransform(.mandarinToLatin, reverse: false)?
-            .applyingTransform(.stripDiacritics, reverse: false) ?? ""
-        if !pinyin.isEmpty {
-            let compact = pinyin.replacingOccurrences(of: " ", with: "")
-            let initials = pinyin.split(whereSeparator: \.isWhitespace)
-                .compactMap { $0.first.map(String.init) }
-                .joined()
-            raw.append(compact)
-            raw.append(initials)
-        }
+        let (compact, initials) = HanziPinyinTable.compactAndInitials(for: name)
+        if !compact.isEmpty { raw.append(compact) }
+        if !initials.isEmpty { raw.append(initials) }
         return raw.map { $0.lowercased() }.filter { !$0.isEmpty }
     }
 

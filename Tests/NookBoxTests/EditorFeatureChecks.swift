@@ -5913,11 +5913,12 @@ struct EditorFeatureChecks {
         faintCfg.angleDegrees = -28
         faintCfg.tileSpacing = 130
         let markedFaint = try requireValue(ImageWatermarkEngine.applyWatermark(to: singleCleanImg, config: faintCfg), "markedFaint")
-        let restoredFaint = try requireValue(
-            ImageWatermarkEngine.removeWatermark(from: markedFaint, shapes: [fullMask], mode: .smartAlpha),
+        let restoredFaintOutcome = try requireValue(
+            ImageWatermarkEngine.removeWatermarkWithOutcome(from: markedFaint, shapes: [fullMask], mode: .smartAlpha),
             "restoredFaint"
         )
-        try require(ImageWatermarkEngine.didRemoveWatermark, "Faint 5% tiled watermark must be detected and removed")
+        let restoredFaint = restoredFaintOutcome.image
+        try require(restoredFaintOutcome.didRemove, "Faint 5% tiled watermark must be detected and removed")
         let markedFaintPx = try readRGBA(markedFaint, w: w4, h: h4)
         let restoredFaintPx = try readRGBA(restoredFaint, w: w4, h: h4)
         var fWmCount = 0, fWmCleaned = 0, fNonWm = 0, fNonWmDmg = 0
@@ -5949,11 +5950,12 @@ struct EditorFeatureChecks {
             points: [CGPoint(x: 0.20, y: 0.50), CGPoint(x: 0.70, y: 0.50)],
             normalizedRadius: 0.08
         )]
-        let cleanAfterBrush = try requireValue(
-            ImageWatermarkEngine.removeWatermark(from: singleCleanImg, shapes: cleanBrush, mode: .smartAlpha),
+        let cleanAfterBrushOutcome = try requireValue(
+            ImageWatermarkEngine.removeWatermarkWithOutcome(from: singleCleanImg, shapes: cleanBrush, mode: .smartAlpha),
             "cleanAfterBrush"
         )
-        try require(!ImageWatermarkEngine.didRemoveWatermark, "Clean text image must not report false watermark removal")
+        let cleanAfterBrush = cleanAfterBrushOutcome.image
+        try require(!cleanAfterBrushOutcome.didRemove, "Clean text image must not report false watermark removal")
         let cleanAfterPx = try readRGBA(cleanAfterBrush, w: w4, h: h4)
         var falseEdits = 0
         for i in 0..<(w4 * h4) {

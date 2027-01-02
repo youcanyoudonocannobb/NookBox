@@ -49,7 +49,7 @@ struct AppVersion: Comparable, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
-struct GitHubReleaseAsset: Decodable, Equatable, Sendable {
+struct GitHubReleaseAsset: Codable, Equatable, Sendable {
     let name: String
     let browserDownloadURL: URL
     let size: Int64?
@@ -73,7 +73,7 @@ struct GitHubReleaseAsset: Decodable, Equatable, Sendable {
     }
 }
 
-struct GitHubReleasePayload: Decodable, Equatable, Sendable {
+struct GitHubReleasePayload: Codable, Equatable, Sendable {
     let tagName: String
     let name: String?
     let body: String?
@@ -360,11 +360,32 @@ final class AppUpdater: ObservableObject {
     var onBeforeRelaunchForUpdate: (() -> Void)?
     var onAvailabilityChanged: (() -> Void)?
 
+    private static let cachedCheckedAtKey = "updates.cachedLastCheckedAt.v1"
+    private static let cachedETagKey = "updates.cachedETag.v1"
+    private static let cachedPayloadKey = "updates.cachedPayload.v1"
+
     private var activeTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var isCheckingSilently = false
     private var lastReleaseETag: String?
     private var lastReleasePayload: GitHubReleasePayload?
+
+    init() {
+        let defaults = UserDefaults.standard
+        if let ts = defaults.object(forKey: Self.cachedCheckedAtKey) as? TimeInterval, ts > 0 {
+            self.lastCheckedAt = Date(timeIntervalSince1970: ts)
+        }
+        self.lastReleaseETag = defaults.string(forKey: Self.cachedETagKey)
+        if let data = defaults.data(forKey: Self.cachedPayloadKey),
+           let payload = try? JSONDecoder().decode(GitHubReleasePayload.self, from: data) {
+            self.lastReleasePayload = payload
+            if let release = try? AppUpdateLogic.evaluate(payload: payload, currentVersion: currentVersion) {
+                self.state = .available(release)
+            } else if let checked = self.lastCheckedAt {
+                self.state = .upToDate(checkedAt: checked)
+            }
+        }
+    }
 
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.2"
@@ -432,11 +453,16 @@ final class AppUpdater: ObservableObject {
                 guard !Task.isCancelled else { return }
                 let now = Date()
                 self.lastCheckedAt = now
+                UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.cachedCheckedAtKey)
                 if let etag = result.etag {
                     self.lastReleaseETag = etag
+                    UserDefaults.standard.set(etag, forKey: Self.cachedETagKey)
                 }
                 if let payload = result.payload {
                     self.lastReleasePayload = payload
+                    if let encoded = try? JSONEncoder().encode(payload) {
+                        UserDefaults.standard.set(encoded, forKey: Self.cachedPayloadKey)
+                    }
                 }
                 if let release = result.release {
                     self.state = .available(release)

@@ -775,6 +775,10 @@ final class DesktopOrganizerController: NSObject {
 
     var onDesktopIconsToggled: ((Bool) -> Void)?
 
+    var isBoardVisible: Bool {
+        boardPanel?.isVisible == true
+    }
+
     func setup(initialState: DesktopOrganizerState) {
         state = initialState
         viewModel.orbOpacity = initialState.orbOpacity

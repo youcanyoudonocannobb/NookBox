@@ -72,6 +72,20 @@ private final class ScreenRegionEditorPanel: NSPanel {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
         acceptsMouseMovedEvents = true
     }
+
+    override func sendEvent(_ event: NSEvent) {
+        // Clicking a SwiftUI button on `AnnotationToolbar` or closing a style
+        // popover can leave `firstResponder` on `NSHostingView` or the panel
+        // itself, causing single-key shortcuts (`1-8`, `V`, `Return`, `Arrows`)
+        // to beep or stall. Restore focus to `canvas` whenever no text field is active.
+        if event.type == .keyDown,
+           let editorView = contentView as? ScreenRegionEditorView,
+           !(firstResponder is NSText),
+           firstResponder !== editorView.canvas {
+            makeFirstResponder(editorView.canvas)
+        }
+        super.sendEvent(event)
+    }
 }
 
 @MainActor

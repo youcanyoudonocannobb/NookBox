@@ -272,7 +272,7 @@ enum DiskAnalyzer {
                 results.append(DiskFolderEntry(url: url, name: label, sizeBytes: size))
             }
         }
-        _ = malloc_zone_pressure_relief(nil, 0)
+        MemoryReclaimer.relieveAllMallocZones()
         return results.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
@@ -385,7 +385,7 @@ enum AppUninstaller {
                 ))
             }
         }
-        _ = malloc_zone_pressure_relief(nil, 0)
+        MemoryReclaimer.relieveAllMallocZones()
         return results.sorted { $0.totalSizeBytes > $1.totalSizeBytes }
     }
 

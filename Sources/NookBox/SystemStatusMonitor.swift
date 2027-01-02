@@ -6,6 +6,44 @@ import Foundation
 import IOKit
 import IOKit.pwr_mgt
 
+enum MemoryReclaimer {
+    /// Default physical-footprint threshold (45 MB) above which an idle single-process
+    /// session silently resets back to its ~23 MB cold baseline once all windows close
+    /// and the user has been inactive for >= 45 seconds.
+    static let defaultIdleResetThresholdBytes: UInt64 = 45 * 1024 * 1024
+
+    /// Returns this process's own `phys_footprint` in bytes (the exact metric
+    /// displayed in macOS Activity Monitor's Memory column).
+    nonisolated static func currentPhysicalFootprintBytes() -> UInt64 {
+        var rusage = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &rusage) { ptr in
+            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rebound in
+                proc_pid_rusage(getpid(), RUSAGE_INFO_V4, rebound)
+            }
+        }
+        guard result == 0 else { return 0 }
+        return rusage.ri_phys_footprint
+    }
+
+    /// Relieves freeable pages across EVERY registered malloc zone in the
+    /// process (`DefaultMallocZone`, `AttributeGraph`, `QuartzCore`, etc.)
+    /// rather than only the default zone.
+    nonisolated static func relieveAllMallocZones() {
+        var zones: UnsafeMutablePointer<vm_address_t>?
+        var count: UInt32 = 0
+        let kr = malloc_get_all_zones(mach_task_self_, nil, &zones, &count)
+        if kr == KERN_SUCCESS, let zones, count > 0 {
+            for idx in 0..<Int(count) {
+                if let zone = UnsafeMutablePointer<malloc_zone_t>(bitPattern: UInt(zones[idx])) {
+                    _ = malloc_zone_pressure_relief(zone, 0)
+                }
+            }
+        } else {
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+}
+
 struct SystemFanReading: Identifiable, Equatable, Sendable {
     let id: Int
     let name: String
@@ -323,7 +361,7 @@ enum SystemCleanupScanner {
             count += 1
             total &+= size
         }
-        _ = malloc_zone_pressure_relief(nil, 0)
+        MemoryReclaimer.relieveAllMallocZones()
         return SystemCleanupReport(itemCount: count, totalBytes: total)
     }
 
@@ -340,7 +378,7 @@ enum SystemCleanupScanner {
                 // Skip locked or in-use files
             }
         }
-        _ = malloc_zone_pressure_relief(nil, 0)
+        MemoryReclaimer.relieveAllMallocZones()
         return SystemCleanupReport(itemCount: removedCount, totalBytes: freedBytes)
     }
 
@@ -1314,7 +1352,7 @@ final class SystemStatusController: ObservableObject {
         let sensors = self.sensors
         Task.detached(priority: .userInitiated) {
             URLCache.shared.removeAllCachedResponses()
-            _ = malloc_zone_pressure_relief(nil, 0)
+            MemoryReclaimer.relieveAllMallocZones()
             try? await Task.sleep(for: .milliseconds(350))
             let after = sensors.readMemory().used
             let nextSnapshot = sensors.sample()

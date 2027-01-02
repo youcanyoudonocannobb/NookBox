@@ -93,9 +93,20 @@ struct SystemStatusPopoverView: View {
 
     // MARK: - Header
 
+    private static let cachedSmallAppIcon: NSImage = {
+        let size = NSSize(width: 32, height: 32)
+        let source = NSApp.applicationIconImage
+        let rendered = NSImage(size: size)
+        rendered.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        source?.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1.0)
+        rendered.unlockFocus()
+        return rendered
+    }()
+
     private var headerRow: some View {
         HStack(spacing: 9) {
-            Image(nsImage: NSApp.applicationIconImage)
+            Image(nsImage: Self.cachedSmallAppIcon)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 32, height: 32)

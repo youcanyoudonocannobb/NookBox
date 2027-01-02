@@ -589,6 +589,12 @@ private struct SettingsDetailView: View {
                     isOn: $model.openMainWindowOnLaunch
                 )
                 SettingsSeparator()
+                SettingsToggle(
+                    "空闲自动压缩高内存",
+                    detail: "所有窗口关闭且键鼠空闲 45 秒后，若占用超过 45 MB 自动静默重置回 ~23 MB",
+                    isOn: $model.autoResetHighMemoryOnIdle
+                )
+                SettingsSeparator()
                 SettingsToggle("显示菜单栏图标", isOn: $model.showsMenuBarIcon)
                 SettingsSeparator()
                 SettingsRow("菜单栏图标") {

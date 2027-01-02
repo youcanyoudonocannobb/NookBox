@@ -14,6 +14,8 @@ enum RelaunchFailure: LocalizedError {
 
 enum AppRelauncher {
     static let helperFlag = "--nookbox-relaunch-after-exit"
+    static let silentHelperFlag = "--nookbox-silent-relaunch-after-exit"
+    static let silentRelaunchFlag = "--silent-memory-reset"
     static let updateHelperFlag = "--nookbox-install-update"
 
     struct UpdateTarget: Equatable {
@@ -27,6 +29,10 @@ enum AppRelauncher {
         [helperFlag, String(parentPID), bundleURL.path]
     }
 
+    static func silentArguments(parentPID: Int32, bundleURL: URL) -> [String] {
+        [silentHelperFlag, String(parentPID), bundleURL.path]
+    }
+
     static func updateArguments(parentPID: Int32, targetBundleURL: URL,
                                 stagedBundleURL: URL, stagingRootURL: URL) -> [String] {
         [updateHelperFlag, String(parentPID), targetBundleURL.path, stagedBundleURL.path, stagingRootURL.path]
@@ -34,6 +40,14 @@ enum AppRelauncher {
 
     static func target(from arguments: [String]) -> (pid: Int32, url: URL)? {
         guard arguments.count == 4, arguments[1] == helperFlag,
+              let pid = Int32(arguments[2]), pid > 0, arguments[3].hasPrefix("/") else { return nil }
+        let url = URL(fileURLWithPath: arguments[3]).standardizedFileURL
+        guard url.pathExtension == "app" else { return nil }
+        return (pid, url)
+    }
+
+    static func silentTarget(from arguments: [String]) -> (pid: Int32, url: URL)? {
+        guard arguments.count == 4, arguments[1] == silentHelperFlag,
               let pid = Int32(arguments[2]), pid > 0, arguments[3].hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: arguments[3]).standardizedFileURL
         guard url.pathExtension == "app" else { return nil }
@@ -67,6 +81,22 @@ enum AppRelauncher {
         let helper = Process()
         helper.executableURL = executable
         helper.arguments = arguments(parentPID: parentPID, bundleURL: bundleURL)
+        helper.standardInput = FileHandle.nullDevice
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try helper.run()
+    }
+
+    /// Launches a non-activating background relaunch helper for idle memory resets
+    /// so focus never leaves the user's current foreground application.
+    static func startSilent(bundleURL: URL, parentPID: Int32) throws {
+        guard bundleURL.pathExtension == "app", let executable = Bundle(url: bundleURL)?.executableURL,
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw RelaunchFailure.invalidBundle
+        }
+        let helper = Process()
+        helper.executableURL = executable
+        helper.arguments = silentArguments(parentPID: parentPID, bundleURL: bundleURL)
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice
@@ -148,6 +178,10 @@ enum AppRelauncher {
             runUpdateHelper(update)
             return true
         }
+        if let silent = silentTarget(from: ProcessInfo.processInfo.arguments) {
+            runSilentHelper(silent)
+            return true
+        }
         guard let target = target(from: ProcessInfo.processInfo.arguments) else { return false }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -175,6 +209,34 @@ enum AppRelauncher {
         }
         app.run()
         return true
+    }
+
+    @MainActor
+    private static func runSilentHelper(_ target: (pid: Int32, url: URL)) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            for attempt in 0..<600 {
+                let deadBySignal = (kill(target.pid, 0) != 0 && errno == ESRCH)
+                if deadBySignal || NSRunningApplication(processIdentifier: target.pid)?.isTerminated != false {
+                    break
+                }
+                if attempt == 599 {
+                    app.terminate(nil)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = true
+            configuration.allowsRunningApplicationSubstitution = false
+            configuration.activates = false
+            configuration.addsToRecentItems = false
+            configuration.arguments = [silentRelaunchFlag]
+            _ = try? await NSWorkspace.shared.openApplication(at: target.url, configuration: configuration)
+            app.terminate(nil)
+        }
+        app.run()
     }
 
     @MainActor

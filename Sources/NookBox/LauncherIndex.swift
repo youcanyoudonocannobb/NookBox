@@ -193,7 +193,7 @@ final class LauncherIndex: ObservableObject {
 
     /// Releases the cached user-folder file list once Launcher stays closed,
     /// freeing file entry strings & metadata until Launcher is opened again.
-    func scheduleIdleTrim(after seconds: TimeInterval = 60) {
+    func scheduleIdleTrim(after seconds: TimeInterval = 20) {
         idleTrimTask?.cancel()
         idleTrimTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
@@ -567,11 +567,7 @@ final class LauncherIndex: ObservableObject {
         if let custom = polyphonicInitials[ch] {
             result += custom
         }
-        if let transformed = String(ch)
-            .applyingTransform(.mandarinToLatin, reverse: false)?
-            .applyingTransform(.stripDiacritics, reverse: false)?
-            .lowercased()
-            .filter(\.isLetter),
+        if let transformed = HanziPinyinTable.syllable(for: ch),
            !transformed.isEmpty,
            !result.contains(transformed) {
             result.append(transformed)
@@ -975,13 +971,7 @@ final class LauncherIndex: ObservableObject {
         var terms: [String] = [lower]
         if !stem.isEmpty && stem != lower { terms.append(stem) }
         if containsCJK(fileName) {
-            let pinyin = fileName.applyingTransform(.mandarinToLatin, reverse: false)?
-                .applyingTransform(.stripDiacritics, reverse: false) ?? ""
-            let compact = pinyin.replacingOccurrences(of: " ", with: "").lowercased()
-            let initials = pinyin.split(whereSeparator: \.isWhitespace)
-                .compactMap { $0.first.map(String.init) }
-                .joined()
-                .lowercased()
+            let (compact, initials) = HanziPinyinTable.compactAndInitials(for: fileName)
             if !compact.isEmpty { terms.append(compact) }
             if !initials.isEmpty { terms.append(initials) }
         }

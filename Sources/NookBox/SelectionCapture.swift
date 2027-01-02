@@ -19,6 +19,10 @@ final class SelectionCaptureController: NSObject {
     /// rounded corners and no desktop/shadow corner residue.
     var onScreenSelected: ((NSImage, NSScreen, NSRect, NSImage?) -> Void)?
     var targetApplication: NSRunningApplication?
+    /// True only when NookBox just hid its own active editor/overlay window and
+    /// needs WindowServer to restore the underlying app before freezing; avoids
+    /// a false 200ms activation stall when triggering capture from Desktop/MenuBar.
+    var shouldRestoreExternalFocusBeforeFreeze = false
     /// Recently hidden NookBox windows (such as an existing editor/overlay)
     /// excluded from the frozen snapshot so they never ghost into a new capture.
     var initiallyExcludedWindowIDs: Set<CGWindowID> = []
@@ -97,7 +101,7 @@ final class SelectionCaptureController: NSObject {
             }
             return targetApplication
         }()
-        let needsFocusSettle = externalTarget.map { !$0.isActive } ?? false
+        let needsFocusSettle = shouldRestoreExternalFocusBeforeFreeze && (externalTarget.map { !$0.isActive } ?? false)
 
         if shouldFreeze || needsFocusSettle {
             preparationTask = Task { @MainActor in
@@ -111,11 +115,10 @@ final class SelectionCaptureController: NSObject {
                     onError(CaptureFailure.displayUnavailable)
                     return
                 }
-                cacheWindowCandidates()
-                let externalPopupOpen = hasExternalPopupMenu()
+                let windowScan = inspectOnScreenWindows()
                 var snapshots: [CGRect: NSImage] = [:]
                 if shouldFreeze {
-                    let excluded = initiallyExcludedWindowIDs.union(ownSystemChromeWindowIDs())
+                    let excluded = initiallyExcludedWindowIDs.union(windowScan.ownChromeWindowIDs)
                     do {
                         snapshots = try await ScreenCaptureService.captureDisplays(
                             screens, excludingWindowIDs: excluded
@@ -137,31 +140,33 @@ final class SelectionCaptureController: NSObject {
                 preparationTask = nil
                 presentSelection(
                     frozenSnapshots: snapshots,
-                    hasExternalPopupMenu: externalPopupOpen,
+                    hasExternalPopupMenu: windowScan.hasExternalPopupMenu,
                     windowCandidatesPreloaded: true
                 )
             }
-            // ScreenCaptureKit can stall indefinitely while freezing the display.
-            // Never let that keep the overlay from appearing (and leave the
-            // screenshot action stuck): fall back to a live selection instead.
+            // ScreenCaptureKit can stall while cold-starting `replayd`. Fall back
+            // quickly (0.9s instead of 2.5s) to live selection so the shortcut
+            // never feels frozen.
             preparationWatchdog = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
                 guard let self, self.preparationTask != nil else { return }
                 captureLogger.error("Selection freeze timed out; falling back to live overlay")
                 self.preparationTask?.cancel()
                 self.preparationTask = nil
                 self.preparationWatchdog = nil
+                let fallbackScan = self.inspectOnScreenWindows()
                 self.presentSelection(
                     frozenSnapshots: [:],
-                    hasExternalPopupMenu: self.hasExternalPopupMenu(),
-                    windowCandidatesPreloaded: false
+                    hasExternalPopupMenu: fallbackScan.hasExternalPopupMenu,
+                    windowCandidatesPreloaded: true
                 )
             }
         } else {
+            let scan = inspectOnScreenWindows()
             presentSelection(
                 frozenSnapshots: [:],
-                hasExternalPopupMenu: hasExternalPopupMenu(),
-                windowCandidatesPreloaded: false
+                hasExternalPopupMenu: scan.hasExternalPopupMenu,
+                windowCandidatesPreloaded: true
             )
         }
     }
@@ -868,25 +873,53 @@ final class SelectionCaptureController: NSObject {
         refresh(screenFrame: screenFrame)
     }
 
-    private func cacheWindowCandidates() {
+    /// Single-pass `CGWindowListCopyWindowInfo` scan that populates window-snap
+    /// candidates, detects external pop-up menus, and collects NookBox's own
+    /// status/menu chrome window IDs in one WindowServer Mach RPC instead of three.
+    @discardableResult
+    private func inspectOnScreenWindows() -> (hasExternalPopupMenu: Bool, ownChromeWindowIDs: Set<CGWindowID>) {
         windowCandidates.removeAll(keepingCapacity: true)
-        guard let windows = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
-        ) as? [[String: Any]] else { return }
+        guard let items = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly], kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return (false, [])
+        }
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
         primaryScreenTop = primaryTop
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let excluded = Set(self.windows.map { CGWindowID($0.windowNumber) }).union(initiallyExcludedWindowIDs)
-        windowCandidates = windows.compactMap { item in
+        let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
+        let popupLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let desktopMinLayer = Int(CGWindowLevelForKey(.desktopWindow))
+        let normalLayer = Int(CGWindowLevelForKey(.normalWindow))
+
+        var externalPopup = false
+        var ownChromeIDs = Set<CGWindowID>()
+
+        for item in items {
             guard let layer = item[kCGWindowLayer as String] as? Int,
                   let pid = item[kCGWindowOwnerPID as String] as? Int32,
-                  let owner = item[kCGWindowOwnerName as String] as? String,
-                  let number = item[kCGWindowNumber as String] as? UInt32,
+                  let number = item[kCGWindowNumber as String] as? UInt32 else {
+                continue
+            }
+            let alpha = item[kCGWindowAlpha as String] as? Double ?? 1
+
+            if pid == ownPID, layer >= statusLayer, !capturableOwnFloatingWindowIDs.contains(number) {
+                ownChromeIDs.insert(number)
+            }
+            // Exclude desktop wallpaper/icon layers (< normalWindow) matching `.excludeDesktopElements`.
+            if layer < normalLayer && layer >= desktopMinLayer {
+                continue
+            }
+            if pid != ownPID, layer == popupLayer, alpha > 0.01 {
+                externalPopup = true
+            }
+            guard let owner = item[kCGWindowOwnerName as String] as? String,
                   let bounds = item[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   CaptureSelectionGeometry.shouldIncludeWindowCandidate(
                       layer: layer,
-                      alpha: item[kCGWindowAlpha as String] as? Double ?? 1,
+                      alpha: alpha,
                       ownerPID: pid,
                       ownPID: ownPID,
                       ownerName: owner,
@@ -894,53 +927,26 @@ final class SelectionCaptureController: NSObject {
                       excludedWindowIDs: excluded,
                       capturableOwnFloatingWindowIDs: capturableOwnFloatingWindowIDs,
                       bounds: rect
-                  ) else { return nil }
-            return SelectionWindowCandidate(
-                rect: CGRect(
-                    x: rect.minX, y: primaryTop - rect.maxY,
-                    width: rect.width, height: rect.height
-                ),
-                pid: pid,
-                ownerName: owner,
-                windowNumber: number
+                  ) else {
+                continue
+            }
+            windowCandidates.append(
+                SelectionWindowCandidate(
+                    rect: CGRect(
+                        x: rect.minX, y: primaryTop - rect.maxY,
+                        width: rect.width, height: rect.height
+                    ),
+                    pid: pid,
+                    ownerName: owner,
+                    windowNumber: number
+                )
             )
         }
+        return (externalPopup, ownChromeIDs)
     }
 
-    /// Excludes NookBox's own status bar / pop-up menu chrome (layer >= 25)
-    /// from frozen snapshots while keeping its normal Settings/Toolbox windows
-    /// and external apps' right-click menus visible.
-    private func ownSystemChromeWindowIDs() -> Set<CGWindowID> {
-        guard let items = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly], kCGNullWindowID
-        ) as? [[String: Any]] else { return [] }
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
-        var ids = Set<CGWindowID>()
-        for item in items {
-            guard let pid = item[kCGWindowOwnerPID as String] as? Int32, pid == ownPID,
-                  let layer = item[kCGWindowLayer as String] as? Int, layer >= statusLayer,
-                  let number = item[kCGWindowNumber as String] as? UInt32,
-                  !capturableOwnFloatingWindowIDs.contains(number) else { continue }
-            ids.insert(number)
-        }
-        return ids
-    }
-
-    private func hasExternalPopupMenu() -> Bool {
-        guard let items = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
-        ) as? [[String: Any]] else { return false }
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let popupLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
-        return items.contains { item in
-            guard let pid = item[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
-                  let layer = item[kCGWindowLayer as String] as? Int, layer == popupLayer else {
-                return false
-            }
-            let alpha = item[kCGWindowAlpha as String] as? Double ?? 1
-            return alpha > 0.01
-        }
+    private func cacheWindowCandidates() {
+        _ = inspectOnScreenWindows()
     }
 
     fileprivate func selection(in view: SelectionView) -> NSRect? {

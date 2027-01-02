@@ -784,17 +784,9 @@ enum SystemSettingsCatalog {
 
     private nonisolated static func buildTerms(title: String, extra: [String]) -> [String] {
         var raw = [title, title.replacingOccurrences(of: " ", with: "")] + extra
-        let pinyin = title.applyingTransform(.mandarinToLatin, reverse: false)?
-            .applyingTransform(.stripDiacritics, reverse: false) ?? ""
-        if !pinyin.isEmpty {
-            let compact = pinyin.replacingOccurrences(of: " ", with: "").lowercased()
-            let initials = pinyin.split(whereSeparator: \.isWhitespace)
-                .compactMap { $0.first.map(String.init) }
-                .joined()
-                .lowercased()
-            if !compact.isEmpty { raw.append(compact) }
-            if !initials.isEmpty { raw.append(initials) }
-        }
+        let (compact, initials) = HanziPinyinTable.compactAndInitials(for: title)
+        if !compact.isEmpty { raw.append(compact) }
+        if !initials.isEmpty { raw.append(initials) }
         var seen = Set<String>()
         var result: [String] = []
         for item in raw {

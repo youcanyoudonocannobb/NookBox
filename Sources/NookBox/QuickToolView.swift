@@ -417,7 +417,6 @@ struct QuickToolView: View {
     @StoredState private var codecPreview: (request: LauncherCodecRequest, encoded: String, decoded: Result<String, Error>)?
     @StoredState private var reportedHeight: CGFloat = QuickToolView.collapsedHeight
     @StoredState private var shrinkTask: Task<Void, Never>?
-    @StoredState private var keyMonitor: Any?
     @StateObject private var index = LauncherIndex.shared
     @ObservedObject private var pluginManager = PluginManager.shared
     @FocusState private var inputFocused: Bool
@@ -904,10 +903,14 @@ struct QuickToolView: View {
             )
             .id(translationSerial)
         }
+        .background(
+            QuickToolKeyMonitorBridge { event in
+                handleLocalKeyEvent(event)
+            }
+        )
         .onAppear {
             seedGeneratedValues()
             index.loadIfNeeded()
-            installKeyMonitor()
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(120))
                 inputFocused = true
@@ -946,7 +949,6 @@ struct QuickToolView: View {
             reportPanelHeight(height)
         }
         .onDisappear {
-            removeKeyMonitor()
             translationTask?.cancel()
             translationTimeoutTask?.cancel()
             fileSearchTask?.cancel()
@@ -987,20 +989,6 @@ struct QuickToolView: View {
         selectedIndex = 0
         errorMessage = nil
         inputFocused = true
-    }
-
-    private func installKeyMonitor() {
-        removeKeyMonitor()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            handleLocalKeyEvent(event) ? nil : event
-        }
-    }
-
-    private func removeKeyMonitor() {
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-            self.keyMonitor = nil
-        }
     }
 
     private func handleLocalKeyEvent(_ event: NSEvent) -> Bool {
@@ -2361,6 +2349,61 @@ private struct LauncherRowChrome: ViewModifier {
 /// on the launcher bar (including empty space in the search field) to drag the
 /// window smoothly, while preserving native click-focus, button taps, and text
 /// selection over typed characters.
+/// Leak-proof local key-down event monitor bridge for `QuickToolView`.
+/// Keeps the monitor outside SwiftUI `@State` storage so synchronous panel
+/// teardown (`contentView = nil`) always removes the monitor via `dismantleNSView`
+/// / `deinit` without forming a strong retain cycle.
+private struct QuickToolKeyMonitorBridge: NSViewRepresentable {
+    let handler: (NSEvent) -> Bool
+
+    final class PassthroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    final class Coordinator {
+        var handler: ((NSEvent) -> Bool)?
+        private var monitor: Any?
+
+        func install() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let handler = self.handler else { return event }
+                return handler(event) ? nil : event
+            }
+        }
+
+        func remove() {
+            handler = nil
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> PassthroughView {
+        context.coordinator.handler = handler
+        context.coordinator.install()
+        return PassthroughView()
+    }
+
+    func updateNSView(_ nsView: PassthroughView, context: Context) {
+        context.coordinator.handler = handler
+    }
+
+    static func dismantleNSView(_ nsView: PassthroughView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+}
+
 final class QuickToolPanel: NSPanel {
     var onEscape: (() -> Void)?
     var onUserDragged: ((CGRect) -> Void)?

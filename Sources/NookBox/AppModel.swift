@@ -373,6 +373,13 @@ final class AppModel: ObservableObject {
             preferences.set(openMainWindowOnLaunch, forKey: "openMainWindowOnLaunch")
         }
     }
+    static let autoResetHighMemoryOnIdleKey = "memory.autoResetHighMemoryOnIdle.v1"
+    @Published var autoResetHighMemoryOnIdle: Bool {
+        didSet {
+            preferences.set(autoResetHighMemoryOnIdle, forKey: Self.autoResetHighMemoryOnIdleKey)
+            if !isApplyingConfiguration { idleMemoryPreferencesChanged?() }
+        }
+    }
     static let showMenuBarSystemStatsKey = "menuBar.showSystemStats.v1"
     static let menuBarStatsFormatKey = "menuBar.statsFormat.v1"
     static let autoReleaseMemoryEnabledKey = "systemStatus.autoReleaseMemory.v1"
@@ -836,6 +843,7 @@ final class AppModel: ObservableObject {
     var undoDesktopOrganizeAction: (() -> Void)?
     var toggleDesktopIconsAction: (() -> Void)?
     var cacheRetentionPreferencesChanged: (() -> Void)?
+    var idleMemoryPreferencesChanged: (() -> Void)?
     var autoCheckForUpdatesChanged: ((Bool) -> Void)?
     var restartApp: (() -> Void)?
     var beginRecording: ((RecordingFormat, CGRect?) -> Void)?
@@ -1104,6 +1112,7 @@ final class AppModel: ObservableObject {
         }
         showsMenuBarIcon = preferences.object(forKey: "showsMenuBarIcon") as? Bool ?? true
         openMainWindowOnLaunch = preferences.object(forKey: "openMainWindowOnLaunch") as? Bool ?? false
+        autoResetHighMemoryOnIdle = preferences.object(forKey: Self.autoResetHighMemoryOnIdleKey) as? Bool ?? true
         let savedStatsFormat = preferences.string(forKey: Self.menuBarStatsFormatKey)
             .flatMap(MenuBarStatsFormat.init(rawValue:))
         let legacyShowStats = preferences.object(forKey: Self.showMenuBarSystemStatsKey) as? Bool ?? false
@@ -1457,6 +1466,14 @@ final class AppModel: ObservableObject {
     func persistCurrent() {
         guard draftImage == nil, let id = selectedID,
               let index = records.firstIndex(where: { $0.id == id }) else { return }
+        let existing = records[index]
+        guard existing.text != sourceText
+            || existing.translation != translatedText
+            || existing.sourceLanguage != sourceLanguage
+            || existing.targetLanguage != targetLanguage
+            || existing.marks != marks else {
+            return
+        }
         records[index].text = sourceText
         records[index].translation = translatedText
         records[index].sourceLanguage = sourceLanguage

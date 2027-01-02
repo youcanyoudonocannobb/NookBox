@@ -13,6 +13,7 @@ swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0"
     "$PROJECT_DIR/Sources/NookBox/GoogleTranslation.swift" \
     "$PROJECT_DIR/Sources/NookBox/OnlineTranslationProviders.swift" \
     "$PROJECT_DIR/Sources/NookBox/LocalAIConfiguration.swift" \
+    "$PROJECT_DIR/Sources/NookBox/HanziPinyinTable.swift" \
     "$PROJECT_DIR/Sources/NookBox/TextToolbox.swift" \
     "$PROJECT_DIR/Sources/NookBox/LocalNetworkInfo.swift" \
     "$PROJECT_DIR/Sources/NookBox/ToolboxCodec.swift" \

@@ -2194,3 +2194,5 @@
 "全大写 / 全小写 / 首字母大写 / 句首大写 / 反转 / 中文金额大写（留空自动读取剪贴板）" = "UPPER / lower / Title / Sentence / Swap / Chinese RMB (leave empty to convert clipboard)";
 "留空转换剪贴板内容，或输入任意文本 / 数字金额…" = "Leave empty to convert clipboard, or type text / numeric amount…";
 "输入待转换文本或数字，例如：hello World 或 1234.56" = "Enter text or amount, e.g. hello World or 1234.56";
+"空闲自动压缩高内存" = "Auto-reset high idle memory";
+"所有窗口关闭且键鼠空闲 45 秒后，若占用超过 45 MB 自动静默重置回 ~23 MB" = "Silently resets background memory back to ~23 MB after 45s of keyboard/mouse inactivity when all windows are closed and usage exceeds 45 MB";

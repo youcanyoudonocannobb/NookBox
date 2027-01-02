@@ -841,6 +841,10 @@ final class DockPreviewController: NSObject {
     private let viewModel = DockPreviewViewModel()
     private var panel: DockPreviewPanel?
 
+    var isPreviewVisible: Bool {
+        panel?.isVisible == true
+    }
+
     private var pollTimer: Timer?
     private var showWorkItem: DispatchWorkItem?
     private var hideWorkItem: DispatchWorkItem?

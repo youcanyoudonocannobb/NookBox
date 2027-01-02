@@ -144,8 +144,7 @@ enum VariableNameTransformer {
 
     static func words(from input: String) -> [String] {
         let latin = ChineseEnglishGlossary.translate(input)
-            ?? input.applyingTransform(.toLatin, reverse: false)
-            ?? input
+            ?? HanziPinyinTable.spacedPinyin(for: input)
         let folded = latin.folding(
             options: [.diacriticInsensitive, .widthInsensitive],
             locale: Locale(identifier: "en_US_POSIX")

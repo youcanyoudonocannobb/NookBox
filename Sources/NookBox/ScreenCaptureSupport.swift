@@ -110,7 +110,7 @@ enum ScreenCaptureService {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
             throw CaptureFailure.displayUnavailable
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         guard let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else {
             throw CaptureFailure.displayUnavailable
@@ -141,7 +141,7 @@ enum ScreenCaptureService {
         clippedGlobalRect: CGRect,
         fallbackScale: CGFloat
     ) async throws -> NSImage? {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         guard let scWindow = content.windows.first(where: { $0.windowID == windowID }) else {
             return nil
@@ -199,7 +199,7 @@ enum ScreenCaptureService {
             return (screen.frame, number.uint32Value)
         }
         guard !targets.isEmpty else { throw CaptureFailure.displayUnavailable }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         let excluded = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
 

@@ -160,6 +160,19 @@ struct PermissionChecks {
         do { try AppRelauncher.start(bundleURL: URL(fileURLWithPath: "/tmp/missing-nookbox.app"), parentPID: 123) }
         catch { rejected = true }
         try require(rejected, "Report helper launch errors before terminating the current app")
+
+        let silentArgs = ["NookBox"] + AppRelauncher.silentArguments(parentPID: 456, bundleURL: url)
+        let parsedSilent = AppRelauncher.silentTarget(from: silentArgs)
+        try require(parsedSilent?.pid == 456 && parsedSilent?.url.path == path,
+                    "Preserve exact bundle path for silent idle memory reset")
+        try require(AppRelauncher.target(from: silentArgs) == nil,
+                    "Silent helper arguments must not match interactive relaunch target")
+        try require(AppRelauncher.silentTarget(from: arguments) == nil,
+                    "Interactive helper arguments must not match silent relaunch target")
+        var silentRejected = false
+        do { try AppRelauncher.startSilent(bundleURL: URL(fileURLWithPath: "/tmp/missing-nookbox.app"), parentPID: 456) }
+        catch { silentRejected = true }
+        try require(silentRejected, "Silent relaunch must validate bundle executable before exit")
     }
 
     static func main() {

@@ -502,9 +502,19 @@ final class ClipboardHistory: ObservableObject {
         }
     }
 
-    func start() {
+    static let silentResetChangeCountKey = "clipboard.silentResetChangeCount.v1"
+
+    var hasActiveCaptureInFlight: Bool {
+        activeCaptureTask != nil || readingSelection
+    }
+
+    func start(skipInitialCaptureIfUnchangedFrom previousChangeCount: Int? = nil) {
         guard timer == nil else { return }
-        if monitorsSystem && canReadInBackground { captureCurrent() }
+        if let previousChangeCount, pasteboard.changeCount == previousChangeCount {
+            observedChange = pasteboard.changeCount
+        } else if monitorsSystem && canReadInBackground {
+            captureCurrent()
+        }
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }

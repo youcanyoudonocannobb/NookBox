@@ -2,6 +2,47 @@
 
 All releases include both Chinese (`中文`) and English (`English`) notes.
 
+## [v0.4.5] - 2027-01-02
+
+### 中文
+
+#### 单进程内存深度压缩 & 空闲自动重置
+- **冷启动静默常驻再降至 ~23 MB**：
+  - 修复启动台（`QuickToolView`）本地键盘监听闭包强捕获导致的真实内存泄漏（每次呼出启动台不再残留 `_NSLocalEventObserver` 与条目状态）。
+  - 主设置窗改为首次打开时懒创建，关闭时与启动台、提示浮窗一并彻底销毁底层 `NSWindow`/`NSPanel`，即时归还约 **7.4 MB** 的 WindowServer 离屏窗口缓冲。
+  - 新增 48 KB 零脏页只读静态汉字拼音表（`HanziPinyinTable`），替换启动台、插件搜索、系统设置搜索与变量命名中的 `libicucore` 音译器调用，避免将 2–3 MB 的 `icu::UnicodeSet` 永久加载进内存且搜索提速。
+  - 禁用 `URLCache.shared` 内存缓存、按需构建菜单栏右键菜单、将状态面板应用图标缓存为 32pt 缩略图，并缩短启动台本地文件索引空闲回收至 20 秒。
+  - 升级全区二次内存回收（`MemoryReclaimer.relieveAllMallocZones()`），遍历全部已注册 malloc zone 并在关窗后执行 2 秒 / 10 秒两轮空闲页归还。
+- **空闲自动压缩高内存（可在「设置 → 通用」开关）**：当所有窗口、桌面贴图、录屏、保持唤醒与后台任务均已结束、键鼠空闲满 **45 秒** 且物理内存超过 **45 MB** 时，自动在后台无感静默重置回 **~23 MB**（不抢焦点、不弹窗，无缝保留剪贴板状态与更新提醒红点）。
+
+#### 截图快捷键极速响应 & 标注热键修复
+- **消除截图全局快捷键（`⌥A` / `⌥S` / `⌥T`）偶发卡顿**：
+  - Carbon 全局热键回调改为在主线程零延迟同步分发；`persistCurrent()` 改为仅在当前记录存在未保存改动时才写盘，消除按热键时的主线程同步 JSON 写盘阻塞。
+  - 仅在刚隐藏 Trove 自身编辑器时才等待外部窗口焦点稳定，消除从桌面/菜单栏/聚焦面板触发截图时误触发的 200ms 延迟。
+  - `SCShareableContent` 改为 `onScreenWindowsOnly: true`（窗口枚举耗时减半），3 次 `CGWindowListCopyWindowInfo` 合并为单次扫描，冻结超时兜底从 2.5 秒收紧至 0.9 秒。
+- **修复截图标注中快捷键失灵**：
+  - 截图遮罩激活且非文本编辑态时，直接零延迟响应 `⌘Z`（撤销标注）、`⇧⌘Z` / `⌘Y`（重做）、`⌘C`（完成并复制）、`⌘S`（导出保存），不再被主菜单或样式气泡吞掉。
+  - 修复点击标注工具栏按钮或关闭颜色/粗细/序号气泡后 `firstResponder` 脱离画布导致 `1–8` / `V` / 回车 / 方向键失灵的问题。
+
+### English
+
+#### Single-Process Memory Compression & Idle Auto-Reset
+- **Cold Quiet Footprint Reduced to ~23 MB**:
+  - Fixed a real retain-cycle memory leak in Launcher (`QuickToolView`) caused by `NSEvent.addLocalMonitorForEvents` strongly capturing view state (`leaks` verified at 0).
+  - Made the main Settings window lazily created and fully deallocated on close alongside Launcher and toast panels, immediately reclaiming ~7.4 MB of unmapped WindowServer backing surfaces.
+  - Added a 48 KB read-only zero-dirty-RAM CJK Pinyin table (`HanziPinyinTable`) replacing `libicucore` `.mandarinToLatin` / `.stripDiacritics` transforms across Launcher, Plugin search, System Settings search, and variable naming—avoiding permanent 2–3 MB `icu::UnicodeSet` loading while speeding up lookups.
+  - Disabled `URLCache.shared` in-memory caching, deferred `statusMenu` creation until first right-click/Tools tap, cached a 32pt thumbnail of the app icon in the status popover, shortened Launcher file-index idle release to 20s, and upgraded post-close trimming to two-pass all-zone `malloc_zone_pressure_relief`.
+- **Auto-Reset High Idle Memory (Toggleable in Settings → General)**: When all windows, pinned screenshots, captures, recordings, keep-awake assertions, and background jobs are inactive, keyboard/mouse HID idle time reaches **45s**, and physical footprint exceeds **45 MB**, Trove silently resets back to **~23 MB** in the background without stealing focus or losing clipboard/update state.
+
+#### Snappier Screenshot Hotkeys & In-Capture Shortcut Fixes
+- **Eliminated Occasional Screenshot Hotkey Stalls (`⌥A` / `⌥S` / `⌥T`)**:
+  - Dispatched Carbon global hotkeys synchronously on the main thread and skipped unnecessary synchronous `persistCurrent()` JSON disk writes when no record fields changed.
+  - Restricted the 200ms external focus-settle wait to cases where Trove just hid its own active editor/overlay, avoiding stalls when capturing from Desktop, Menu Bar, or Spotlight.
+  - Switched `SCShareableContent` queries to `onScreenWindowsOnly: true`, consolidated three `CGWindowListCopyWindowInfo` calls into a single pass, and tightened the freeze fallback watchdog from 2.5s to 0.9s.
+- **Fixed In-Capture Annotation Shortcuts**:
+  - Handled `⌘Z` (Undo), `⇧⌘Z` / `⌘Y` (Redo), `⌘C` (Confirm & Copy), and `⌘S` (Export) directly during screenshot annotation whenever no text field is focused, preventing main-menu or style-popover interception.
+  - Automatically restored first responder to `canvas` on keyDown in `ScreenRegionEditorPanel` after clicking SwiftUI toolbar controls or dismissing style popovers so `1–8`, `V`, Return, Delete, and arrow keys never stop working.
+
 ## [v0.4.4] - 2026-12-31
 
 ### 中文
